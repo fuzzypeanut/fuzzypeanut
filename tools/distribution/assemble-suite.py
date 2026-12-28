@@ -51,7 +51,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path, help="Suite version and per-architecture infrastructure and Registry package metadata")
     parser.add_argument("artifacts", type=Path, help="Directory containing amd64 and arm64 OCI archive directories")
-    parser.add_argument("--amd64-only", action="store_true", help="AMD64 release: development before 1.0, or stable (#246)")
+    parser.add_argument("--amd64-only", action="store_true", help="AMD64 release, development or stable (#246)")
     parser.add_argument("--after", type=Path, metavar="SUITE",
                         help="The verified suite.json of the last stable release, which this release must be newer than")
     args = parser.parse_args()
@@ -76,8 +76,8 @@ def main():
         if (set(candidate) != {"version", "digest"} or not DIGEST.fullmatch(str(candidate["digest"]))
                 or not CHANNEL_VERSIONS["development"].fullmatch(str(candidate["version"]))):
             parser.error("Expected the candidate's development version and suite.json digest")
-    elif args.amd64_only and (installer is None or not metadata["version"].startswith("0.")):
-        parser.error("AMD64-only scope requires a stable release or a pre-1.0 development release, with its installer")
+    elif args.amd64_only and installer is None:
+        parser.error("AMD64-only scope requires a development or stable release with its installer")
     if set(metadata["platforms"]) != set(architectures):
         parser.error(f"Expected release platforms {architectures}")
     inventory = {line.split()[0] for line in Path(__file__).with_name("images.tsv").read_text().splitlines()

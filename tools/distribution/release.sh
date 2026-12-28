@@ -248,7 +248,7 @@ stage() {
     load_keys
     local revision name arch tag digest app suite_version repository source_revision
     revision=$(git rev-parse HEAD)
-    suite_version=0.1.0-dev.$n
+    suite_version=$(base_version registry)-dev.$n
     mapfile -t names < <(awk '!/^#/ && NF { print $1 }' tools/distribution/images.tsv)
 
     say "Checking build outputs for $release_arches ($revision)"

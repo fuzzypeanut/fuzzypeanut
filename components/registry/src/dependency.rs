@@ -165,18 +165,17 @@ mod tests {
         assert_eq!(resolve(&[calendar, future]).err(), Some("DEPENDENCY_MISSING"));
     }
 
-    /// PRD 0095 A-2: after stable 1.0.0, Calendar's range must name the next development base of Contacts.
+    /// PRD 0095 A-2: after stable 1.0.0, Calendar's published range also accepts the next development base of Contacts.
     #[test]
     fn a_required_dependency_follows_development_builds_after_a_stable_release() {
         let pair = |range: &str, version: &str| [
             package("org.fuzzypeanut.contacts", version, json!([])),
             package("org.fuzzypeanut.calendar", version, json!([{"id":"org.fuzzypeanut.contacts","range":range,"optional":false}]))];
-        for version in ["1.0.0-dev.30", "1.0.0", "1.0.1"] {
+        for version in ["1.0.0-dev.30", "1.0.0", "1.0.1-dev.1", "1.0.1-dev.2", "1.0.1", "1.1.0-dev.1", "1.1.0"] {
             assert!(resolve(&pair(">=1.0.0-dev.1 <2.0.0", version)).is_ok(), "{version}");
         }
-        assert_eq!(resolve(&pair(">=1.0.0-dev.1 <2.0.0", "1.0.1-dev.1")).err(), Some("DEPENDENCY_MISSING"));
-        for version in ["1.0.1-dev.1", "1.0.1-dev.2", "1.0.1", "1.1.0"] {
-            assert!(resolve(&pair(">=1.0.1-dev.1 <2.0.0", version)).is_ok(), "{version}");
-        }
+        assert_eq!(resolve(&pair(">=1.0.0-dev.1 <2.0.0", "2.0.0-dev.1")).err(), Some("DEPENDENCY_MISSING"));
+        // A range that names no prerelease keeps to stable versions.
+        assert_eq!(resolve(&pair(">=1.0.0 <2.0.0", "1.0.1-dev.1")).err(), Some("DEPENDENCY_MISSING"));
     }
 }

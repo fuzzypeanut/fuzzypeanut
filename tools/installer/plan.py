@@ -100,13 +100,12 @@ def resolve(manifest, architecture, channel=None):
         keys(manifest["candidate"], "version digest")
         check(DEVELOPMENT_VERSION.fullmatch(manifest["candidate"]["version"])
               and DIGEST.fullmatch(manifest["candidate"]["digest"]), "Invalid candidate of a stable release")
-    # #246 permits only signed pre-1.0 development releases to omit ARM64, and requires stable ones to (PRD 0095 R-16).
+    # #246 permits signed development releases to omit ARM64, and requires stable ones to (PRD 0095 R-3, R-16).
     platforms = manifest["platforms"]
     if stable:
         keys(platforms, "amd64")
         check(architecture == "amd64", f"This stable release {AMD64_ONLY}")
-    elif (manifest.get("channel") == "development" and re.fullmatch(r"0\.[0-9]+\.[0-9]+-dev\.[0-9]+", manifest["version"])
-            and isinstance(platforms, dict) and platforms.keys() == {"amd64"}):
+    elif manifest.get("channel") == "development" and isinstance(platforms, dict) and platforms.keys() == {"amd64"}:
         check(architecture == "amd64", f"This development release {AMD64_ONLY}")
     else:
         keys(platforms, "amd64 arm64")

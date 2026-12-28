@@ -129,7 +129,15 @@ with tempfile.TemporaryDirectory() as tmp:
 
 run("version-matches", "=1.2.3+first", "1.2.3+second")
 run("version-matches", ">=1.2.3-rc.1 <2.0.0", "1.2.3-rc.2")
-run("version-matches", ">=1.2.3-rc.1 <2.0.0", "1.2.4-rc.2", error="VERSION_INCOMPATIBLE")
+# A range that names a prerelease accepts those of later versions too (PRD 0095 R-3).
+for version in ("1.2.3", "1.2.4-rc.2", "1.3.0-dev.1", "1.9.9"):
+    run("version-matches", ">=1.2.3-rc.1 <2.0.0", version)
+run("version-matches", ">=1.2.3-rc.1 <2.0.0-rc.2", "2.0.0-rc.1")
+run("version-matches", ">=1.2.3-rc.1 <=2.0.0", "2.0.0-rc.1")
+for range_, version in ((">=1.2.3-rc.1 <2.0.0", "2.0.0-rc.1"), (">=1.2.3-rc.1 <2.0.0", "1.2.3-beta.1"),
+                        (">=1.2.3-rc.1 <2.0.0", "2.0.1-rc.1"), (">=1.2.3-rc.1 <2.0.0-rc.2", "2.0.0-rc.2"),
+                        (">=1.2.3 <2.0.0", "1.2.4-rc.2"), (">=1.2.3 <2.0.0", "2.0.0-rc.1")):
+    run("version-matches", range_, version, error="VERSION_INCOMPATIBLE")
 run("version-matches", "^1.2.3", "1.2.3", error="INVALID_VERSION_RANGE")
 print("PASS full SemVer comparators, build metadata and prerelease policy")
 

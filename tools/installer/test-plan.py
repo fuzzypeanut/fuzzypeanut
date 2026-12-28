@@ -77,7 +77,9 @@ class SuitePlan(unittest.TestCase):
             resolve({**self.suite, "channel": "production"}, "amd64")
         with self.assertRaisesRegex(ValueError, "only Linux AMD64"):
             resolve(self.suite, "arm64")
-        for version in ("0.1.0", "0.1.0-beta.1", "1.0.0-dev.1", "1.0.0"):
+        # After stable 1.0.0 the next development base is above it (PRD 0095 R-3).
+        self.assertEqual(resolve({**self.suite, "version": "1.0.1-dev.1"}, "amd64")["suite"], "1.0.1-dev.1")
+        for version in ("0.1.0", "0.1.0-beta.1", "1.0.0", "1.0.1-rc.1"):
             with self.subTest(version=version), self.assertRaises(ValueError):
                 resolve({**self.suite, "version": version}, "amd64")
         for invalid in ({}, {"arm64": platform}, {"amd64": platform, "other": platform}):
