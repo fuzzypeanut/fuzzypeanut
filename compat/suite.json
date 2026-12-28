@@ -5,19 +5,19 @@
       "image": "fp-auth",
       "repository": "https://github.com/fuzzypeanut/fp-auth",
       "version": "0.1.0",
-      "commit": "bfab2eff4a5af657c6e2a53be377b33d2f1665cd"
+      "commit": "7e9ac7bb7c3da93bb399f5e528197c90287541fd"
     },
     {
       "id": "org.fuzzypeanut.contacts",
       "repository": "https://github.com/fuzzypeanut/contacts",
-      "version": "1.0.0-dev.32",
-      "commit": "7c252f74e0661eae0fd7fc67befecf73740d883b"
+      "version": "1.0.0-dev.33",
+      "commit": "948e48aff9018ef4470bed4245968808717464bd"
     },
     {
       "id": "org.fuzzypeanut.files",
       "repository": "https://github.com/fuzzypeanut/files",
-      "version": "1.0.0-dev.16",
-      "commit": "ecea9e347c97463eb66a76a880aeaf1a81c969e6"
+      "version": "1.0.0-dev.18",
+      "commit": "2d861c4e3a336828bcb50648862ae27d5c59fae2"
     },
     {
       "id": "org.fuzzypeanut.mail",
@@ -28,26 +28,26 @@
     {
       "id": "org.fuzzypeanut.calendar",
       "repository": "https://github.com/fuzzypeanut/calendar",
-      "version": "1.0.0-dev.24",
-      "commit": "89c689292a58c309c4f0e69422933cabf09eb640"
+      "version": "1.0.0-dev.25",
+      "commit": "ba2265205052287e9cd7a9684af19126f226fff2"
     },
     {
       "id": "org.fuzzypeanut.documents",
       "repository": "https://github.com/fuzzypeanut/documents",
-      "version": "1.0.0-dev.22",
-      "commit": "ea55f9c25f79fd9caba3435951230f3b15a78976"
+      "version": "1.0.0-dev.23",
+      "commit": "831c0a983b4d9080251d5770830172e2e064662c"
     },
     {
       "id": "org.fuzzypeanut.spreadsheets",
       "repository": "https://github.com/fuzzypeanut/spreadsheets",
-      "version": "1.0.0-dev.19",
-      "commit": "fb03c29cd6bfcfa311d884ec7bfe80d79dd3618a"
+      "version": "1.0.0-dev.20",
+      "commit": "51b3b50acb0b39d72a8c3a5f6607ed9cee9b6021"
     },
     {
       "id": "org.fuzzypeanut.presentations",
       "repository": "https://github.com/fuzzypeanut/presentations",
-      "version": "1.0.0-dev.15",
-      "commit": "eb3a870f89fe15b43471f8be044850dbb127c718"
+      "version": "1.0.0-dev.16",
+      "commit": "c1d9994d67aaf6668405cb3977c8358950cecb08"
     }
   ]
 }
