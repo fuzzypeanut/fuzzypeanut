@@ -54,6 +54,35 @@ fi
 grep -q 'Cargo.lock' <<<"$log"
 echo 'PASS standalone and core inventory, independent notices and required Rust lockfile'
 
+# A released frontend module carries its own notices, stays valid JavaScript and cannot outgrow the Gateway's limit.
+# shellcheck source=tools/distribution/oci.sh
+source tools/distribution/oci.sh
+module="$out/module"
+mkdir "$module"
+printf 'Example 1.0.0 MIT\nCopyright (c) Example */ globalThis.escaped = true /*\n' >"$module/FRONTEND-NOTICES.txt"
+tar -cf "$module/with.notices.tar" -C "$module" ./FRONTEND-NOTICES.txt
+tar -cf "$module/without.notices.tar" -T /dev/null
+printf 'export const answer = 42;' >"$module/main.mjs"
+refuse_module() {
+    if module_notices "$1" "$2" "$3" >"$out/module.log" 2>&1; then
+        echo "FAIL: $4" >&2
+        exit 1
+    fi
+    grep -q "$5" "$out/module.log"
+}
+refuse_module check "$module/with.notices.tar" "$module/main.mjs" 'accepted a module without notices' 'does not carry'
+refuse_module attach "$module/without.notices.tar" "$module/main.mjs" 'accepted a bundle without frontend notices' 'holds no'
+module_notices attach "$module/with.notices.tar" "$module/main.mjs"
+module_notices check "$module/with.notices.tar" "$module/main.mjs"
+refuse_module attach "$module/with.notices.tar" "$module/main.mjs" 'attached the notices twice' 'already carries'
+docker run --rm --network none -v "$module:/module:ro" \
+    node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 node --input-type=module -e '
+    const {answer} = await import("/module/main.mjs");
+    if (answer !== 42 || globalThis.escaped) throw new Error("The notices changed the module");'
+head -c 4194304 /dev/zero | tr '\0' ' ' >"$module/large.mjs"
+refuse_module attach "$module/with.notices.tar" "$module/large.mjs" 'accepted a module the Gateway would refuse' 'serves at most'
+echo 'PASS notices inside the frontend module'
+
 # The developer path reads the plugin's own commit and cannot silently omit its web inventory.
 builder=$PWD/tools/distribution/build-plugin.sh
 cp tools/distribution/tests/notice-policy/components/seeded/{Dockerfile,Cargo.lock} "$app/"

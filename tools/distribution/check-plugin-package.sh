@@ -18,6 +18,8 @@ case "$release_arches" in
 esac
 [[ ! -e "$output" && ! -L "$output" ]] || { echo 'Use a new output directory' >&2; exit 1; }
 tools=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=tools/distribution/oci.sh
+source "$tools/oci.sh"
 revision=$(git rev-parse --verify 'HEAD^{commit}')
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -41,6 +43,7 @@ for arch in "${arches[@]}"; do
 done
 for arch in "${arches[@]:1}"; do cmp "$inputs/amd64/$name.main.js" "$inputs/$arch/$name.main.js"; done
 [[ -s "$inputs/amd64/$name.main.js" ]] || { echo "Empty plugin frontend" >&2; exit 1; }
+module_notices check "$inputs/amd64/$name.notices.tar" "$inputs/amd64/$name.main.js"
 index=$(inspect release-image.py "${scope[@]}" merge "$name" "$version" "https://github.com/$repo" "$revision" \
     "${archives[@]}" /index/layout)
 [[ "$index" =~ ^sha256:[a-f0-9]{64}$ ]]
