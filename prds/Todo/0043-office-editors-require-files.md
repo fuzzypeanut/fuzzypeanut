@@ -42,7 +42,7 @@ The standalone package inputs use Files `1.0.0-dev.16`, Documents `1.0.0-dev.22`
 - Registry with isolated PostgreSQL refused a signed consumer before provider activation with `DEPENDENCY_MISSING`. Its approval and intent remained absent and the generation stayed unchanged. After activation the same consumer installed and the signed route lookup returned HTTP 200 in 98.6 ms.
 - A separate Registry source lifecycle run with ten mandatory consumers rejected an incompatible provider upgrade while retaining the live routes. Withdrawing the provider returned HTTP 404 on direct and indirect routes and HTTP 200 for the optional consumer. The five signed route lookups took 105.7–133.9 ms. Both uninstall interfaces blocked removal until the required consumers were uninstalled.
 - All 27 Shell tests and the production build passed. Svelte reported three warnings. Chromium through the Gateway showed three required editor fixtures in the Files disable dialog and excluded an optional fixture. Cancellation and disable replay passed. This targeted run used temporary signed fixtures and a prebuilt Registry with migration 0040 applied separately to the test database.
-- The deployed checks in `tools/distribution/files-interop.sh` and `tools/installer/tests/suite-browser.mjs` still need CI with the pinned workloads and both installer targets. Local fixtures do not establish end-to-end application compatibility.
+- The deployed checks in `tools/distribution/files-interop.sh` and `tools/installer/tests/suite-browser.mjs` needed CI with the pinned workloads and both installer targets. See the hosted qualification below. Local fixtures do not establish end-to-end application compatibility.
 
 ### Refreshed pins (2026-12-27, AMD64)
 
@@ -54,4 +54,11 @@ The standalone package inputs use Files `1.0.0-dev.16`, Documents `1.0.0-dev.22`
 - The installer preflight and contract checks, and the Shell checks, tests and build passed.
 - The Registry source suite passed, with the disable preview, premature-consumer refusal and ten-consumer checks. Two earlier local runs failed while the host was heavily loaded: one request got no answer within 5 seconds and another returned `CATALOG_UNAVAILABLE`. The cause was not established.
 
-Still open before this PRD closes: hosted installation, upgrade and interoperability runs of the complete suite at these pins (`installer.yml`, `release.yml` dry run and the `signed-compose` job).
+### Hosted qualification at `8dfe05d` (2026-12-27, AMD64)
+
+- [Installer run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52168383085): the clean Compose and Helm installations activated Files and Documents before the interrupted Spreadsheets request. All three signed editors required Files and contributed their action, Files had no reverse edge, and the dialog for disabling Files named exactly the three editors.
+- The same run's Helm job bumped only Contacts and Files. It restored Calendar and the three editors from unchanged packages with the seeded data intact, also after an interrupted update. Its Compose job updated from main at `fb51641`, before the editors required Files, and rolled back with the data intact. That update replaced the editor packages too, so it does not show unchanged editors on Compose.
+- [Release dry run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52168383125): the signed suite installed and updated on Compose and Helm.
+- [Dispatched qualification run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52168413462): in `signed-compose` the Registry refused each signed editor before Files was active, then Files received all three contributions without reverse bindings. The interoperability of Files, Mail and the editors passed.
+
+Still open before this PRD closes: the upgrade with unchanged editors on Compose. The `upgrade (ubuntu-24.04, providers)` job of `installer.yml` runs it (`tools/installer/tests/upgrade.sh providers`).

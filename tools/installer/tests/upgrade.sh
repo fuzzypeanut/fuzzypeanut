@@ -11,7 +11,10 @@
 #      backup belongs to another revision, leaving the running installation and its data untouched;
 #   5. rollback returns to the earlier revision with its data.
 #
-#   FP_HOME=... FP_TEST_BROWSER_IMAGE=... upgrade.sh BASE_REVISION
+#   FP_HOME=... FP_TEST_BROWSER_IMAGE=... upgrade.sh BASE_REVISION|providers
+#
+# With 'providers' (PRD 0043) the earlier revision is this checkout and the target only bumps the Contacts and Files
+# releases, so the update must replace both and restore their four required consumers from unchanged packages.
 #
 # Decision Q8 (PRD 0031): an installation made before the default applications were installed from the local source is
 # not updated in place, so when BASE_REVISION predates that switch the qualification is rebaselined: the earlier
@@ -26,7 +29,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 source tools/installer/tests/provider-update.sh
-base=${1:?Usage: upgrade.sh BASE_REVISION}
+base=${1:?Usage: upgrade.sh BASE_REVISION|providers}
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
 evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
@@ -88,7 +91,10 @@ earlier="$work/earlier"
 target="$work/target"
 trap 'git worktree remove --force "$earlier" >/dev/null 2>&1 || true; git worktree remove --force "$target" >/dev/null 2>&1 || true' EXIT
 rebaseline=
-if ! git show "$base:$suite" | grep -q '^source_applications()'; then
+if [[ "$base" == providers ]]; then
+    rebaseline='PRD 0043: from this checkout to Contacts and Files release bumps, not from an earlier revision'
+    printf 'REBASELINED upgrading from this checkout to Contacts and Files release bumps on top of it (PRD 0043)\n' | tee -a "$results"
+elif ! git show "$base:$suite" | grep -q '^source_applications()'; then
     rebaseline='decision Q8: from this checkout, not from the base revision'
     printf 'REBASELINED %s predates installing the applications from the local source (PRD 0031, decision Q8); upgrading from this checkout to Contacts and Files release bumps on top of it instead\n' \
         "$(git rev-parse --short=12 "$base")" | tee -a "$results"

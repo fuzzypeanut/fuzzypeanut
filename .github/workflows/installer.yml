@@ -251,11 +251,16 @@ jobs:
     # Install the previous revision (the pull request's base, or main's previous commit when dispatched) and seed data,
     # then qualify a failed update, an interrupted update, the update, refused rollback and restore, and rollback.
     # It builds both revisions itself, without the images job or a cache: the earlier installation must keep serving
-    # while update builds the new images.
+    # while update builds the new images. The second entry upgrades this checkout to Contacts and Files release bumps
+    # with unchanged consumers (PRD 0043), which a pull request's base revision rarely exercises.
+    name: upgrade (${{ matrix.runner }}${{ matrix.providers && ', providers' || '' }})
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
+        include:  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
+          - runner: ubuntu-24.04
+          - runner: ubuntu-24.04
+            providers: true
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
@@ -282,7 +287,7 @@ jobs:
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_CARGO_JOBS: '4'
           FP_CI_RECLAIM_BUILD_CACHE: '1'
-          BASE: ${{ github.event.pull_request.base.sha || 'HEAD^1' }}
+          BASE: ${{ matrix.providers && 'providers' || github.event.pull_request.base.sha || 'HEAD^1' }}
         run: bash tools/installer/tests/upgrade.sh "$BASE"
       - name: Collect diagnostics
         if: failure()
@@ -296,7 +301,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: upgrade-evidence-${{ matrix.runner }}
+          name: upgrade-evidence-${{ matrix.runner }}${{ matrix.providers && '-providers' || '' }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14
   helm:
