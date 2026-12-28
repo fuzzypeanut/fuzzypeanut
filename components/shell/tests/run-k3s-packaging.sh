@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 docker network create "$node" >/dev/null
-docker run -d --privileged --name "$node" --network "$node" "$cluster" server \
+docker run -d --privileged --restart on-failure:3 --name "$node" --network "$node" "$cluster" server \
     --disable traefik --disable servicelb --disable metrics-server >/dev/null
 for _ in $(seq 1 60); do
     kube get node -o name 2>/dev/null | grep -q '^node/' && break

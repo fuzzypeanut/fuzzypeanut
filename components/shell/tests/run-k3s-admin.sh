@@ -8,7 +8,7 @@ run_k3s_admin() {
     kube() { docker exec -i "$k3s" kubectl "$@"; }
     # FP_TEST_K3S_SUBNET: an explicit subnet for a host whose Docker address pools are exhausted.
     docker network create ${FP_TEST_K3S_SUBNET:+--subnet "$FP_TEST_K3S_SUBNET"} "$k3s" >/dev/null
-    docker run -d --privileged --name "$k3s" --network "$k3s" "$cluster" server \
+    docker run -d --privileged --restart on-failure:3 --name "$k3s" --network "$k3s" "$cluster" server \
         --disable traefik --disable servicelb --disable metrics-server >/dev/null
     local node=
     for _ in $(seq 1 120); do
