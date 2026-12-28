@@ -215,6 +215,15 @@ jobs:
             tools/installer/official-release-stable.json "$RUNNER_TEMP/pages-site"
           diff -r "$RUNNER_TEMP/resigned/site" "$RUNNER_TEMP/pages-site/pages/dev"
           [[ ! -e "$RUNNER_TEMP/pages-site/pages/stable" ]]
+      # PRD 0095 R-8, A-5: this release promoted to a stable one with test-only keys, without building anything.
+      - name: Promote the release to a stable one (test-only keys)
+        env:
+          FP_PLAIN_HTTP: '1'
+          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
+        run: |
+          bash tools/distribution/tests/promote.sh localhost:5001/fuzzypeanut "0.1.0-dev.$GITHUB_RUN_NUMBER" \
+            "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/promotion"
+          rm -rf "$RUNNER_TEMP"/promotion/*/layouts
       - name: Verify each released file with the documented openssl command
         run: |
           site=$RUNNER_TEMP/release/site

@@ -21,6 +21,12 @@
 #       OUT/pages/stable from source:stable, each verified against its release description (DEVELOPMENT, STABLE). A
 #       deployment replaces the whole site, so every one needs both (PRD 0095 R-6). Without a stable release the site
 #       holds dev alone. Needs no key.
+#   promote DESTINATION CANDIDATE DIGEST VERSION DEVELOPMENT STABLE OUT
+#       Make the stable release VERSION from DESTINATION's development release CANDIDATE (0.1.0-dev.N), whose suite.json
+#       has DIGEST, without rebuilding anything (PRD 0095 R-8): verify the candidate against DEVELOPMENT, refuse one older
+#       than 30 days, scan its images again (FP_TRIVY_IMAGE), then sign the same images, frontends and installer files
+#       with the keys of the release description STABLE and stage them as stage does. `publish` then publishes OUT.
+#       Everything that can be refused is, before a key is read; only the version check needs the new packages.
 #   last-stable DESTINATION STABLE OUT
 #       Write the suite.json of DESTINATION's last stable release to OUT/suite.json, for FP_STABLE_SUITE below, after
 #       verifying source:stable as pages does. Before the first stable release it writes none. Needs no key.
@@ -81,12 +87,14 @@ verify_file() {
         "-sigfile", sys.argv[2] + ".sig", "-in", sys.argv[2]], check=True, stdout=subprocess.DEVNULL)' "$1" "$2" ||
         fail "$2: the signature does not verify with the committed publisher key"
 }
-# load_keys [index]: the keys in FP_RELEASE_KEYS, or with `index` only the index key.
+# load_keys [index|stable]: the keys in FP_RELEASE_KEYS, or with `index` only the index key.
 load_keys() {
+    local expected=development
+    [[ "${1:-}" != stable ]] || expected=stable
     keys=$(realpath "${FP_RELEASE_KEYS:?Set FP_RELEASE_KEYS to the private key directory}")
-    # Only development releases are made here. Stable ones need the separate keys, gates and owner approval of PRD 0095.
-    [[ "${1:-}" == index || "$(jq -er .channel "$official")" == development ]] ||
-        fail 'This script makes only development releases; the release description names another channel'
+    # Only promote signs a stable release, with keys of its own (PRD 0095 R-10); stage makes development releases.
+    [[ "${1:-}" == index || "$(jq -er .channel "$official")" == "$expected" ]] ||
+        fail "This command makes only $expected releases; the release description names another channel"
     [[ -f "$keys/index/index.key" && ( "${1:-}" == index || -f "$keys/publisher/publisher.key" ) ]] || fail 'FP_RELEASE_KEYS lacks a key'
     mounts+=(-v "$keys:$keys:ro")
     # Refuses the committed placeholders and any key whose public part differs from the committed one (R-4, R-5).
@@ -172,6 +180,60 @@ carry_revoked() {
     py tools/distribution/release-image.py revoked "$out/index-unsigned.json" "$previous" "$out/trust.json" \
         >"$out/index-revoked.json"
     mv "$out/index-revoked.json" "$out/index-unsigned.json"
+}
+
+# admit MANIFESTS: Registry admission of every package, MANIFESTS/APP-manifest.json. Sets receipts, one per architecture.
+admit() {
+    say "Registry admission of every package for $release_arches (verify-packages.sh)"
+    local admission="$out/admission" app arch blob
+    mkdir -p "$admission/packages/blobs" "$admission/digests"
+    for blob in "$out"/layouts/*/blobs/sha256/* "$out"/site/blobs/sha256/*; do
+        [[ -e "$admission/packages/blobs/${blob##*/}" ]] || cp -l "$blob" "$admission/packages/blobs/"
+    done
+    for app in "${apps[@]}"; do
+        cp "$1/$app-manifest.json" "$admission/packages/$app.json"
+        awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt" >"$admission/digests/$app.digest"
+    done
+    chmod -R a+rX "$admission"
+    for arch in "${architectures[@]}"; do
+        bash tools/distribution/verify-packages.sh "$registry_image" "$arch" "$admission/packages" "$out/trust.json" \
+            "$admission/digests" >"$out/packages-$arch.json"
+        receipts+=("$out/packages-$arch.json")
+    done
+    rm -rf "$admission"
+}
+# bootstrap TEMPLATE: writes install.sh and signs it and the installer bundle.
+bootstrap() {
+    local file
+    py -c 'import sys; from pathlib import Path
+template, url, version, pem, notice, architectures = sys.argv[1:]
+text = Path(template).read_text().replace("@FP_RELEASE_URL@", url).replace("@FP_RELEASE_VERSION@", version)
+text = text.replace("@FP_RELEASE_NOTICE@", notice).replace("@FP_RELEASE_ARCHITECTURES@", architectures)
+sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip()))' \
+        "$1" "$(jq -er .source.url "$official")" "$suite_version" "$out/publisher.pem" \
+        "$(jq -er .notice "$official")" "$release_arches" \
+        >"$out/site/install.sh"
+    for file in fuzzypeanut-installer.tar.gz install.sh; do
+        bash tools/distribution/sign-suite-candidate.sh "$out/site/$file" "$keys/publisher/publisher.key" >"$out/site/$file.sig"
+        verify_file "$out/publisher.pem" "$out/site/$file"
+    done
+}
+# stage_source TAG: pushes the source tree as source:TAG and checks the whole staged release.
+stage_source() {
+    local name tag digest
+    say "Staging the source tree as source:$1"
+    chmod -R a+rX "$out/site"
+    (cd "$out" && oras push --plain-http --artifact-type application/vnd.fuzzypeanut.source.v1 \
+        --annotation "org.opencontainers.image.description=FuzzyPeanut source index: $(jq -er .notice "$official")" \
+        "$staging/source:$1" site >/dev/null)
+    digest=$(oras manifest fetch --plain-http --descriptor "$staging/source:$1" | jq -er .digest)
+    printf 'source %s %s\n' "$1" "$digest" >>"$out/images.txt"
+
+    say 'Verifying the staged release'
+    while read -r name tag digest; do
+        check_pushed "$staging/$name:$tag" "$digest" --plain-http
+        [[ "$name" == source ]] || check_referrers "$staging/$name@$digest" --plain-http
+    done <"$out/images.txt"
 }
 
 stage() {
@@ -271,23 +333,7 @@ stage() {
     done
     cp "$root/sources/local/blobs/sha256/"* "$out/site/blobs/sha256/"
 
-    say "Registry admission of every package for $release_arches (verify-packages.sh)"
-    local admission="$out/admission"
-    mkdir -p "$admission/packages/blobs" "$admission/digests"
-    for blob in "$out"/layouts/*/blobs/sha256/* "$out"/site/blobs/sha256/*; do
-        [[ -e "$admission/packages/blobs/${blob##*/}" ]] || cp -l "$blob" "$admission/packages/blobs/"
-    done
-    for app in "${apps[@]}"; do
-        cp "$root/operator/$app-manifest.json" "$admission/packages/$app.json"
-        awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt" >"$admission/digests/$app.digest"
-    done
-    chmod -R a+rX "$admission"
-    for arch in "${architectures[@]}"; do
-        bash tools/distribution/verify-packages.sh "$registry_image" "$arch" "$admission/packages" "$out/trust.json" \
-            "$admission/digests" >"$out/packages-$arch.json"
-        receipts+=("$out/packages-$arch.json")
-    done
-    rm -rf "$admission"
+    admit "$root/operator"
 
     say 'Building and signing the installer bundle and install.sh (R-14)'
     # The bundle carries the official-release.json this release is signed against (the committed one on main) and
@@ -316,18 +362,7 @@ stage() {
         --mtime="@$(git log -1 --format=%ct HEAD)" "${extra[@]}"
     gzip -9n <"$out/installer.tar" >"$out/site/fuzzypeanut-installer.tar.gz"
     rm -rf "$out/installer.tar" "$out/installer-release"
-    py -c 'import sys; from pathlib import Path
-template, url, version, pem, notice, architectures = sys.argv[1:]
-text = Path(template).read_text().replace("@FP_RELEASE_URL@", url).replace("@FP_RELEASE_VERSION@", version)
-text = text.replace("@FP_RELEASE_NOTICE@", notice).replace("@FP_RELEASE_ARCHITECTURES@", architectures)
-sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip()))' \
-        tools/installer/install.sh.in "$(jq -er .source.url "$official")" "$suite_version" "$out/publisher.pem" \
-        "$(jq -er .notice "$official")" "$release_arches" \
-        >"$out/site/install.sh"
-    for file in fuzzypeanut-installer.tar.gz install.sh; do
-        bash tools/distribution/sign-suite-candidate.sh "$out/site/$file" "$keys/publisher/publisher.key" >"$out/site/$file.sig"
-        verify_file "$out/publisher.pem" "$out/site/$file"
-    done
+    bootstrap tools/installer/install.sh.in
 
     say "Assembling and signing suite.json $suite_version"
     jq -s --arg arches "$release_arches" --arg version "$suite_version" \
@@ -353,19 +388,7 @@ sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip(
     [[ "$(jq -r .channel "$out/site/suite.json")" == development ]] || fail 'suite.json is not marked development'
     no_key_material "$out" "$artifacts"
 
-    say "Staging the source tree as source:dev.$n"
-    chmod -R a+rX "$out/site"
-    (cd "$out" && oras push --plain-http --artifact-type application/vnd.fuzzypeanut.source.v1 \
-        --annotation "org.opencontainers.image.description=FuzzyPeanut source index: development release, not for production" \
-        "$staging/source:dev.$n" site >/dev/null)
-    digest=$(oras manifest fetch --plain-http --descriptor "$staging/source:dev.$n" | jq -er .digest)
-    printf 'source dev.%s %s\n' "$n" "$digest" >>"$out/images.txt"
-
-    say 'Verifying the staged release'
-    while read -r name tag digest; do
-        check_pushed "$staging/$name:$tag" "$digest" --plain-http
-        [[ "$name" == source ]] || check_referrers "$staging/$name@$digest" --plain-http
-    done <"$out/images.txt"
+    stage_source "dev.$n"
     say "Staged release $suite_version: $(wc -l <"$out/images.txt") artifacts"
 }
 
@@ -392,13 +415,16 @@ publish() {
         printf '    %s/%s:%s %s\n' "$destination" "$name" "$tag" "$digest"
     done
     tag=$(awk '$1 == "source" { print $2 }' "$out/images.txt")
-    oras tag "${destination_http[@]}" "$destination/source:$tag" dev >/dev/null
+    # The tag that the channel's installations and the Pages site follow.
+    local moving=stable
+    [[ "$tag" != dev.* ]] || moving=dev
+    oras tag "${destination_http[@]}" "$destination/source:$tag" "$moving" >/dev/null
     say 'Verifying the published release'
     while read -r name tag digest; do
         check_pushed "$destination/$name:$tag" "$digest" "${destination_http[@]}"
         [[ "$name" == source ]] || check_referrers "$destination/$name@$digest" "${destination_http[@]}"
     done <"$out/images.txt"
-    check_pushed "$destination/source:dev" "$(awk '$1 == "source" { print $3 }' "$out/images.txt")" "${destination_http[@]}"
+    check_pushed "$destination/source:$moving" "$(awk '$1 == "source" { print $3 }' "$out/images.txt")" "${destination_http[@]}"
 }
 
 resign() {
@@ -457,12 +483,15 @@ tree_exists() {
         fail "$destination/source:$tag cannot be read, although source:$other can: $(cat "$out/tree.err")"
     return 1
 }
-# Copies the published tree of OFFICIAL's channel to TARGET, after checking it against the public keys in OFFICIAL.
+# fetch_tree OFFICIAL TARGET [TAG]
+# Copies the published tree of OFFICIAL's channel (or its release TAG) to TARGET, after checking it against the public
+# keys in OFFICIAL.
 # An expired index passes with a warning: refusing it would keep the other channel from being deployed.
 fetch_tree() {
     local official=$1 target=$2 channel tag=stable pulled site arch image file blob
     channel=$(jq -er .channel "$official")
     [[ "$channel" == stable ]] || tag=dev
+    tag=${3:-$tag}
     pulled=$out/pulled-$tag site=$out/pulled-$tag/site
     mounts+=(-v "$official:$official:ro")
     mkdir "$pulled"
@@ -490,7 +519,8 @@ fetch_tree() {
     for file in "$site"/blobs/sha256/*; do
         [[ "$(digest_of "$file")" == "sha256:${file##*/}" ]] || fail "source:$tag: blob ${file##*/} has another digest"
     done
-    jq -er '.plugins[].versions[] | .manifest.digest, .frontend[].digest' "$site/index.json" >"$out/$tag.blobs"
+    # A revoked version keeps its entry, but later trees do not hold its files, and the Registry installs none.
+    jq -er '.plugins[].versions[] | select(.revoked | not) | .manifest.digest, .frontend[].digest' "$site/index.json" >"$out/$tag.blobs"
     while read -r blob; do
         [[ -f "$site/blobs/sha256/${blob#sha256:}" ]] || fail "source:$tag lacks the listed blob $blob"
     done <"$out/$tag.blobs"
@@ -540,8 +570,106 @@ last_stable() {
     say "The last stable release is $(jq -er .version "$out/suite.json")"
 }
 
+promote() {
+    [[ $# == 7 ]] || fail 'Usage: release.sh promote DESTINATION CANDIDATE DIGEST VERSION DEVELOPMENT STABLE OUT'
+    local candidate=$2 candidate_digest=$3 development name amd64 version index tag revision
+    local -a receipts=() last=()
+    local -A tags=()
+    suite_version=$4 development=$(realpath "$5") official=$(realpath "$6")
+    [[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[1-9][0-9]*$ && "$candidate_digest" =~ ^sha256:[a-f0-9]{64}$ ]] ||
+        fail 'Name the candidate, a published development release, and the digest of its suite.json'
+    [[ "$suite_version" =~ ^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "$suite_version is not a stable version"
+    [[ "$release_arches" == amd64 ]] || fail 'A stable release supports only AMD64 (#246): set FP_RELEASE_ARCHITECTURES=amd64'
+    [[ "$(jq -er .channel "$development") $(jq -er .channel "$official")" == 'development stable' ]] ||
+        fail 'Name the development release description, then the stable one'
+    : "${FP_TRIVY_IMAGE:?Provide a reviewed digest-pinned Trivy scanner image}"
+    published_trees "$1" "$7"
+    [[ ! -e "$out/site" && ! -e "$out/candidate" ]] || fail "$out already holds a release"
+
+    # Everything up to load_keys only reads and checks. A refusal there has read no key and pushed nothing to DESTINATION.
+    if tree_exists stable; then
+        fetch_tree "$official" "$out/stable"
+        last=("$out/stable/suite.json")
+    fi
+    say "Checking the candidate $candidate"
+    fetch_tree "$development" "$out/candidate" "dev.${candidate##*-dev.}"
+    py tools/distribution/promote.py candidate "$out/candidate" "$candidate" "$candidate_digest" >"$out/candidate-images.txt"
+    revision=$(jq -er .revision "$out/candidate/suite.json")
+    git merge-base --is-ancestor "$revision" HEAD || fail "The candidate's revision $revision is not part of this branch"
+    while read -r name tag; do tags[$name]=$tag; done < <(git show "$revision:tools/distribution/images.tsv" |
+        awk '!/^#/ && NF { print $1, $5 }')
+    [[ "$(cut -d' ' -f1 "$out/candidate-images.txt" | sort)" == "$(printf '%s\n' "${!tags[@]}" | sort)" ]] ||
+        fail "The candidate does not hold every image of its revision"
+
+    say 'Copying the candidate'"'"'s images by digest'
+    mkdir "$out/layouts" "$out/scans"
+    : >"$out/images.txt"
+    while read -r name amd64 version index <&3; do
+        tag=${tags[$name]}-dev.${candidate##*-dev.}
+        # Only an application's image index is named by a signature, in its package.
+        [[ -n "$index" ]] ||
+            index=$(oras manifest fetch "${destination_http[@]}" --descriptor "$destination/$name:$tag" | jq -er .digest)
+        check_referrers "$destination/$name@$index" "${destination_http[@]}"
+        version=${version:-$suite_version}
+        oras cp "${destination_http[@]/#--/--from-}" --to-oci-layout "$destination/$name@$index" "$out/layouts/$name:$version" >/dev/null
+        py tools/distribution/promote.py image "$out/layouts/$name" "$name" "$amd64" "$index"
+        printf '%s %s %s\n' "$name" "$version" "$index" >>"$out/images.txt"
+        printf '    %s %s-dev.%s -> %s %s\n' "$name" "${tags[$name]}" "${candidate##*-dev.}" "$version" "$index"
+    done 3<"$out/candidate-images.txt"
+    while read -r name version index <&3; do
+        guard "$destination/$name:$version" "$index" || echo "    $name:$version already names this image"
+    done 3<"$out/images.txt"
+    # A stable source tag never moves, so a finished promotion cannot run again under the same version.
+    guard "$destination/source:$suite_version" none
+
+    say 'Scanning the candidate'"'"'s images with current data (R-9)'
+    while read -r name _ <&3; do
+        tar -cf "$out/scan.tar" -C "$out/layouts/$name" .
+        bash tools/distribution/scan-image.sh "$out/scan.tar" "$out/scans/$name.vulnerabilities.json" || {
+            jq -r '.Results[]?.Vulnerabilities[]? | "    \(.Severity) \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion)"' \
+                "$out/scans/$name.vulnerabilities.json" >&2 || true
+            fail "$name: the scan failed or found a high or critical vulnerability"
+        }
+    done 3<"$out/images.txt"
+    rm "$out/scan.tar"
+
+    load_keys stable
+    say 'Signing the seven packages with the stable publisher key'
+    n=$(date -u +%s)
+    py tools/distribution/promote.py packages "$out/candidate" "$out/dev.${candidate##*-dev.}.pem" "$official" \
+        "$keys/publisher/publisher.key" "$n" "$out/packages"
+    mv "$out/packages/index-unsigned.json" "$out/index-unsigned.json"
+    # The revoked versions of the last stable release carry forward (R-5).
+    [[ ${#last[@]} == 0 ]] || FP_PREVIOUS_SOURCE=$out/stable carry_revoked
+    mkdir -p "$out/site"
+    mv "$out/packages/blobs" "$out/site/blobs"
+    say 'Signing the source index with the stable index key'
+    sign_index "$out/index-unsigned.json" >"$out/site/index.json"
+    verify_index "$out/site/index.json" "$n"
+    admit "$out/packages/manifests"
+
+    say 'Repacking the candidate'"'"'s installer with the stable release description'
+    py tools/distribution/promote.py bundle "$out/candidate/fuzzypeanut-installer.tar.gz" "$official" "$suite_version" \
+        "$out/site/fuzzypeanut-installer.tar.gz" "$out/install.sh.in"
+    bootstrap "$out/install.sh.in"
+
+    say "Assembling and signing suite.json $suite_version"
+    py tools/distribution/promote.py suite "$out/candidate" "${receipts[0]}" "$suite_version" \
+        "$(digest_of "$out/site/fuzzypeanut-installer.tar.gz")" "$(digest_of "$out/site/install.sh")" "${last[@]}" >"$out/site/suite.json"
+    bash tools/distribution/sign-suite-candidate.sh "$out/site/suite.json" "$keys/publisher/publisher.key" >"$out/site/suite.sig"
+    bash tools/installer/plan.sh "$out/site/suite.json" "$out/site/suite.sig" "$out/publisher.pem" amd64 --channel stable >/dev/null
+    no_key_material "$out"
+
+    say 'Staging the images under their stable versions'
+    while read -r name version index <&3; do
+        oras cp -r "${destination_http[@]/#--/--from-}" --to-plain-http "$destination/$name@$index" "$staging/$name:$version" >/dev/null
+    done 3<"$out/images.txt"
+    stage_source "$suite_version"
+    say "Staged stable release $suite_version from $candidate: $(wc -l <"$out/images.txt") artifacts"
+}
+
 case "${1:-}" in
-    stage | publish | resign | pages) command=$1; shift; "$command" "$@" ;;
+    stage | publish | resign | pages | promote) command=$1; shift; "$command" "$@" ;;
     last-stable) shift; last_stable "$@" ;;
     *) sed -n '2,/^# Environment: /p' "$0" | sed '$d' >&2; exit 2 ;;
 esac
