@@ -924,7 +924,12 @@ database_exists() {
     volumes=$(docker volume ls -q) || return 0
     grep -qxF "${project}_postgres-data" <<<"$volumes"
 }
-database_running() { [[ -n "$(dc ps -q --status running postgres 2>/dev/null)" ]]; }
+# Whether PostgreSQL runs. If that cannot be told, it counts as running, so that nobody stops it.
+database_running() {
+    local running
+    running=$(dc ps -q --status running postgres 2>/dev/null) || return 0
+    [[ -n "$running" ]]
+}
 database_stop() { dc stop postgres >/dev/null; }
 
 # The publisher keys that the Registry holds as revoked, as {KEY_ID: entry}, read from its database, so that the
@@ -998,13 +1003,15 @@ check_restored_trust() {
     tag=$(cat "$home/tag")
     # If the installed release's list of compromised keys is damaged, every revoked key counts.
     named_publishers "$tag" >/dev/null 2>&1 || only=''
+    # An earlier restore was compared, then deleted the data, and did not finish loading the backup. PostgreSQL can answer
+    # with the keys but without the journal that says which were revoked for good, so every revoked key counts.
+    if [[ -f "$home/.restoring" ]]; then
+        only=''
+        echo 'Warning: an earlier restore did not finish, so the current database may be incomplete, and this backup cannot be fully compared with it. If a publisher key was revoked after this backup, revoke it again in the Administrative Shell, under Publishers.' >&2
+    fi
     database_running || started=1
     if ! revoked=$(revoked_publishers $only "$tag" 2>/dev/null); then
-        # An earlier restore was compared, then deleted the data, and did not finish loading the backup.
-        if [[ -f "$home/.restoring" ]]; then
-            echo 'Warning: an earlier restore did not finish, so there is no database to compare this backup with. If a publisher key was revoked after this backup, revoke it again in the Administrative Shell, under Publishers.' >&2
-            return
-        fi
+        [[ ! -f "$home/.restoring" ]] || return 0
         [[ -z "$started" ]] || database_stop || true
         fail 'The current database does not answer, so this restore could trust a revoked publisher key again. Nothing was changed. To restore anyway, add --ignore-revocations, then revoke the key again in the Administrative Shell, under Publishers.'
     fi
