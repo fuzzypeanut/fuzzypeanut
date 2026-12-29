@@ -139,6 +139,11 @@ The owner confirmed the recommended answers S-1 to S-9 of [PRD 0095](../prds/Tod
 
 No key, environment, tag or publication follows from this entry. S-10 (revoked keys in a rollback) and S-11 (applications that the update disables) are still provisional.
 
+## Mail hosting after 1.0.0, and two repairs before it (owner-directed, 2026-12-29)
+
+- **Mail hosting is switched off in 1.0.0.** Mail 1.0.0 is a client for existing providers. Hosting mail on the own server comes as soon as possible afterwards, planned for 1.1. This completes S-7 of [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions). The gates of [PRD 0058](../prds/Todo/0058-integrated-mail-hosting.md) and [Mail PRD 0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md) stay as they are.
+- **Two changes go into 1.0.0 once they are reviewed and tested:** applications keep running while the Registry does not answer, and an open page is not reloaded at the first unanswered check.
+
 ## PRD order and numbers (proposed, 2026-12-22)
 
 The [execution order](../prds/README.md#execution-order) in the PRD index decides the order of work. PRD numbers no longer follow it and are not reassigned. This replaces "PRD numbers follow execution order" of 2026-12-13, because the PRDs are now spread over five repositories and requirement IDs such as `MAIL-0077-01` contain the number.
