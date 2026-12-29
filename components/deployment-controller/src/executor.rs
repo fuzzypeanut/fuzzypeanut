@@ -751,10 +751,15 @@ fn safe_runtime_shape(workload: &Value, connected: bool) -> bool {
             .into_iter().all(|field| field.is_null() || *field == json!([]))))
 }
 
-/// Whether a pass ended only because the Docker Engine did not answer in time. The Registry confirmed the fence before the
-/// pass asked the engine anything, so what runs may go on running, and the next pass completes or replaces the rest.
-fn engine_was_silent(target: &Target, error: &str) -> bool {
-    matches!(target, Target::Compose) && error == "ADAPTER_UNAVAILABLE"
+/// Whether a pass that ended with `error` leaves what it finds in place, and the next pass goes on from there.
+///
+/// A Registry that does not answer has denied nothing. It denies a withdrawn or replaced fence as soon as it answers again,
+/// and that pass removes the workload. On Compose two more errors only follow the Registry's confirmation in the same
+/// pass: the Docker Engine did not answer in time, or the settings lack a database URL that can be restored or cannot be
+/// parsed. Cleanup would delete those settings with everything an operator added.
+fn keeps_workload(target: &Target, error: &str) -> bool {
+    error == "HANDOFF_UNAVAILABLE"
+        || matches!(target, Target::Compose) && matches!(error, "ADAPTER_UNAVAILABLE" | crate::provision::DATABASE_FAILED)
 }
 
 /// Whether `container` belongs to this execution and was created but never started.
@@ -834,20 +839,10 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
         let enrollment = if connected { enroll::Enrollment::from_env()? } else { None };
         let result = execute(&adapter, &fence, &owner, connected, enrollment.as_ref()).await;
         let result = match result {
-            // The Registry confirmed the fence in this pass, but the settings on Compose lack a database URL that can be
-            // restored, or cannot be parsed. Cleanup would delete them with everything an operator added.
-            Err(error) if error == crate::provision::DATABASE_FAILED && matches!(adapter.target, Target::Compose) => Err(error),
-            Err(error) if engine_was_silent(&adapter.target, error) => Err(error),
+            Err(error) if keeps_workload(&adapter.target, error) => Err(error),
             Err(error) => {
-                // Before the workload goes, so that the Registry does not activate an installation that has none. An
-                // answer also confirms the fence, so a Registry that was only slow does not cost the workload.
+                // Before the workload goes, so that the Registry does not activate an installation that has none.
                 let standing = if error == "HANDOFF_DENIED" { Err(error) } else { withdraw(&fence).await };
-                if error == "HANDOFF_UNAVAILABLE" && standing.is_ok() {
-                    if !watch { return Err(error); }
-                    eprintln!("{error}");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
                 match adapter.cleanup(&owner, connected, organization, enrollment.as_ref()).await {
                     Ok(true) if standing == Err("HANDOFF_DENIED") => {
                         let retired = match (&enrollment, &adapter.target) {
@@ -1011,7 +1006,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
 
 #[cfg(test)]
 mod tests {
-    use super::{Adapter, OWNER, Target, engine_image_approved, engine_was_silent, installation_id, never_started};
+    use super::{Adapter, OWNER, Target, engine_image_approved, keeps_workload, installation_id, never_started};
     use reqwest::{Client, StatusCode, Url};
     use serde_json::{Value, json};
     use std::{io::{Read, Write}, net::TcpListener, thread};
@@ -1080,13 +1075,17 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_engine_does_not_cost_a_running_application_its_container() {
-        assert!(engine_was_silent(&Target::Compose, "ADAPTER_UNAVAILABLE"));
-        for error in ["HANDOFF_DENIED", "HANDOFF_UNAVAILABLE", "ADAPTER_WORKLOAD_MISMATCH", "ADAPTER_CREATE_FAILED"] {
-            assert!(!engine_was_silent(&Target::Compose, error), "{error}");
-        }
+    fn silence_does_not_cost_a_running_application_its_workload_and_a_denial_does() {
         let kubernetes = Target::Kubernetes { namespace: "a".into(), token: "b".into(), installation: None };
-        assert!(!engine_was_silent(&kubernetes, "ADAPTER_UNAVAILABLE"));
+        for error in ["HANDOFF_UNAVAILABLE", "ADAPTER_UNAVAILABLE", crate::provision::DATABASE_FAILED] {
+            assert!(keeps_workload(&Target::Compose, error), "{error}");
+            assert_eq!(keeps_workload(&kubernetes, error), error == "HANDOFF_UNAVAILABLE", "{error}");
+        }
+        for error in ["HANDOFF_DENIED", "HANDOFF_RESPONSE_INVALID", "INVALID_ARCHITECTURE", "ADAPTER_WORKLOAD_MISMATCH",
+            "ADAPTER_WORKLOAD_DELETING", "ADAPTER_CREATE_FAILED"]
+        {
+            assert!(!keeps_workload(&Target::Compose, error) && !keeps_workload(&kubernetes, error), "{error}");
+        }
     }
 
     #[test]

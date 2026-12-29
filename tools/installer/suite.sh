@@ -1042,8 +1042,8 @@ missing_applications() {
 }
 application_names() { awk '!seen[$3]++ {print $3}' | sed 's/^org\.fuzzypeanut\.//' | paste -sd, - | sed 's/,/, /g'; }
 
-# The controller removes a workload when the Registry does not confirm it, also when the Registry is only away for a
-# moment. Before install or update reports success, start again what is missing. No new attempt starts after ten minutes.
+# A workload can be missing after a start that failed or after the controller removed it. Before install or update reports
+# success, start again what is missing. No new attempt starts after ten minutes.
 ensure_applications() {
     local missing again='' list request fence plugin until=$((SECONDS + 600))
     while true; do

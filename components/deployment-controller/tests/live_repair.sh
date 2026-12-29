@@ -126,11 +126,11 @@ missing_workload_comes_back() {
     echo 'PASS a hold keeps the controller from starting it, and ends with the command that took it'
 }
 
-# After the installation is disabled: the workload that was missing at that moment stays away.
+# After the installation is disabled and its workload removed: it stays away.
 no_workload_returns() {
     for _ in $(seq 1 30); do
         ! workload_there || { echo 'FAIL the workload of a disabled installation came back' >&2; return 1; }
         sleep 1
     done
-    echo 'PASS nothing started the missing workload of a disabled installation'
+    echo 'PASS nothing started the removed workload of a disabled installation'
 }

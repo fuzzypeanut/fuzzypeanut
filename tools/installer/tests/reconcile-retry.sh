@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # The installer's own reconcile_connected against a stand-in controller: a brief Registry outage and an engine
-# that answers late are retried, an outage that lasts is reported, and any other refusal is not tried again. Also that
-# Kubernetes' observe_running brings back the workload that the controller removed when the Registry did not answer.
+# that answers late are retried, an outage that lasts is reported, and any other refusal is not tried again.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 source <(sed -n '/^reconcile_connected() {$/,/^}$/p' tools/installer/suite.sh)
@@ -35,27 +34,6 @@ check 20 ADAPTER_WORKLOAD_DELETING 1 15
 check 1 'ADAPTER_CLEANUP_FAILED during cleanup after ADAPTER_WORKLOAD_MISMATCH' 0 2
 check 9 HANDOFF_DENIED 1 1
 check 9 ADAPTER_WORKLOAD_MISMATCH 1 1
-source <(sed -n '/^observe_running() {$/,/^}$/p' tools/installer/kubernetes.sh)
-workloads=fp-workloads gone=
-workload_ready() {
-    echo ready >>"$calls"
-    [[ "$1" == host && "${*:2}" == 'mail digest tag' && $(grep -c ready "$calls") != "$gone" && $gone != stuck ]]
-}
-kubectl() { [[ "$*" == '-n fp-workloads get deployment/host' && $gone == stuck ]]; }
-observe() { # FAILURES CODE STATUS CALLS
-    local failures=$1 code=$2 status=0 # the wait counts as a line too
-    : >"$calls"
-    observe_running host request fence mail digest tag 2>/dev/null || status=$?
-    [[ $status == "$3" && $(paste -sd' ' "$calls") == "$4" ]] ||
-        { echo "observation, $code after $failures: status $status, $(paste -sd' ' "$calls")" >&2; exit 1; }
-}
-observe 0 none 0 'ready call'
-observe 2 HANDOFF_UNAVAILABLE 0 'ready call call ready call'
-observe 9 HANDOFF_DENIED 1 'ready call call'
-gone=2
-observe 2 HANDOFF_UNAVAILABLE 0 'ready call call ready call ready call'
-gone=stuck
-observe 0 none 1 ready
 echo 'PASS a brief Registry outage and a late engine are retried during start, and a refusal is not'
 
 # The hold on the controller's repairs is granted before the command goes on, and ends with the command, however it ends.

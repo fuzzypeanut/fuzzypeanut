@@ -297,11 +297,35 @@ if [[ "$native_watch" == 1 ]]; then
         release_from_browser enable 4
         echo "PASS unattended $native_target applied browser-approved upgrade, rollback and re-enablement"
     fi
-    if [[ "$enrollment" == 1 ]]; then
-        missing_workload_comes_back
-        remove_workload
-    fi
+    if [[ "$enrollment" == 1 ]]; then missing_workload_comes_back; fi
+    # The Registry is away: the reconciler leaves the workload and its keys alone. The approval is withdrawn meanwhile, in
+    # the database that the Shell writes to. Once the Registry is back it denies the fence, and both are removed.
+    local_workload() {
+        if [[ "$native_target" == kubernetes ]]; then
+            kube -n fp-workloads get deployment "fp-$workload_hash" -o jsonpath='{.metadata.uid} {.metadata.deletionTimestamp}'
+        else docker ps -q --filter "label=fuzzypeanut.io/execution=$owner"; fi
+    }
+    reconciler_logs() {
+        if [[ "$native_target" == kubernetes ]]; then kube -n fp-control logs native-reconciler 2>&1
+        else docker logs "$project-native-reconciler" 2>&1; fi
+    }
+    kept=$(local_workload)
+    test -n "$kept"
+    refusals=$(reconciler_logs | grep -c HANDOFF_UNAVAILABLE || true)
+    docker pause "$project-registry" >/dev/null
+    if [[ "$native_target" == kubernetes ]]; then
+        if kubernetes_reconcile registry-away >"$root/away" 2>&1; then cat "$root/away"; exit 1; fi
+    elif controller_run reconcile-connected >"$root/away" 2>&1; then cat "$root/away"; exit 1; fi
+    grep -x HANDOFF_UNAVAILABLE "$root/away"
     native_install_browser disable
+    for _ in $(seq 1 60); do
+        (( $(reconciler_logs | grep -c HANDOFF_UNAVAILABLE || true) < refusals + 3 )) || break
+        sleep 1
+    done
+    (( $(reconciler_logs | grep -c HANDOFF_UNAVAILABLE || true) >= refusals + 3 ))
+    test "$(local_workload)" = "$kept"
+    docker unpause "$project-registry" >/dev/null
+    echo "PASS $native_target kept the workload while the Registry was away, also after its approval was withdrawn"
     wait_native_cleanup
     if [[ "$enrollment" == 1 ]]; then no_workload_returns; fi
     if [[ "$enrollment" == 1 && "$native_target" == kubernetes ]]; then verify_kube_unenrollment "$principal"
@@ -421,11 +445,14 @@ echo 'PASS restarted controller rediscovered the same running workload after SIG
 docker pause "$project-registry" >/dev/null
 if reconcile >"$root/unavailable" 2>&1; then cat "$root/unavailable"; exit 1; fi
 grep -x HANDOFF_UNAVAILABLE "$root/unavailable"
+test "$(docker ps -q --filter "label=fuzzypeanut.io/execution=$owner")" = "$object"
+docker rm -f "$object" >/dev/null
+if reconcile >"$root/unavailable" 2>&1; then cat "$root/unavailable"; exit 1; fi
 test -z "$(docker ps -aq --filter "label=fuzzypeanut.io/execution=$owner")"
 docker unpause "$project-registry" >/dev/null
 reconcile
 test -n "$(docker ps -q --filter "label=fuzzypeanut.io/execution=$owner")"
-echo 'PASS unavailable authority failed closed and recovered after an authoritative check'
+echo 'PASS an unavailable authority left the running workload alone, and no new one started without it'
 if [[ "${FP_TEST_K3S:-0}" == 1 ]]; then
     source components/deployment-controller/tests/live_automatic_kubernetes.sh
     if [[ "${FP_TEST_LIVE_READINESS:-0}" == 1 ]]; then
