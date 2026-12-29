@@ -75,7 +75,11 @@ case "${1:-}" in
           bash "$app_source/tests/run-service.sh" ;;
       documents) FP_TEST_DOCUMENTS_IMAGE=fp-ci-app:local bash "$app_source/tests/run-backend.sh" ;;
       files) FP_TEST_FILES_IMAGE=fp-ci-app:local bash "$app_source/tests/run.sh" ;;
-      mail) FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_GROUPS=1 bash "$app_source/tests/run.sh" ;;
+      mail)
+        # The suite runs the tests that need its PostgreSQL in the image of the Dockerfile's test target.
+        build "$app_source" "$app_source/Dockerfile" fp-ci-app-test:local --target test
+        FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_MAIL_UNIT_IMAGE=fp-ci-app-test:local FP_TEST_GROUPS=1 \
+          bash "$app_source/tests/run.sh" ;;
     esac
     ;;
   files-browser)
