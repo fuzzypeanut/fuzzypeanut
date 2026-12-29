@@ -280,6 +280,17 @@ jobs:
           FP_CARGO_JOBS: '4'
           FP_TEST_OFFLINE: '1'
         run: bash tools/installer/tests/qualify.sh
+      # PRD 0061 (gate G-5 of PRD 0095): only when started by hand, on a release candidate. Uses the new installation that
+      # the offline case above leaves.
+      - name: Sustain Office collaboration and the presenter windows
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence/office
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_TEST_PHASES: office presenter
+          FP_TEST_KEEP: '1'
+        run: bash tools/installer/tests/foundation-applications.sh
       - name: Collect diagnostics
         if: failure()
         env:
@@ -616,6 +627,16 @@ jobs:
             python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
             --require-hashes -r /tests/requirements.lock --dest /wheels
           bash tools/installer/tests/replicas.sh
+      # As in clean-install, on a new Restricted K3s node: replicas.sh removed its own.
+      - name: Sustain Office collaboration and the presenter windows
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          FP_HOME: ${{ runner.temp }}/office
+          FP_EVIDENCE: ${{ runner.temp }}/evidence/office
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_TARGET: helm
+          FP_TEST_PHASES: office presenter
+        run: bash tools/installer/tests/foundation-applications.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
