@@ -944,7 +944,8 @@ try:
         ("1.0.2", [{"kind": "secret", "name": "api-token", "binding": "operator"}]), reviewed
     # The new release's secret is approved by name, and only that. A refusal approves nothing.
     for wrong in ([], ["secret:other"], ["egress:api-token"], ["secret:api-token", "egress:other"]):
-        assert enable(reader_id, *wrong)[1] == (409, {"code": "INPUTS_UNAPPROVED"}), wrong
+        reply = enable(reader_id, *wrong)[1]
+        assert reply == (409, {"code": "INPUTS_UNAPPROVED"}), (wrong, reply)
     assert enable(reader_id, "api-token")[1] == (400, {"code": "INVALID_REQUEST"})
     assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id))
     request, reply = enable(reader_id, "secret:api-token")

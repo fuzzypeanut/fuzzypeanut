@@ -91,7 +91,7 @@ pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes
     let Ok(mut snapshot) = db.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY").await
         else { return unavailable(); };
     let Ok(mut initial) = bind_state(false).fetch_one(&mut *snapshot).await else { return unavailable(); };
-    if let Some(packages) = initial["packages"].as_array_mut() {
+    if let Some(packages) = initial.get_mut("packages").and_then(Value::as_array_mut) {
         let Ok(selections) = crate::catalog::provider_selections(&mut *snapshot,&command.organization).await else {
             return unavailable();
         };
