@@ -479,8 +479,11 @@ async fn workload_readiness(State(app): State<Arc<App>>, headers: HeaderMap,
         return unauthorized();
     }
 
+    // This proof alone does not wait until the disk has it: it lives for at most five seconds, and the Gateway accepts
+    // only the answer to its own fresh challenge, so a crash that forgets it lets nobody in.
     let result = sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at)
-        SELECT $1,$2,$3 WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
+        SELECT $1,$2,$3 FROM set_config('synchronous_commit','off',true)
+        WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
         .bind(&claims.iss).bind(&claims.jti).bind(expires).execute(&app.db).await;
     match result {
         Ok(_) if expires <= Utc::now() => unauthorized(),
