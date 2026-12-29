@@ -1109,13 +1109,15 @@ try:
                 assert "permission denied" in str(failure), failure
                 db.rollback()
     print("PASS the runtime role cannot read source installations, sealed inputs, reviews or refreshes directly")
-    # PRD 0066 S-3: a package admitted with a route on the withdrawn configuration contract keeps its whole life cycle,
-    # while no route admits another one with it. Only the third key is still trusted here.
+    # PRD 0066 S-2 and S-3: a package admitted without a settings declaration and with a route on the withdrawn
+    # configuration contract keeps its whole life cycle, while no route admits another one with either. Only the third
+    # key is still trusted here.
     legacy = package("org.example.legacy", "1.0.0", settings=None, configuration=True, **third)
     declaring = package("org.example.legacy", "1.1.0", **third)
+    silent = package("org.example.legacy", "1.2.0", settings=None, **third)
     configured = package("org.example.legacy", "1.3.0", configuration=True, **third)
     personal = package("org.example.legacy", "1.4.0", provider=True, settings=[("organization", "personal")], **third)
-    for item in (legacy, declaring, configured, personal):
+    for item in (legacy, declaring, silent, configured, personal):
         for hex_ in item.needed():
             if not (s.STORE / hex_).exists():
                 (s.STORE / hex_).write_bytes(item.blobs[hex_])
@@ -1126,8 +1128,9 @@ try:
     def admitted():
         return {row[0] for row in sql("SELECT digest FROM registry_candidate UNION SELECT candidate FROM registry_admission")}
     held = admitted()
-    for serial, item, code in ((6, configured, "CONFIGURATION_CONTRACT_WITHDRAWN"),
-                               (7, personal, "PROVIDER_PERSONAL_SETTING")):
+    for serial, item, code in ((6, silent, "SETTINGS_DECLARATION_REQUIRED"),
+                               (7, configured, "CONFIGURATION_CONTRACT_WITHDRAWN"),
+                               (8, personal, "PROVIDER_PERSONAL_SETTING")):
         assert admit(item) == (409, {"code": code})
         (WORK / "refused.json").write_bytes(item.manifest_bytes)
         s.catalog("stage", WORK / "refused.json", s.STORE, "amd64", error=code)
@@ -1141,8 +1144,8 @@ try:
         job = s.wait_job(SOURCE, "org.example.legacy", item.version, fetched)
         assert (job["state"], job["code"]) == ("refused", code), job
         assert admitted() == held
-    print("PASS a package with the withdrawn configuration contract, or of a provider with a personal setting, is "
-          "refused by upload, command line, review and source fetch, and nothing is stored")
+    print("PASS a package without a settings declaration, with the withdrawn configuration contract, or of a provider "
+          "with a personal setting, is refused by upload, command line, review and source fetch, and nothing is stored")
 
     # The database as it was before settings v1 replaced configuration v1.
     migrations = Path("/migrations")
@@ -1228,7 +1231,7 @@ try:
     disable_legacy()
     run_change("enable", legacy, running)
     unaffected()
-    print("PASS a package admitted before configuration v1 was withdrawn keeps running over the migration "
+    print("PASS a package admitted before declarations were required and configuration v1 was withdrawn keeps running over the migration "
           "and a restart, and is disabled, enabled, upgraded and rolled back")
 finally:
     fetcher.stop()
