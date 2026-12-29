@@ -444,7 +444,7 @@ start_platform() {
     # the sharing directory (issue #125).
     configure authorization-controller
     configure settings-gateway
-    certificates announce
+    announce_certificates
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
     sync_secrets
     # The node may have collected stopped services during a restore or while

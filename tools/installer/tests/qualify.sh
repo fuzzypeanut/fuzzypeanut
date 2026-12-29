@@ -195,7 +195,6 @@ bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
 source tools/installer/tests/certificate-renewal.sh
 bash "$suite" stop
-age_certificates leaves 5
 bash "$suite" start
 workloads_running 'after stop and start'
 browser verify

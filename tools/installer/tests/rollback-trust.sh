@@ -46,7 +46,7 @@ say() { :; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 dc() { shift 3; docker exec -i "$database" "$@"; }  # exec -T postgres COMMAND...
 for name in check_backup record_cluster teardown reset_data import_images restore_objects restore_cluster secure_packages \
-    secure_sources reconcile_applications require_images release_previous renew_due_certificates; do eval "$name() { :; }"; done
+    secure_sources reconcile_applications require_images release_previous renew_due_certificates renewable_backup; do eval "$name() { :; }"; done
 database_up() { [[ -z "$unreadable" ]]; }
 # The state of PostgreSQL: data is empty without a volume, database_running fails while stopped is set.
 data=1 stopped=''
@@ -523,6 +523,12 @@ updated "$dropped" '' '[]'
 installer_revision() { echo 1.0.1; }
 mkdir -p "$checkout/$installer"
 jq -n '{revokedPublishers: []}' >"$checkout/$official"
+teardown() { echo 'torn down' >>"$work/log"; }
+renewable_backup() { false; }
+run
+expect 'a rollback to an installer that cannot renew the expired certificates of its backup changes nothing' 1 '' 'A:revoked,B:active,T:active'
+grep -q 'have expired, and the installer of 1.0.0 cannot renew them.*Nothing was changed' "$work/out"
+[[ ! -e "$home/revoked-publishers.json" ]]
 release_previous() { fail 'The installer of 1.0.0 is not kept. Nothing was changed.'; }
 run
 expect 'a rollback refused before the teardown changes nothing' 1 '' 'A:revoked,B:active,T:active'

@@ -92,9 +92,18 @@ running_since() {
             xargs docker inspect --format '{{.Name}} {{.State.StartedAt}}' | sort
     fi
 }
-# The suite runs with certificates that end in 5 days (age_certificates leaves 5, before the caller's last start).
 certificate_renewal() {
     local name end document status started
+    # A start would renew them, so on Compose the services are restarted without the installer. On Helm they go on with
+    # the certificates in their Secrets, and only the installation's own files are due.
+    age_certificates leaves 5
+    if [[ ${FP_TARGET:-compose} != helm ]]; then
+        certificate_tool /certificates.py announce
+        { docker ps -q --filter "label=com.docker.compose.project=$project"
+          docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"; } | sort -u |
+            xargs -P 8 -n 1 docker restart >/dev/null
+        for _ in $(seq 1 60); do bash "$suite" health >/dev/null 2>&1 && break; sleep 5; done
+    fi
     bash "$suite" health >"$work/health.out" 2>&1 || { cat "$work/health.out" >&2; exit 1; }
     grep -q 'Warning: a certificate expires within 35 days. Run: .* reissue-certificates' "$work/health.out"
     served_certificates 0 | sort >"$work/served.before"
@@ -104,7 +113,8 @@ certificate_renewal() {
     [[ $(grep -c '^fp-[0-9a-f]\{32\} ' "$work/served.before") == 8 ]] || { cat "$work/served.before" >&2; exit 1; }
     # The administrative Gateway serves the date to its Shell.
     end=$(curl -sk "https://127.0.0.1:${browser_admin_port:-8444}/api/v1/auth/methods" | jq -er .certificatesExpireAt)
-    (($(date -d "$end" +%s) - $(date +%s) < 5 * 86400)) || { echo "the administrative Gateway names $end" >&2; exit 1; }
+    [[ ${FP_TARGET:-compose} == helm ]] || (($(date -d "$end" +%s) - $(date +%s) <= 5 * 86400)) ||
+        { echo "the administrative Gateway names $end" >&2; exit 1; }
     certificate_files >"$work/files.before"
     # A member keeps a document open meanwhile.
     rm -f "$work"/document-{open,away,back}

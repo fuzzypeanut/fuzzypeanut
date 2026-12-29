@@ -442,7 +442,7 @@ To return to the revision before the last update, run `bash tools/installer/suit
 
 ## 11. Certificates and enrollment renewal
 
-**Certificates** are valid for 90 days. Every `start`, `update` and `restore` renews them first if one of them has expired or expires within 35 days. A suite that keeps running does not renew them by itself: a service reads its certificate only when it starts, so the renewal stops and starts the whole suite. For that, run this command, or let the host run it for you:
+**Certificates** are valid for 90 days. Every `update` renews them. Every `start` and `restore` does so if one of them has expired or expires within 35 days. A suite that keeps running does not renew them by itself: a service reads its certificate only when it starts, so the renewal stops and starts the whole suite. For that, run this command, or let the host run it for you:
 
 ```bash
 bash tools/installer/suite.sh reissue-certificates
@@ -456,11 +456,13 @@ To renew them without having to think of it, let the host run it every week at a
 17 3 * * 0 cd /path/to/fuzzypeanut && FP_HOME=/path/to/fp-home bash tools/installer/suite.sh reissue-certificates --if-due
 ```
 
-Without it, watch for the warning: from 35 days before the end, the Overview page of the Administrative Shell names the date and the command, and so do `health`, `status`, `start` and `backup`.
+The path must be that of the installed release's installer. Change it after each update of a release installation: an installer of another release refuses the command.
 
-If the certificates have already expired, the services refuse each other and browsers refuse both Shells. The same command repairs that. `health` then fails and names it. A backup of any age can be restored.
+Without this line, watch for the warning: from 35 days before the end, the Overview page of the Administrative Shell names the date and the command, and so do `health`, `status`, `start` and `backup`.
 
-The installation's certificate authority and the deployment controller's workload CA are valid for a year. The same command renews them, with their existing keys, when they have less than 120 days left. Until the old authority certificate ends, it and the new one verify the same certificates, so nothing is cut off in between, on Docker Compose or on Kubernetes. If the command reports that it renewed the certificate authority, import the new `development-ca.crt` wherever you trusted the old one, before the date it names. The certificates of your own mail, storage and identity servers are yours to renew.
+If the certificates have already expired, the services refuse each other and browsers refuse both Shells. The same command repairs that. `health` then fails and names it. A backup of any age can be restored with `restore`. `rollback` is different: it uses the installer of the earlier release, and one from before 1.0.0 cannot renew certificates. More than 90 days after such an update, `rollback` therefore refuses and changes nothing.
+
+The installation's certificate authority and the deployment controller's workload CA are valid for a year. The same command renews them, with their existing keys, when they have less than 120 days left. Until the old authority certificate ends, it and the new one verify the same certificates, so nothing is cut off in between, on Docker Compose or on Kubernetes. If the command reports that it renewed the certificate authority, import the new `development-ca.crt` wherever you trusted the old one, before the date it names. The certificates of your own mail, storage and identity servers are yours to renew. So is a certificate that you put in place of one of the installation's: it is not changed, and the commands above warn from 35 days before it ends.
 
 **Controller keys.** The deployment controller holds two more keys in `FP_HOME/runtime/controller`:
 

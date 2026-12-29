@@ -1,10 +1,12 @@
 """Check and reissue an installation's TLS certificates under its existing local certificate authority.
 
 Runs as root in a disposable, network-less container with the private runtime directory at /owner.
-  check DAYS     list every certificate and exit 1 if any expires within DAYS days
-  reissue DAYS   if any certificate expires within DAYS days, renew all of them, so that they stay due together, and
-                 each authority that would not outlive them by a month
-  announce       tell the administrative Gateway, which shows it, when the first certificate expires
+  check DAYS     list every certificate and exit 1 if one is due: it expires within DAYS days, it is not valid yet
+                 (the clock was wrong), or an installed copy of the CA is not the current one (not with DAYS 0)
+  reissue DAYS   if one is due, renew all of them, so that they stay due together, and each authority that would not
+                 outlive them by a month
+  announce [new] tell the administrative Gateway, which shows it, when the first certificate expires; without new, only
+                 a Gateway that was told before
 
 Renewal keeps each existing private key (also an authority's: the old and the new authority certificate verify the same
 certificates, so nothing is cut off while one service or browser still has the old one), subject, subject alternative names and extended key usage, so clients
@@ -15,6 +17,11 @@ rebuilt from their renewed certificate and key. The deployment controller's work
 the installation CA with its existing key. On Compose the application workloads' certificates are files in this
 directory, and the controller never replaces a bundle that exists, so they are renewed here, under the workload CA.
 On Kubernetes the controller issues them again whenever it creates a workload. No private key is printed or copied.
+
+Only the installer's own directories and the workloads' credentials are read, never a directory that a service of the
+platform fills (packages, sources). A certificate is renewed only if the installation's authority issued it for the key
+beside it, and no symbolic link is followed. Any other certificate there is the operator's own: check lists it with its
+end, and the operator renews it.
 """
 import json
 import os
@@ -23,25 +30,52 @@ import re
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 root = Path("/owner")
 CA = root / "ca" / "cert.crt"
 CA_KEY = root / "ca" / "private.key"
 WORKLOAD_CA = root / "controller" / "workload-ca.crt"
 LEAF_DAYS, CA_DAYS = 90, 365
+# The directories with a tls.crt and tls.key that the installer issued (owner-dev-secrets.py, configure.py).
+PLATFORM = [root / name for name in (
+    "postgres", "identity", "fp-auth", "admin-auth", "oidc-app", "oidc-admin", "authorization", "audit", "registry",
+    "app", "admin", "activator", "storage", "ca/app-client", "ca/admin-client")]
+# Where a client's certificate and key are installed together.
+CLIENTS = {
+    root / "ca" / "app-client": root / "app" / "client.pem",
+    root / "ca" / "admin-client": root / "admin" / "settings-client.pem",
+    root / "activator": root / "activator" / "client.pem",
+}
+PEM = re.compile(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
 
 
 def openssl(*args, data=None):
     return subprocess.run(["openssl", *map(str, args)], input=data, check=True, capture_output=True).stdout
 
 
-def expiry(path):
-    """When the first certificate in the file expires: a workload's file also holds the workload CA."""
-    def end(certificate):
-        text = openssl("x509", "-noout", "-enddate", data=certificate).decode().strip().split("=", 1)[1]
-        return datetime.strptime(text, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
-    return min(map(end, re.findall(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", path.read_bytes(), re.S)))
+def lifetime(path):
+    """From when until when every certificate in the file is valid: a workload's file also holds the workload CA."""
+    starts, ends = [], []
+    for certificate in PEM.findall(path.read_bytes()):
+        for line in openssl("x509", "-noout", "-dates", data=certificate).decode().splitlines():
+            name, _, text = line.partition("=")
+            moment = datetime.strptime(text.strip(), "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+            (starts if name == "notBefore" else ends).append(moment)
+    if not ends:
+        raise ValueError(f"{path} holds no certificate")
+    return max(starts), min(ends)
+
+
+def linked(path):
+    return any(part.is_symlink() for part in (path, *path.parents) if part != root and part.is_relative_to(root))
+
+
+def own_file(path):
+    """Whether this file of the installer exists. A link in its place is refused."""
+    if linked(path):
+        raise SystemExit(f"{path.relative_to(root)} is or lies behind a symbolic link. Remove the link.")
+    return path.is_file()
 
 
 def replace(path, data):
@@ -56,7 +90,15 @@ def replace(path, data):
 
 
 def workload(path):
-    return "workload-credentials" in path.parts
+    return path.parent.parent == root / "workload-credentials"
+
+
+def workloads():
+    """The workloads' credential directories. The controller's unfinished ones start with a dot."""
+    parent = root / "workload-credentials"
+    if linked(parent) or not parent.is_dir():
+        return []
+    return sorted(path for path in parent.iterdir() if not path.name.startswith(".") and path.is_dir())
 
 
 def issued_by(path, ca):
@@ -65,15 +107,33 @@ def issued_by(path, ca):
                                           capture_output=True).returncode == 0
 
 
+def belongs(path):
+    """Whether the certificate was issued for the key beside it."""
+    try:
+        return (openssl("x509", "-in", path, "-noout", "-pubkey") ==
+                openssl("pkey", "-in", path.parent / "tls.key", "-pubout"))
+    except subprocess.CalledProcessError:
+        return False
+
+
+def certificates():
+    """Every leaf certificate, and whether the installation issued it, so that it can be renewed here."""
+    for directory in PLATFORM:
+        path, key = directory / "tls.crt", directory / "tls.key"
+        if own_file(path) and own_file(key):
+            if directory in CLIENTS:
+                own_file(CLIENTS[directory])
+            yield path, issued_by(path, CA) and belongs(path)
+    for directory in workloads():
+        path, key = directory / "tls.crt", directory / "tls.key"
+        if linked(path) or linked(key):
+            yield path, False
+        elif path.is_file() and key.is_file():
+            yield path, issued_by(path, WORKLOAD_CA) and belongs(path)
+
+
 def leaves():
-    """Every leaf certificate issued by the installation CA or the workload CA, with its private key beside it."""
-    for path in sorted(root.rglob("tls.crt")):
-        if "backups" in path.parts or not (path.parent / "tls.key").exists():
-            continue
-        # The controller's unfinished bundles start with a dot. An operator's own bundle is the operator's to renew.
-        if workload(path) and (path.parent.name.startswith(".") or not issued_by(path, WORKLOAD_CA)):
-            continue
-        yield path
+    return [path for path, issued in certificates() if issued]
 
 
 def extensions(path):
@@ -106,35 +166,70 @@ def renew(path, days):
         openssl("req", "-new", "-key", path.parent / "tls.key", "-subj", subject, "-out", work / "csr")
         openssl("x509", "-req", "-in", work / "csr", "-CA", ca, "-CAkey", key, "-CAcreateserial",
                 "-CAserial", work / "serial", "-days", days, "-extfile", work / "ext", "-out", work / "crt")
-        replace(path, (work / "crt").read_bytes() + chain)
-    bundle = path.parent / "client.pem"
-    alongside = {
-        root / "ca" / "app-client": root / "app" / "client.pem",
-        root / "ca" / "admin-client": root / "admin" / "settings-client.pem",
-        root / "activator": root / "activator" / "client.pem",
-    }
-    target = alongside.get(path.parent, bundle if bundle.exists() else None)
-    if target is not None and target.exists():
-        replace(target, path.read_bytes() + (path.parent / "tls.key").read_bytes())
+        renewed = (work / "crt").read_bytes() + chain
+    # The certificate itself comes last: if this is interrupted, it is still due.
+    if path.parent in CLIENTS and own_file(CLIENTS[path.parent]):
+        replace(CLIENTS[path.parent], renewed + (path.parent / "tls.key").read_bytes())
+    replace(path, renewed)
+
+
+def public_key(certificate):
+    return openssl("x509", "-noout", "-pubkey", data=certificate)
+
+
+def with_ca(data, certificate):
+    """Data with this certificate in place of each of the CA's, also inside a JSON string, or None if it holds none."""
+    found = False
+
+    def exchange(match):
+        nonlocal found
+        text = match[0].replace(b"\\n", b"\n")
+        try:
+            if public_key(text) != public_key(certificate):
+                return match[0]
+        except subprocess.CalledProcessError:
+            return match[0]
+        found = True
+        pem = certificate.strip()
+        return pem.replace(b"\n", b"\\n") if b"\\n" in match[0] else pem
+
+    changed = PEM.sub(exchange, data)
+    return changed if found else None
+
+
+def copies():
+    """The files that hold a copy of the CA certificate, of whatever date."""
+    files = [root / "development-ca.crt"]
+    files += [directory / "ca.crt" for directory in (*PLATFORM, root / "operator", root / "controller")]
+    # The object storage profile that Files receives holds the CA as a JSON string.
+    files += sorted((root / "controller" / "egress").glob("*.json"))
+    files = [path for path in files if own_file(path)]
+    services = [directory / "gateway-ca.crt" for directory in workloads()]
+    services += sorted((root / "application-inputs").glob("*/*.json"))
+    files += [path for path in services if not linked(path) and path.is_file()]
+    return [path for path in files if with_ca(path.read_bytes(), CA.read_bytes()) is not None]
+
+
+def stale():
+    ca = CA.read_bytes()
+    return [path for path in copies() if with_ca(data := path.read_bytes(), ca) != data]
+
+
+def install_ca(certificate):
+    installed = copies()
+    for path in installed:
+        replace(path, with_ca(path.read_bytes(), certificate))
+    return len(installed)
 
 
 def renew_ca(days):
-    old = CA.read_bytes()
     subject = openssl("x509", "-in", CA, "-noout", "-subject", "-nameopt", "compat").decode().strip().split("=", 1)[1]
     new = openssl("req", "-x509", "-new", "-key", CA_KEY, "-days", days, "-subj", subject,
                   "-addext", "basicConstraints=critical,CA:TRUE,pathlen:1", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-    copies = [path for path in root.rglob("*") if path.is_file() and "backups" not in path.parts
-              and path.stat().st_size == len(old) and path.read_bytes() == old]
-    for path in copies:
-        replace(path, new)
-    # The object storage profile that Files receives holds the CA as a JSON string.
-    inside, renewed = (json.dumps(pem.decode())[1:-1].encode() for pem in (old, new))
-    for directory in (root / "application-inputs", root / "controller" / "egress"):
-        for path in directory.rglob("*.json"):
-            if inside in (data := path.read_bytes()):
-                replace(path, data.replace(inside, renewed))
-                copies.append(path)
-    return len(copies)
+    # The CA's own file comes last: if this is interrupted, the copies differ from it and are due.
+    count = install_ca(new)
+    replace(CA, new)
+    return count
 
 
 def renew_workload_ca(days):
@@ -152,36 +247,63 @@ def renew_workload_ca(days):
 def main():
     command = sys.argv[1]
     now = datetime.now(timezone.utc)
-    ends = {path: expiry(path) for path in (CA, *([WORKLOAD_CA] if WORKLOAD_CA.exists() else []), *leaves())}
+    own_file(CA), own_file(CA_KEY), own_file(WORKLOAD_CA.with_suffix(".key"))
+    authorities = [CA, *([WORKLOAD_CA] if own_file(WORKLOAD_CA) else [])]
+    found = list(certificates())
+    valid = {path: lifetime(path) for path in (*authorities, *(path for path, issued in found if issued))}
+    others = [path for path, issued in found if not issued]
+    old = stale()
+    valid |= {path: lifetime(path) for path in old if path.suffix == ".crt"}
     if command == "announce":
         path = root / "admin" / "gateway.json"
         config = json.loads(path.read_text())
-        updated = config | {"certificatesExpireAt": min(ends.values()).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if "certificatesExpireAt" not in config and sys.argv[2:] != ["new"]:
+            return
+        updated = config | {"certificatesExpireAt": min(end for _, end in valid.values()).strftime("%Y-%m-%dT%H:%M:%SZ")}
         if updated != config:
             replace(path, json.dumps(updated).encode())
         return
     days = int(sys.argv[2])
-    due = [path for path, end in ends.items() if (end - now).days < days]
+
+    def ends_within(path, days):
+        start, end = valid[path]
+        return (end - now).days < days or start > now + timedelta(minutes=5)
+
+    due = [path for path in valid if ends_within(path, days)] + (old if days > 0 else [])
     if command == "check":
-        for path, end in ends.items():
-            print(f"{(end - now).days:5d} days  {path.relative_to(root)}")
+        for path, (start, end) in valid.items():
+            note = "  not valid yet" if start > now + timedelta(minutes=5) else "  not the current authority" if path in old else ""
+            print(f"{(end - now).days:5d} days  {path.relative_to(root)}{note}")
+        for path in old:
+            if path not in valid:
+                print(f"    ? days  {path.relative_to(root)}  not the current authority")
+        for path in others:
+            try:
+                left = "?" if linked(path) else (lifetime(path)[1] - now).days
+            except (ValueError, OSError, subprocess.CalledProcessError):
+                left = "?"
+            print(f"{left:>5} days  {path.relative_to(root)}  not issued here, yours to renew")
         sys.exit(1 if due else 0)
     if command != "reissue":
         raise SystemExit(__doc__)
     if not due:
         print("No certificate is due.")
         return
-    outlived = lambda ca: (ends[ca] - now).days < LEAF_DAYS + 30
-    if outlived(CA):
+    if ends_within(CA, LEAF_DAYS + 30):
         print(f"Renewed the certificate authority and {renew_ca(CA_DAYS)} installed copies of it. "
-              f"Import the new development-ca.crt wherever you trusted the old one, before {ends[CA]:%Y-%m-%d}.")
-    if WORKLOAD_CA in ends and outlived(WORKLOAD_CA):
+              f"Import the new development-ca.crt wherever you trusted the old one, before {valid[CA][1]:%Y-%m-%d}.")
+    elif old:
+        install_ca(CA.read_bytes())
+        print("Completed an earlier renewal of the certificate authority. Import development-ca.crt wherever you trusted an older one.")
+    if WORKLOAD_CA in valid and ends_within(WORKLOAD_CA, LEAF_DAYS + 30):
         renew_workload_ca(CA_DAYS)
         print("Renewed the workload certificate authority.")
-    renewed = list(leaves())
+    renewed = [path for path, issued in found if issued]
     for path in renewed:
         renew(path, LEAF_DAYS)
     print(f"Renewed {len(renewed)} certificates.")
+    for path in others:
+        print(f"Not renewed, because this installation did not issue it for the key beside it: {path.relative_to(root)}")
 
 
 if __name__ == "__main__":

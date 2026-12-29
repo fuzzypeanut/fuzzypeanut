@@ -3,7 +3,7 @@
 #
 #   suite.sh install | update | rollback [--ignore-revocations] | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data [--ignore-revocations]
-#            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
+#            | renew-enrollment | recover-administrator | reissue-certificates [--if-due] | mail-servers FILE
 #            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
 #            | grant-administration APPLICATION
 #            | update [--approve-input PLUGIN:egress|secret:NAME ...]
@@ -257,16 +257,28 @@ certificates() {
 # also after they have expired: services refuse each other then, for example when the suite was off for a long time or
 # a backup is old. Meanwhile the commands an administrator runs, and the Administrative Shell, name the renewal.
 certificate_days=35
+# renew_due_certificates [stop]: with stop, services may be running. They read their certificate only when they start, so
+# they stop first; interrupted afterwards, the suite is stopped and a start continues.
 renew_due_certificates() {
     certificates check "$certificate_days" >/dev/null && return
     say "Certificates have expired or expire within $certificate_days days. Renewing them" >&2
-    certificates reissue "$certificate_days"
-    # Each service reads its certificate when it starts.
     if [[ "${1:-}" == stop ]]; then quiesce; fi
+    certificates reissue "$certificate_days"
+}
+# Tells the administrative Gateway when the certificates expire. A Gateway of an earlier release refuses a setting that it
+# does not know, so only this installer's own Gateway is told for the first time.
+announce_certificates() {
+    local first=()
+    [[ "$(installer_revision)" != "$FP_SUITE_TAG" ]] || first=(new)
+    certificates announce "${first[@]}"
 }
 certificate_warning() {
-    certificates check "$certificate_days" >/dev/null ||
+    local listed
+    listed=$(certificates check "$certificate_days") ||
         echo "Warning: a certificate expires within $certificate_days days. Run: bash tools/installer/suite.sh reissue-certificates" >&2
+    # Certificates that the operator put in place are only named.
+    awk -v days="$certificate_days" '/yours to renew$/ && ($1 == "?" || $1 + 0 < days) {
+        print "Warning: a certificate of your own needs attention:" $0 }' <<<"$listed" >&2
 }
 # The platform publisher reads standard input for install-index.
 publisher() {
@@ -597,7 +609,7 @@ start_platform() {
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
     configure settings-gateway
-    certificates announce
+    announce_certificates
     if ! done_stage authorization-controller; then
         dc up -d --wait postgres >/dev/null
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
@@ -2035,8 +2047,10 @@ update() {
     printf '%s %s %s\n' "$old" "$new" "$target" >"$home/update-in-progress"
     say 'Stopping FuzzyPeanut for the update'
     quiesce
-    # Before the backup, so that a rollback has them too, and before anything asks the database, which may have refused.
-    renew_due_certificates
+    # Before anything asks the database, which may have refused, and before the backup: an earlier installer that a
+    # rollback uses may not renew them, so all of them get their full 90 days.
+    say 'Renewing the certificates'
+    certificates reissue 91
     sync_secrets
     backup "$target"
     say "Updating $old -> $new"
@@ -2169,13 +2183,23 @@ unapproved_notice() {
 # Applications that did not start afterwards set unstarted to finish's status.
 # --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
 # The same holds after an unfinished restore of another backup, whose database can lack the keys, the journal or both.
+# renewable_backup SUITE: whether the installer SUITE can bring back $target. One from before certificates were renewed at
+# a restore deletes the current data first and then cannot start with expired certificates.
+renewable_backup() {
+    [[ -d "$target" ]] && ! grep -q '^renew_due_certificates()' "$1" || return 0
+    docker run --rm --network none --tmpfs /owner -v "$target/installation.tar.gz:/installation.tar.gz:ro" \
+        -v "$checkout/$installer/certificates.py:/certificates.py:ro" --entrypoint sh "$python_image" -ec \
+        'tar xzf /installation.tar.gz -C /owner --strip-components=1 --exclude=runtime/packages --exclude=runtime/sources runtime
+         python -B /certificates.py check 0' >/dev/null
+}
 rollback_update() {
     local carried='' unfinished='' record old new target tooling signer named trusted requested=1 revoked='{}' status=0 revocations=$home/revoked-publishers.json
     local -a action
-    local start='bash tools/installer/suite.sh start'
+    local start='bash tools/installer/suite.sh start' expired_backup
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
+    expired_backup="The certificates in the backup from before the update have expired, and the installer of $old cannot renew them, so $old could not start. Nothing was changed."
     [[ ! -f "$home/update-in-progress" ]] || requested=0
     if [[ -d "$target" ]]; then
         check_backup "$target" "$old"
@@ -2184,8 +2208,6 @@ rollback_update() {
         # The update stopped before its backup was complete, so it had changed nothing but stopping the installation.
         # shellcheck disable=SC2046
         require_images "$old" $(installed_apps)
-        # The earlier start may not renew certificates.
-        renew_due_certificates
         action=(start)
     else
         fail "The backup from before the update, $target, is missing. Nothing was changed."
@@ -2230,6 +2252,8 @@ rollback_update() {
         fi
         carried=$revoked
     fi
+    # The earlier installer's start may not renew certificates.
+    [[ ${action[0]} != start ]] || renew_due_certificates stop
     if [[ "$(installer_revision)" == "$old" ]]; then
         if [[ ${action[0]} == restore ]]; then
             restore "${action[@]:1}"
@@ -2242,6 +2266,7 @@ rollback_update() {
         # unpacked and checked before anything is stopped.
         tooling=$(dirname "$checkout")/$old
         release_previous "$old"
+        renewable_backup "$tooling/$installer/suite.sh" || fail "$expired_backup"
         record_revocations
         teardown
         # An earlier installer's restore does not record that it deletes the data.
@@ -2261,6 +2286,11 @@ rollback_update() {
         git -C "$checkout" worktree add -q --detach "$tooling/checkout" "$old" || {
             rmdir "$tooling"
             fail "Rollback needs revision $old in this checkout. Fetch it, then run rollback again. Nothing was changed."
+        }
+        renewable_backup "$tooling/checkout/$installer/suite.sh" || {
+            git -C "$checkout" worktree remove --force "$tooling/checkout"
+            rmdir "$tooling"
+            fail "$expired_backup"
         }
         record_revocations
         teardown
@@ -2451,14 +2481,16 @@ case "${1:-}" in
     [[ ! -f "$home/update-in-progress" ]] ||
         fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
     refuse_unfinished_restore
+    [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
+        fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG, or run update with a newer installer, which renews the certificates too. Nothing was changed."
     if [[ "${2:-}" == --if-due ]] && certificates check "$certificate_days" >/dev/null; then
         echo "No certificate expires within $certificate_days days. Nothing was changed."
         exit 0
     fi
     unpause_writers || fail 'Some services are paused and do not continue.'
-    # Longer than any of them lasts, so all are renewed.
-    certificates reissue 91
+    # Stopped first, as in renew_due_certificates. 91 days is longer than any of them lasts, so all are renewed.
     quiesce
+    certificates reissue 91
     start_platform
     reconcile_applications
     certificates check 80 >/dev/null || fail 'A certificate was not renewed.'

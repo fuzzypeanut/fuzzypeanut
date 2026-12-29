@@ -1,6 +1,6 @@
 """Reissue an installation's certificates so that they end DAYS days from now, or ended that many days ago (negative).
 
-Usage: age-certificates.py leaves|authorities|all|DIRECTORY DAYS, as root with the private runtime directory at /owner and certificates.py
+Usage: age-certificates.py leaves|authorities|all|DIRECTORY DAYS [START], as root with the private runtime directory at /owner and certificates.py
 beside it at /certificates.py. DIRECTORY names one certificate. For the renewal tests only: they
 need no other clock.
 """
@@ -11,8 +11,9 @@ sys.path.insert(0, "/")
 import certificates  # noqa: E402
 
 which, days = sys.argv[1], int(sys.argv[2])
+start = int(sys.argv[3]) if sys.argv[3:] else -100  # days from now
 now = datetime.now(timezone.utc)
-dates = [(now + timedelta(days=offset)).strftime("%Y%m%d%H%M%SZ") for offset in (-100, days)]
+dates = [(now + timedelta(days=offset)).strftime("%Y%m%d%H%M%SZ") for offset in (start, days)]
 real = certificates.openssl
 
 
