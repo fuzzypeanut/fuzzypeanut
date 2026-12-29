@@ -1728,17 +1728,20 @@ stage_application() {
     [[ "$previous" != "$version" || "${staged[$app]}" == "$original" ]] ||
         fail "$app: the signed package changed without a new version."
 }
-# Says why check-replacement-selections refused: OUTPUT is what it printed, with the applications concerned.
+# Says why check-replacement-requirements or check-replacement-selections refused: OUTPUT is what it printed, with the
+# applications concerned.
 refuse_selections() {
     printf '%s\n' "$1" >&2
     case "$1" in
+      *DEPENDENCY_MISSING*)
+        fail 'An application of this release requires another one that does not run, or not in a suitable version. Enable that one, or disable the applications that require it, then run update again. No applications have been retired.' ;;
       *PROVIDER_RESELECTION_REQUIRED*)
         fail 'An application requires a capability whose selected provider changes release. Disable that application first. Then either return to the default provider under Capability providers and update, or update and select the new release. Enable the application afterwards. No applications have been retired.' ;;
       *CONSUMER_INCOMPATIBLE*)
         fail 'An application requires another version of a capability than its selected provider offers. Disable that application and update. Then select a provider with a suitable version under Capability providers, or return to the default provider, and enable the application. No applications have been retired.' ;;
       *STALE_GENERATION*)
         fail 'The installed applications or their approvals changed during the update. Run update again. No applications have been retired.' ;;
-      *) fail 'The selected capability providers could not be checked. No applications have been retired.' ;;
+      *) fail 'What the applications of this release require could not be checked. No applications have been retired.' ;;
     esac
 }
 # Inputs the operator approved for this update with --approve-input PLUGIN:KIND:NAME.
@@ -1833,8 +1836,8 @@ replace_applications() {
         if [[ -n "${off[$plugin]:-}" ]]; then order+=("$plugin="); else order+=("$plugin=${staged[$app]}"); fi
     done
     (( ${#order[@]} == 0 )) ||
-        registry check-replacement-requirements "$FP_ORGANIZATION" "$(architecture)" "$generation" "${order[@]}" >/dev/null ||
-        fail 'An application of this release requires another one that does not run, or not in a suitable version. Enable that one, or disable the applications that require it, then run update again. No applications have been retired.'
+        checked=$(registry check-replacement-requirements "$FP_ORGANIZATION" "$(architecture)" "$generation" "${order[@]}" 2>&1) ||
+        refuse_selections "$checked"
     for app in "${retiring[@]}" "${disabled[@]}"; do
         operator_inputs "$app"
         prepare_image "$app"
