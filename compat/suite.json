@@ -22,14 +22,14 @@
     {
       "id": "org.fuzzypeanut.mail",
       "repository": "https://github.com/fuzzypeanut/mail",
-      "version": "1.0.0-dev.14",
-      "commit": "2c38c632dd6806b80276e706087b5b6f9278171d"
+      "version": "1.0.0-dev.15",
+      "commit": "826d4555e2efad96a4c9babad6f6fdb740e9b2f1"
     },
     {
       "id": "org.fuzzypeanut.calendar",
       "repository": "https://github.com/fuzzypeanut/calendar",
-      "version": "1.0.0-dev.25",
-      "commit": "39cece807951e6e7f4aa99f234caed2a13bb8c83"
+      "version": "1.0.0-dev.26",
+      "commit": "be5a15ef661ea8a12f9ea080e87cbc247a2af838"
     },
     {
       "id": "org.fuzzypeanut.documents",
