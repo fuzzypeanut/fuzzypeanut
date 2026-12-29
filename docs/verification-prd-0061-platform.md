@@ -25,6 +25,29 @@ Then one replica of each service was killed in turn under continuous reads and w
 
 Limits of this evidence: the chart still runs one replica of each service, and `suite.sh start` and `update` set that number again. Three replicas used 87 of PostgreSQL's 100 connections under this load, and the Registry has since got a larger pool, so `max_connections` is now 200. PostgreSQL itself had one instance.
 
+#### Repeated on 2026-12-29
+
+The whole script passed on a clean checkout of `ab1765a5514a` ([output](evidence/prd-0061-platform/replicas-2026-12-29.txt)):
+
+| Measurement | Result |
+|---|---|
+| Open WebDAV transfers after the policy denied the member Files | Last accepted answer after 984 ms; Identity recorded all six |
+| Open WebDAV transfers after `recover-administrator` | Last accepted answer after 872 ms; Identity recorded all six |
+| Last delegated proof issued before the recovery | 3.7 s (proofs live four seconds) |
+| Loss of one replica of each service | 4 of 3,213 reads failed |
+| Loss of PostgreSQL | 9 of 526 reads failed, the last after 4.5 s |
+| Kill and restart of the node | Every Pod ran again after 43 s |
+| PostgreSQL under this load | 92 of 200 connections; at most 1,389 of 1,536 MiB memory |
+
+No acknowledged write was lost or repeated, and no failure was reported as a denial.
+
+Two earlier runs did not pass:
+
+- On `f153df865b34` a WebDAV upload was refused, because Identity did not answer the Gateway's check within two seconds. In the next run PostgreSQL logged a commit of 2.4 s during the same upload, which that time succeeded. Checks that record nothing no longer wait for the disk.
+- On `505502a1bf8b` the recovery step failed. A disk load test ran on the same machine at the time, and the open transfers had ended with 503 before the recovery.
+
+**Remaining limit:** the record of a new use of a device credential still waits for the disk, because it is a security event. A disk that needs more than two seconds for a commit can still refuse a request at that point. The log of slow statements from the passed run was not kept, so it is not known whether one occurred there.
+
 ### Defects found and fixed
 
 1. **A revoked device could finish an open WebDAV transfer.** The Gateway checked the credential only when a transfer began. With the earlier Gateway, downloads on all three replicas continued for the whole eight seconds the test watched ([output](evidence/prd-0061-platform/unfixed-gateway-download.txt)). The Gateway now checks the credential, policy and route every second in both directions. Identity records the request as one use, and records a refusal that ends a transfer. Open WebDAV requests have their own 64 slots, at most 16 for each credential, so slow devices do not take the slots of the Shells. A check without an answer is repeated until 4.5 seconds after the last confirmed one.
