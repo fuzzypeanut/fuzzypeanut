@@ -58,8 +58,8 @@
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
   import {judgeCatalog} from './catalog-refresh'
-  import {Confirmation} from './confirmation'
-  import {putAway} from './away'
+  import {Confirmation, unanswered} from './confirmation'
+  import {putAway, stayAway} from './away'
   import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
   import {importApplication} from './application-module'
   import {reloadWhenClosed} from './reload'
@@ -310,14 +310,22 @@
   // Random, so that pages which were opened or reloaded together do not keep asking in the same moment. Never more than
   // two seconds: a withdrawal has to show in time.
   const refreshInterval = () => 1500 + Math.random() * 500
+  const questions = new Set<{sleep: () => void}>()
+  /** One question found that the page slept. The others ask with it, so that the page is hidden and shown only once. */
+  function outOfSight() {
+    queueMicrotask(() => { for (const question of questions) question.sleep() })
+    return putAway()
+  }
   /** Starts QUESTION outside of the running effect, so that nothing it reads starts the effect again. */
-  function keepAsking(question: {run: () => void; stop: () => void}) {
+  function keepAsking(question: {run: () => void; stop: () => void; sleep: () => void}) {
+    questions.add(question)
     // A page that comes back into sight asks before a timer would.
     const seen = ['visibilitychange', 'pageshow', 'focus', 'online']
     for (const name of seen) window.addEventListener(name, question.run)
     untrack(question.run)
     return () => {
       for (const name of seen) window.removeEventListener(name, question.run)
+      questions.delete(question)
       question.stop()
     }
   }
@@ -389,7 +397,17 @@
   let closing: Promise<unknown> = Promise.resolve()
   /** The caller has already withdrawn the application; its teardown may still store unsaved edits. */
   function reloadPage() {
+    stayAway()
     void reloadWhenClosed(tick().then(() => closing), () => window.location.reload())
+  }
+  /** The next page says why it was loaded: only the fact, not what was open. */
+  function rememberReason(failure: unknown) {
+    if (loaded.size && unanswered(failure)) try { sessionStorage.setItem('fp.reloaded', 'no-answer') } catch { /* optional */ }
+  }
+  let reloadedWithoutAnswer = $state(false)
+  function closeReloadMessage() {
+    reloadedWithoutAnswer = false
+    document.getElementById('content')?.focus({preventScroll: true})
   }
   function changeOrganization(next: string) {
     if (next === organization) return
@@ -464,13 +482,19 @@
       else error = authResult === 'link-failed' ? 'The identity provider could not be linked.' : 'Federated sign-in could not be completed.'
       window.history.replaceState(null, '', '/')
     }
+    let reason: ReturnType<typeof setTimeout>
+    try {
+      // Later than the empty status element, so that every screen reader reads it.
+      if (sessionStorage.getItem('fp.reloaded')) reason = setTimeout(() => { reloadedWithoutAnswer = true }, 500)
+      sessionStorage.removeItem('fp.reloaded')
+    } catch { /* optional */ }
     void load(controller.signal)
-    return () => { controller.abort(); window.removeEventListener('popstate', syncDestination) }
+    return () => { controller.abort(); clearTimeout(reason); window.removeEventListener('popstate', syncDestination) }
   })
   $effect(() => {
     if (!session) return
     const question = new Confirmation({
-      ask: signal => discovery.organizations(signal), judge: () => 'yes', interval: refreshInterval, putAway,
+      ask: signal => discovery.organizations(signal), judge: () => 'yes', interval: refreshInterval, putAway: outOfSight,
       yes: ({organizations: allowed, organizationLabels: labels, multipleOrganizations}) => {
         organizations = allowed
         organizationLabels = labels ?? {}
@@ -487,6 +511,7 @@
         membershipStatus = 'ready'
       },
       lost: failure => {
+        rememberReason(failure)
         organizations = []
         organizationLabels = {}
         singleOrganization = false
@@ -508,7 +533,7 @@
     if (!session || !selected || administration) return
     const question = new Confirmation({
       ask: signal => discovery.applications(selected, signal, [...loaded.keys()].reverse()),
-      judge: answer => judgeCatalog(answer, loaded), interval: refreshInterval, putAway,
+      judge: answer => judgeCatalog(answer, loaded), interval: refreshInterval, putAway: outOfSight,
       yes: answer => {
         catalog = answer.applications
         actionCatalog = catalogActions(answer)
@@ -516,9 +541,10 @@
         catalogStatus = 'ready'
       },
       lost: failure => {
+        rememberReason(failure)
         catalog = []
         actionCatalog = noActions
-        if (loaded.size) { question.stop(); reloadPage(); return }
+        if (loaded.size) { reloadPage(); question.stop(); return }
         if (failure instanceof ApiError && failure.status === 401) session = undefined
         catalogStatus = 'unavailable'
       }
@@ -945,6 +971,11 @@
     </Navigation>
   {/if}
   <main id="content" tabindex="-1" class="fp-main" class:fp-application-main={!!selectedModule && view === 'workspace'}>
+    <div class:fp-status={reloadedWithoutAnswer} class:fp-reloaded={reloadedWithoutAnswer}>
+      <div role="status">{#if reloadedWithoutAnswer}The page was loaded again because the server did not confirm your access in time.
+        Text that was not saved yet may be missing.{/if}</div>
+      {#if reloadedWithoutAnswer}<Button onclick={closeReloadMessage}>Close message</Button>{/if}
+    </div>
     {#if error}<Status kind="error">{error}</Status>{/if}
     {#if notice}<Status kind="success">{notice}</Status>{/if}
     {#if mfaWarning}

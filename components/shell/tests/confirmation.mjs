@@ -230,6 +230,31 @@ test('a yes that was on its way during the sleep is not believed', async () => {
   assert.deepEqual(page.names(), ['yes', 'away', 'lost', 'back'])
 })
 
+test('a sleep that ends just after the deadline is a sleep, not a lost page', async () => {
+  const page = start([100, 'yes'], [100, 'yes'])
+  await pass(600)
+  await sleep(confirmedFor + 100 - 600)
+  page.question.run()
+  assert.deepEqual(page.names(), ['yes', 'away'])
+  await pass(100)
+  assert.deepEqual(page.names(), ['yes', 'away', 'yes', 'back'])
+})
+
+test('a question goes out of sight and asks when another one found the sleep', async () => {
+  const page = start([100, 'yes'], [], [100, 'yes'])
+  await pass(2500)
+  page.question.sleep()
+  page.question.sleep()
+  assert.deepEqual(page.names(), ['yes', 'away'])
+  assert.deepEqual(page.asked, [0, 2000, 2500], 'the answer to the question from before the sleep is not waited for')
+  await pass(100)
+  assert.deepEqual(page.names(), ['yes', 'away', 'yes', 'back'])
+  const unconfirmed = start([])
+  unconfirmed.question.sleep()
+  assert.deepEqual(unconfirmed.names(), [], 'nothing is shown yet that could be withdrawn')
+  unconfirmed.question.stop()
+})
+
 test('a hidden page whose timers run once a minute is not lost', async () => {
   const page = start(...Array(20).fill([100, 'yes']))
   await pass(200)

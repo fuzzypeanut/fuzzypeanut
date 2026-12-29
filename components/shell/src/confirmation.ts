@@ -72,11 +72,20 @@ export class Confirmation<T> {
   #away: {since: number; back: () => void} | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
   #stopped = false
+  /** When the clock was looked at last. */
+  #seen: number
 
   constructor(rules: Rules<T>) {
     this.#rules = rules
     this.#now = rules.now ?? wakingClock()
-    this.#next = this.#now()
+    this.#next = this.#seen = this.#now()
+  }
+
+  /** Another question of this page found that the page slept. This one then goes out of sight and asks with it. */
+  sleep(): void {
+    if (this.#stopped || this.#away || this.#confirmed === undefined) return
+    this.#hide(this.#now())
+    this.run()
   }
 
   /** Does what is due now. Also called when the page is shown again. */
@@ -91,19 +100,25 @@ export class Confirmation<T> {
 
   /** Whether the time was up and the page lost. After a sleep the page is only put out of sight. */
   #overdue(now: number): boolean {
+    const stood = now - this.#seen > tick + asleepAfter
+    this.#seen = now
     if (this.#away) {
       if (now < this.#away.since + confirmedFor) return false
     } else if (this.#confirmed !== undefined && now >= this.#confirmed + confirmedFor) {
-      if (now >= this.#confirmed + confirmedFor + asleepAfter) {
-        // Nobody asked in time. Out of sight first, then ask: what was open may have been withdrawn long ago.
-        this.#drop()
-        this.#away = {since: now, back: this.#rules.putAway()}
-        this.#next = now
+      if (stood || now >= this.#confirmed + confirmedFor + asleepAfter) {
+        this.#hide(now)
         return false
       }
     } else if (this.#confirmed !== undefined || !this.#open.length || now < this.#open[0].start + firstLimit) return false
     this.#lose(timedOut())
     return true
+  }
+
+  /** Nobody asked in time. Out of sight first, then ask: what was open may have been withdrawn long ago. */
+  #hide(now: number): void {
+    this.#drop()
+    this.#away = {since: now, back: this.#rules.putAway()}
+    this.#next = now
   }
 
   stop(): void {
