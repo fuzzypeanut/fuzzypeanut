@@ -150,7 +150,7 @@
         <Status>Connected devices, such as phones, cannot sync through this provider. The platform knows no application that owns this capability. If an application owns it, devices are served once its package has been fetched from a source. Devices cannot use a capability that another kind of plugin owns.</Status>
       {/if}
       <Table caption={`Providers of ${capability.capability}`} columns={['Provider', 'Limits', 'Connection test', 'Actions']}
-        rows={capability.providers}>
+        rows={capability.providers} key={provider => JSON.stringify([provider.pluginId, provider.candidate, provider.version])}>
         {#snippet row(provider)}
           <th scope="row">{provider.name} {provider.packageVersion}{provider.active ? ' (in use)' : ''}<br>
             <code>{provider.pluginId}</code><br>Capability version {provider.version}</th>
