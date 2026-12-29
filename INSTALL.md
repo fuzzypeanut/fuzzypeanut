@@ -352,7 +352,7 @@ Docker keeps the last 30 MB of the log of each platform service and application:
 
 If you change the database password of a platform service by hand, restart that service. It reads its credential file only when it starts. Its open connections continue to work with the old password for up to 30 minutes, and new ones fail.
 
-Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` warns when any certificate expires within 14 days.
+Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` fails if a certificate has expired, and `health`, `status`, `start` and `backup` warn when one expires within 14 days ([section 11](#11-certificates-and-enrollment-renewal)).
 
 ## 10. Backup and restoration
 
@@ -448,7 +448,13 @@ To return to the revision before the last update, run `bash tools/installer/suit
 bash tools/installer/suite.sh reissue-certificates
 ```
 
-It renews every server and client certificate, the CA itself when needed, and the deployment controller's workload CA (with its existing key), then restarts the services and applications. Browsers that already trust the CA keep working. Nothing else changes. Application workload certificates are issued by the controller for each running version, not by this command.
+It renews each certificate that expires within 30 days, with its existing key: those of the platform services, PostgreSQL, the object storage and the Gateways' clients, and on Compose those of the applications. On `FP_TARGET=helm` the controller issues every application a new certificate at the restart. Then the command stops and starts the whole suite, because a service reads its certificate only when it starts; plan a few minutes without service. Accounts, sessions and data stay.
+
+`suite.sh` does not renew certificates by itself while the suite runs, and sends no message. `health`, `status`, `start` and `backup` warn when a certificate expires within 14 days, so run one of them at least once a week, or run the command above every two months.
+
+If a certificate has already expired, services refuse each other and browsers refuse the Shells. Run the same command: it works then too. `start`, and `restore` from a backup older than its certificates, renew them first.
+
+The CA of the installation and the controller's workload CA are valid for a year and are renewed by the same command, also with their existing keys. If it reports that it renewed the certificate authority, import the new `development-ca.crt` wherever you trusted the old one. Certificates of your own mail, storage or identity servers are yours to renew.
 
 **Controller keys.** The deployment controller holds two more keys in `FP_HOME/runtime/controller`:
 

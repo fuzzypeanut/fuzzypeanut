@@ -428,6 +428,7 @@ database_up() {
 
 start_platform() {
     say 'Starting the platform on Kubernetes'
+    renew_expired_certificates
     ensure_cluster
     upgrade_sign_in_policy
     approve_inputs
@@ -494,8 +495,7 @@ platform_ready() {
 # then the applications, then the platform, object storage and PostgreSQL.
 quiesce() {
     release_owned || return 0
-    ns scale deployment -l 'app.kubernetes.io/name in (controller,activator)' --replicas=0 >/dev/null
-    ns wait --for=delete pod -l 'app.kubernetes.io/name in (controller,activator)' --timeout=5m >/dev/null 2>&1 || true
+    scale_down 'app.kubernetes.io/name in (controller,activator)'
     stop_applications
     platform_stop
 }
@@ -508,11 +508,15 @@ platform_restart() {
     ns rollout restart "${services[@]/#/deployment/}" >/dev/null
     for service in "${services[@]}"; do ns rollout status "deployment/$service" --timeout=10m >/dev/null; done
 }
-platform_stop() {
-    local selector=app.kubernetes.io/part-of=fuzzypeanut
-    ns scale deployment -l "$selector" --replicas=0 >/dev/null
-    ns scale statefulset -l "$selector" --replicas=0 >/dev/null
-    ns wait --for=delete pod -l "$selector" --timeout=5m >/dev/null 2>&1 || true
+platform_stop() { scale_down app.kubernetes.io/part-of=fuzzypeanut; }
+# Ends every Pod of the workloads that SELECTOR matches. During a restore only PostgreSQL and storage exist, and
+# kubectl scale fails if it finds nothing.
+scale_down() {
+    local found
+    found=$(ns get deployments,statefulsets -l "$1" -o name)
+    # shellcheck disable=SC2086
+    [[ -z "$found" ]] || ns scale $found --replicas=0 >/dev/null
+    ns wait --for=delete pod -l "$1" --timeout=5m >/dev/null 2>&1 || true
 }
 # Names this build's image of APP in the node under REFERENCE (default: the platform manifest its source entry
 # publishes), the digest reference the controller's Deployment runs (decision Q5). Only a digest of this build, its

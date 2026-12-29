@@ -253,6 +253,22 @@ certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
 }
+# Renews what expires within 30 days and stops everything, since each service reads its certificate when it starts.
+renew_certificates() {
+    certificates reissue 30
+    quiesce
+}
+# Services refuse each other once a certificate has expired, for example when the suite was off or a backup is older
+# than 90 days. The start then renews first.
+renew_expired_certificates() {
+    certificates check 0 >/dev/null && return
+    say 'A certificate has expired. Renewing the certificates before the start' >&2
+    renew_certificates
+}
+certificate_warning() {
+    certificates check 14 >/dev/null ||
+        echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
+}
 # The platform publisher reads standard input for install-index.
 publisher() {
     docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" \
@@ -558,6 +574,7 @@ upgrade_sign_in_policy() {
 }
 
 start_platform() {
+    renew_expired_certificates
     upgrade_sign_in_policy
     # Installations created before Identity, fp_auth and the Registry wrote to Audit gain their writer keys here;
     # existing keys stay.
@@ -2392,6 +2409,7 @@ case "${1:-}" in
     unpause_writers || fail 'Some services are paused and do not continue.'
     start_platform
     reconcile_applications
+    certificate_warning
     finish Started ". Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
     ;;
   stop)
@@ -2402,8 +2420,11 @@ case "${1:-}" in
   status)
     [[ ! -f "$state/directory" ]] || follow_workloads
     show_status
+    [[ ! -f "$state/directory" ]] || certificate_warning
     ;;
   health)
+    certificates check 0 >/dev/null ||
+        fail 'A certificate has expired, so services refuse each other. Run: bash tools/installer/suite.sh reissue-certificates'
     check_shells
     # The Shells answer without asking the services behind them.
     platform_ready 15
@@ -2415,17 +2436,20 @@ case "${1:-}" in
     [[ -z "$stopped" ]] || fail "Installed but not running: $stopped. To start them: bash tools/installer/suite.sh start"
     [[ -z "$broken" ]] || fail "Installed but not running: $broken."
     if [[ -z "$waiting$unfinished" ]]; then echo 'Every installed application is running.'; else echo 'Every other installed application is running.'; fi
-    certificates check 14 >/dev/null ||
-        echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
+    certificate_warning
     ;;
   reissue-certificates)
-    [[ -f "$state/initialized" ]] || fail 'There is no installation to reissue certificates for.'
-    certificates reissue 30
-    platform_restart
-    platform_ready
-    stop_applications
+    [[ -f "$state/directory" ]] || fail 'There is no installation to reissue certificates for.'
+    [[ ! -f "$home/update-in-progress" ]] ||
+        fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
+    refuse_unfinished_restore
+    unpause_writers || fail 'Some services are paused and do not continue.'
+    renew_certificates
+    start_platform
     reconcile_applications
-    certificates check 30 >/dev/null && echo 'Every certificate is valid for at least 30 more days.'
+    certificates check 30 >/dev/null || fail 'A certificate still expires within 30 days.'
+    echo 'Every certificate is valid for at least 30 more days.'
+    finish 'Restarted the services and applications' .
     ;;
   mail-servers)
     # Approve private IMAP/SMTP servers for Mail (INSTALL.md, "Connecting a private mail server"), replacing any earlier
@@ -2559,7 +2583,10 @@ case "${1:-}" in
     rollback_update "${2:-}"
     exit "$unstarted"
     ;;
-  backup) backup "${2:-}" ;;
+  backup)
+    backup "${2:-}"
+    certificate_warning
+    ;;
   restore)
     restore "${2:-}" "${3:-}" "${4:-}"
     # The rollback that runs this checks at its own end, and names the right installer.

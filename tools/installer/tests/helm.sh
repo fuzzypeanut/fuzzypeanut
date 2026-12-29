@@ -221,7 +221,9 @@ pass 'rerunning install on a finished Helm installation changed nothing'
 bash tools/installer/tests/check-suite-dependencies.sh "fuzzypeanut-registry:$(cat "$FP_HOME/tag")" "$FP_HOME/runtime/operator"
 bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
+source tools/installer/tests/certificate-renewal.sh
 bash "$suite" stop
+age_certificates leaves 5
 [[ -z $(kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/part-of=fuzzypeanut --field-selector=status.phase=Running -o name) ]]
 # Simulate kubelet image garbage collection while a workload is stopped.
 # Remove only this test's locally built Contacts tag and approved digest alias.
@@ -258,6 +260,7 @@ forward
 bash "$suite" health
 browser verify
 pass 'stop and start on Kubernetes preserved the account, session and data'
+certificate_renewal
 
 # Objects of something else in the shared workload namespace, shaped to pass the controller's admission policy.
 foreign=fp-f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0

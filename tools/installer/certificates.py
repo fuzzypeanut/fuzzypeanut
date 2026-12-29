@@ -9,11 +9,14 @@ that pin nothing but the CA keep working, and it preserves every file's owner an
 due, it is re-signed with its existing key and subject and every installed copy of the old CA is replaced; any
 browser or workstation that trusts the CA must import the new copy. Client identity bundles (client.pem) are
 rebuilt from their renewed certificate and key. The deployment controller's workload CA (PRD 0031) is re-signed by
-the installation CA with its existing key; the workload certificates it issues are the controller's to renew, so
-they are neither checked nor renewed here. No private key is printed or copied.
+the installation CA with its existing key. On Compose the application workloads' certificates are files in this
+directory, and the controller never replaces a bundle that exists, so they are renewed here, under the workload CA.
+On Kubernetes the controller issues them again whenever it creates a workload. No private key is printed or copied.
 """
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,8 +33,11 @@ def openssl(*args, data=None):
 
 
 def expiry(path):
-    text = openssl("x509", "-in", path, "-noout", "-enddate").decode().strip().split("=", 1)[1]
-    return datetime.strptime(text, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+    """When the first certificate in the file expires: a workload's file also holds the workload CA."""
+    def end(certificate):
+        text = openssl("x509", "-noout", "-enddate", data=certificate).decode().strip().split("=", 1)[1]
+        return datetime.strptime(text, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+    return min(map(end, re.findall(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", path.read_bytes(), re.S)))
 
 
 def replace(path, data):
@@ -45,10 +51,23 @@ def replace(path, data):
     temporary.replace(path)
 
 
+def workload(path):
+    return "workload-credentials" in path.parts
+
+
+def issued_by(path, ca):
+    """Whether CA signed the certificate, whatever their dates."""
+    return ca.exists() and subprocess.run(["openssl", "verify", "-no_check_time", "-partial_chain", "-trusted", ca, path],
+                                          capture_output=True).returncode == 0
+
+
 def leaves():
-    """Every leaf certificate issued by the installation CA, with its private key beside it."""
+    """Every leaf certificate issued by the installation CA or the workload CA, with its private key beside it."""
     for path in sorted(root.rglob("tls.crt")):
-        if "backups" in path.parts or "workload-credentials" in path.parts or not (path.parent / "tls.key").exists():
+        if "backups" in path.parts or not (path.parent / "tls.key").exists():
+            continue
+        # The controller's unfinished bundles start with a dot. An operator's own bundle is the operator's to renew.
+        if workload(path) and (path.parent.name.startswith(".") or not issued_by(path, WORKLOAD_CA)):
             continue
         yield path
 
@@ -72,13 +91,18 @@ def extensions(path):
 def renew(path, days):
     names, usage = extensions(path)
     subject = openssl("x509", "-in", path, "-noout", "-subject", "-nameopt", "compat").decode().strip().split("=", 1)[1]
+    ca, key, chain, more = CA, CA_KEY, b"", ""
+    if workload(path):
+        # As the controller issues them (enroll.rs): the file carries the workload CA too.
+        ca, key, chain = WORKLOAD_CA, WORKLOAD_CA.with_suffix(".key"), WORKLOAD_CA.read_bytes()
+        more = "keyUsage=critical,digitalSignature\nauthorityKeyIdentifier=keyid\n"
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
-        (work / "ext").write_text(f"subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage={usage}\n")
+        (work / "ext").write_text(f"subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage={usage}\n{more}")
         openssl("req", "-new", "-key", path.parent / "tls.key", "-subj", subject, "-out", work / "csr")
-        openssl("x509", "-req", "-in", work / "csr", "-CA", CA, "-CAkey", CA_KEY, "-CAcreateserial",
+        openssl("x509", "-req", "-in", work / "csr", "-CA", ca, "-CAkey", key, "-CAcreateserial",
                 "-CAserial", work / "serial", "-days", days, "-extfile", work / "ext", "-out", work / "crt")
-        replace(path, (work / "crt").read_bytes())
+        replace(path, (work / "crt").read_bytes() + chain)
     bundle = path.parent / "client.pem"
     alongside = {
         root / "ca" / "app-client": root / "app" / "client.pem",
@@ -99,6 +123,13 @@ def renew_ca(days):
               and path.stat().st_size == len(old) and path.read_bytes() == old]
     for path in copies:
         replace(path, new)
+    # The object storage profile that Files receives holds the CA as a JSON string.
+    inside, renewed = (json.dumps(pem.decode())[1:-1].encode() for pem in (old, new))
+    for directory in (root / "application-inputs", root / "controller" / "egress"):
+        for path in directory.rglob("*.json"):
+            if inside in (data := path.read_bytes()):
+                replace(path, data.replace(inside, renewed))
+                copies.append(path)
     return len(copies)
 
 
