@@ -476,6 +476,22 @@ async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
 }
 
 async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
+    distinct_reply(request, limit).await.map_err(plain)
+}
+
+/// Identity's answer to a check. Its refusal for want of a place is BUSY, which a catalog check does not repeat.
+/// Every caller turns BUSY into UNAVAILABLE with `plain` before anything else sees it.
+async fn identity_reply(request: reqwest::RequestBuilder) -> Result<Value> {
+    distinct_reply(request, PROOF_REPLY_LIMIT).await
+}
+
+const BUSY: StatusCode = StatusCode::TOO_MANY_REQUESTS;
+
+fn plain(error: StatusCode) -> StatusCode {
+    if error == BUSY { UNAVAILABLE } else { error }
+}
+
+async fn distinct_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
     let (client, request) = request.build_split();
     let request = request.map_err(|_| UNAVAILABLE)?;
     let mut call = UpstreamCall::new(request.url());
@@ -484,6 +500,7 @@ async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> R
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
             401 | 403 | 404 | 409 => { call.answered = true; DENIED }
+            503 if response.headers().contains_key(header::RETRY_AFTER) => { call.failed("had no free place"); BUSY }
             status => call.failed(&format!("answered {status}")),
         });
     }
@@ -579,7 +596,7 @@ impl Access {
         let action = route["permission"].as_str().ok_or(UNAVAILABLE)?;
         let delegate = self.app.identity_key.proof("fp.identity", "identity:delegate",
             json!({"jti":Uuid::new_v4().to_string()}))?;
-        let delegated = json_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
+        let delegated = identity_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
             .bearer_auth(delegate).json(&json!({"handle":self.handle, "organizationId":self.org,
                 "action":action,"resourceOwner":owner,"resourceType":"platform.route",
                 "resourceId":id,"capabilityVersion":"1.0.0"}))).await?;
@@ -619,12 +636,12 @@ impl Access {
     /// Whether the bound workload answers a new challenge with its own identity. This never uses a shared check.
     async fn ready(&self, binding: &Value) -> Result<()> {
         let (workload,principal) = self.peer(binding)?;
-        proven(&self.app, &workload, &principal).await
+        proven(&self.app, &workload, &principal).await.map_err(plain)
     }
 
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
-        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?;
+        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?.map_err(plain);
         match &checked {
             Ok((proof, _)) => self.app.places.note(&self.handle, account(proof)),
             Err(DENIED) => self.app.places.note(&self.handle, None),
@@ -642,7 +659,7 @@ async fn proven(app: &App, workload: &Workload, principal: &str) -> Result<()> {
     let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
         .json(&json!({"challenge":challenge}))).await?;
     let proof = readiness["proof"].as_str().ok_or(UNAVAILABLE)?;
-    let ready = json_reply(identity.client.post(identity.url("/internal/v1/identity/workloads/readiness-proof", None))
+    let ready = identity_reply(identity.client.post(identity.url("/internal/v1/identity/workloads/readiness-proof", None))
         .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;
     if ready["workload"] != principal || ready["challenge"] != challenge {
         return Err(UNAVAILABLE);

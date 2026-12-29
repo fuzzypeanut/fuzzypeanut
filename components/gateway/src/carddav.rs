@@ -288,7 +288,7 @@ impl Admission {
         let credential = device(&self.access.app, &self.command).await?.ok_or(DENIED)?;
         if credential["organization"] != self.access.org.as_str() { return Err(DENIED) }
         let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?;
-        let checked = self.access.check_delegation(binding, proof).await;
+        let checked = self.access.check_delegation(binding, proof).await.map_err(plain);
         if checked == Err(DENIED) { self.record_refusal(); }
         Ok((proof.to_owned(), checked?))
     }
@@ -374,7 +374,7 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     if credential["organization"] != org { return Err(UNAVAILABLE) }
     let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?.to_owned();
     app.places.note(&crate::places::device(id, password), account(&proof));
-    let ready = access.check_delegation(&binding, &proof).await?;
+    let ready = access.check_delegation(&binding, &proof).await.map_err(plain)?;
     let (workload, _) = access.peer(&binding)?;
     let namespace = provider.dav();
     // From here on Identity records only a refusal, not another use of the credential.
@@ -549,7 +549,7 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
             capability: None,
         };
         let binding = provider.route(&access).await?;
-        let (proof, _) = access.authorize(&binding).await?;
+        let (proof, _) = access.authorize(&binding).await.map_err(plain)?;
         let (workload, _) = access.peer(&binding)?;
         let peer = &workload.peer;
         let available = json_reply(

@@ -11,12 +11,17 @@ use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<Option<serde_json::Value>> {
+    distinct_lookup(app, handle, organization).await.map_err(super::plain)
+}
+
+/// Like `lookup`, but BUSY when Identity had no free place.
+async fn distinct_lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<Option<serde_json::Value>> {
     let signer = app.session_key.as_ref().ok_or(UNAVAILABLE)?;
     let proof = signer.proof("fp.identity", "identity:inspect", json!({"jti":Uuid::new_v4().to_string()}))?;
     let authority = &app.identity;
     let upstream = authority.client.post(authority.url("/internal/v1/identity/sessions/lookup", None))
         .bearer_auth(proof).json(&json!({"handle":handle,"organization":organization}));
-    match super::json_reply(upstream).await {
+    match super::identity_reply(upstream).await {
         Ok(session) => {
             app.places.note(handle, session["actorId"].as_str().and_then(|id| Uuid::parse_str(id).ok()));
             Ok(Some(session))
@@ -418,30 +423,27 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
     Ok((visible_applications, degraded))
 }
 
-/// How often a catalog check without an answer is asked again, and until when after its start. An application that is
-/// really away must not hold up the catalog of the others: the Shell waits 1.8 seconds for it.
-const REPEATS: usize = 2;
+/// Until when after its start a catalog check without an answer is asked again. An application that is really away must
+/// not hold up the catalog of the others: the Shell waits 1.8 seconds for it.
 const REPEAT_UNTIL: std::time::Duration = std::time::Duration::from_millis(800);
 
-/// Asks CHECK again when it got no answer, never after a refusal. The pause is random, so that checks which failed
+/// Asks CHECK once more when it got no answer, never after a refusal and never when Identity had no free place: more
+/// questions would only keep it busy. The pause is random, so that checks which failed
 /// together do not come back together. The caller's time limit covers all attempts.
 async fn repeated<T, F: Future<Output = Result<T>>>(check: impl Fn() -> F) -> Result<T> {
     let started = tokio::time::Instant::now();
-    let mut repeats = 0;
-    loop {
-        match check().await {
-            Err(UNAVAILABLE) if repeats < REPEATS && started.elapsed() < REPEAT_UNTIL => {
-                repeats += 1;
-                let random = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
-                tokio::time::sleep(std::time::Duration::from_millis(50 + random / 2)).await;
-            }
-            answer => return answer,
+    match check().await {
+        Err(UNAVAILABLE) if started.elapsed() < REPEAT_UNTIL => {
+            let random = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
+            tokio::time::sleep(std::time::Duration::from_millis(50 + random / 2)).await;
+            check().await
         }
-    }
+        answer => answer,
+    }.map_err(super::plain)
 }
 
 async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(Vec<CandidateRoute>, serde_json::Value)> {
-    if timeout(CHECK_TIMEOUT, repeated(|| lookup(app, handle, Some(organization))))
+    if timeout(CHECK_TIMEOUT, repeated(|| distinct_lookup(app, handle, Some(organization))))
         .await.map_err(|_| UNAVAILABLE)??.is_none() {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -2234,7 +2236,9 @@ mod catalog_tests {
         // An application that is away stays unavailable, and soon enough for the rest of the catalog.
         let started = tokio::time::Instant::now();
         assert_eq!(ask(&[Err(UNAVAILABLE)]).await, Err(UNAVAILABLE));
-        assert_eq!(asked.load(Relaxed), 1 + REPEATS);
+        assert_eq!(asked.load(Relaxed), 2, "once more only");
+        assert_eq!(ask(&[Err(crate::BUSY), Ok(())]).await, Err(UNAVAILABLE));
+        assert_eq!(asked.load(Relaxed), 1, "Identity had no free place");
         assert!(started.elapsed() < std::time::Duration::from_millis(1000));
         // A check that failed late is not asked again.
         asked.store(0, Relaxed);
