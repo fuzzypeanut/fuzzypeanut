@@ -76,12 +76,17 @@ A lower storage limit deletes nothing. It stops new uploads until there is room.
 | --- | --- | --- |
 | Mail accounts of one member | 20 | The new account is refused |
 | One attachment | 20 MB | "*Name* is too large. Attachments are limited to 20 MB each and 25 MB per message." |
-| All attachments of a message | 25 MB | The same message |
+| All attachments of a message | 25 MB in at most 100 attachments | The same message, or "A message can have at most 100 attachments." |
+| Drafts of one member | 1,000 | "You have 1,000 drafts. Delete some of them first." |
+| Messages of one member that wait or could not be sent | 2,000 | "2,000 of your messages wait to be sent or could not be sent. Cancel some that wait, or send failed ones again." |
+| Attachments of drafts, and the content of those messages, for one member | 4 GiB together | "Your drafts, waiting messages and messages that could not be sent take all the space they may have. Delete drafts, cancel messages that wait, or send failed ones again." |
+| Downloaded mail of one member | The newest 5 GiB | Nothing: Mail gets an older message from the mail server when it is opened |
 | A received message | 50 MiB | "This is larger than Mail allows." |
-| A received message with very many parts | A limit on their number **(open)** | *[Message to be read at the final commit]* |
-| A very complicated HTML message | A limit on size and structure **(open)** | The message as plain text |
+| Headers of a received message | 512 KiB, 2,000 fields and 10,000 addresses or similar entries, for the message and for each part. All parts together: 8 times as much | "This message can't be shown, because its header is too large. You can download it as a file, move it or delete it." |
+| Parts of a received message | The first 400 are read, and at most 200 attachments listed | Nothing: what comes after them is not listed |
+| HTML of a received message | 2 MiB, 50,000 elements and 256 levels, and some smaller limits | What is longer than 2 MiB is cut off. Above the other limits, the message appears as plain text |
 | Messages sent at once | 1 for each account, 4 for each mail server, 8 for all | Nothing: the others wait in the outbox |
-| Large messages opened at once | 1 for one member **(open)** | The message takes longer to open. If memory stays full for 20 seconds, the member must try again |
+| Messages above about 4 MiB opened at once | 1 for one member | The message takes longer to open. After 25 seconds without room: "Mail is temporarily unavailable." |
 | Recipients of one message | 300 | "Send to at most 300 recipients." |
 | Senders that administrators block | 10,000 in the list of the server, and in that of each organization | Administrators cannot save a longer list |
 
@@ -153,6 +158,7 @@ An address can fail 60 times in a minute, and an account 8 times. After that, pe
 These records are small, but nothing removes them by itself:
 
 - Calendar's journal of changes, about 640 bytes for each change, and its reservations with their cancellations, about 360 bytes each. A busy member adds about 1.6 MB in a year.
+- Mail's list of messages, without their content, and its audit records.
 - The platform's audit log. Old records can be removed only with a [separate procedure](../components/audit/README.md#signed-pruning-and-archive-procedure).
 
 Watch the free disk space of the machine.
