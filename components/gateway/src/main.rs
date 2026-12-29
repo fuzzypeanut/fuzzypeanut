@@ -544,6 +544,15 @@ impl Drop for UpstreamCall {
     }
 }
 
+/// Everything that `checks` asks other services, within CHECK_TIMEOUT for all of it. Each call can be quick enough and
+/// all together too slow, and then no call has a line in the log.
+async fn within_limit<T>(checks: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(CHECK_TIMEOUT, checks).await.unwrap_or_else(|_| {
+        eprintln!("Gateway gave up a request: its checks together took longer than {} ms", CHECK_TIMEOUT.as_millis());
+        Err(UNAVAILABLE)
+    })
+}
+
 struct Access {
     app: Arc<App>,
     org: String,
@@ -647,7 +656,7 @@ impl Access {
     /// Like `check`, but BUSY when Identity had no free place. For `recheck`.
     async fn distinct_check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
-        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?;
+        let checked = within_limit(self.authorize(binding)).await;
         match &checked {
             Ok((proof, _)) => self.app.places.note(&self.handle, account(proof)),
             Err(DENIED) => self.app.places.note(&self.handle, None),
@@ -1070,7 +1079,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let mut slots = app.places.open(&handle).await?;
     let (path, capability) = match addressed {
         Some((capability, suffix)) => {
-            let bound = timeout(CHECK_TIMEOUT, capability.resolve(&app, org)).await.map_err(|_| UNAVAILABLE)??;
+            let bound = within_limit(capability.resolve(&app, org)).await?;
             let path = format!("{}{suffix}", bound.path);
             if !canonical_path(&path) { return Err(INVALID.into()); }
             (path, Some(capability))
@@ -1079,7 +1088,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     };
     let refusal = refusal(&parts);
     let access = Access { app, org: org.into(), method: parts.method, path, handle, capability };
-    let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
+    let binding = within_limit(access.route()).await?;
     let mut upload = Upload::new(body, access.app.pace, REQUEST_LIMIT);
     let small = upload.small().await?;
     if !small {

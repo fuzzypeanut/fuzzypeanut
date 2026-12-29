@@ -286,7 +286,7 @@ impl Admission {
     pub(crate) async fn distinct_check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
         if self.until.is_some_and(|until| started >= until) { return Err(StatusCode::REQUEST_TIMEOUT); }
-        let (proof, ready) = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
+        let (proof, ready) = within_limit(self.authorize(binding)).await?;
         Ok((proof, Confirmation::new(started).resting_on(ready)))
     }
 
@@ -339,15 +339,25 @@ async fn dispatch<F: Future<Output = Result<(String, Confirmation)>>>(mut reques
         mut confirmed: Confirmation, check: impl Fn() -> F) -> Result<(reqwest::Response, Confirmation)> {
     let stalled = Arc::new(AtomicBool::new(false));
     if let Some(body) = body { request = request.body(upload(body, stalled.clone())); }
+    let started = Instant::now();
     let mut in_flight = Box::pin(request.send());
+    // Without the path, which names the member's files.
+    let ended = |why: &str| eprintln!("Gateway request of a device ended after {} ms: {why}", started.elapsed().as_millis());
     loop {
         tokio::select! {
             biased;
             _ = tokio::time::sleep_until(confirmed.due) => confirmed = recheck(confirmed, &check).await?,
             result = &mut in_flight => return match result {
                 Ok(upstream) => Ok((upstream, confirmed)),
-                Err(_) if stalled.load(Ordering::Acquire) => Err(StatusCode::REQUEST_TIMEOUT),
-                Err(_) => Err(UNAVAILABLE),
+                Err(_) if stalled.load(Ordering::Acquire) => {
+                    ended("the device sent nothing more");
+                    Err(StatusCode::REQUEST_TIMEOUT)
+                }
+                Err(error) => {
+                    ended(if error.is_connect() { "the application could not be reached" }
+                        else { "the application or the device closed the connection" });
+                    Err(UNAVAILABLE)
+                }
             },
         }
     }
@@ -450,7 +460,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
         // are never buffered here. Files bounds each request by the member's quota and its own size limits. While
         // either body is open the device's authority is checked again every interval. An admitted request leaves the
         // shared slot for one of the streams, whose number is limited for each device, account and organization.
-        let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
+        let admitted = within_limit(admit(&app, dav, id, &password, None)).await?;
         let Some(Admitted { proof, workload, namespace, admission, binding, ready }) = admitted else { return Ok(authenticate(dav)) };
         confirmed = confirmed.resting_on(ready);
         let slots = app.streams.open(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
@@ -464,7 +474,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
         return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
             buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE);
     }
-    let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
+    let admitted = within_limit(admit(&app, dav, id, &password, book)).await?;
     let Some(Admitted { mut proof, workload, namespace, mut admission, binding, ready }) = admitted else { return Ok(authenticate(dav)) };
     confirmed = confirmed.resting_on(ready);
     let mut slots = place;
