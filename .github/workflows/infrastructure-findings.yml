@@ -29,10 +29,8 @@ jobs:
           persist-credentials: false
       - name: Check that unlisted findings and unpinned images are refused
         run: bash tools/distribution/tests/scan-infrastructure.sh
-      # The same reviewed Trivy digest and threshold as container-candidates.yml.
+      # With the scanner that tools/distribution/scanner.sh names.
       - name: Compare the pinned images with the register
-        env:
-          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
         run: |
           set -o pipefail
           bash tools/distribution/scan-infrastructure.sh | tee -a "$GITHUB_STEP_SUMMARY"

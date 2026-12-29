@@ -180,20 +180,20 @@ Only after a development release has been published with the steps above. Run th
 
 - [ ] Choose the candidate: a published development release, at most 30 days old. For 1.0.0 it must be one made after the stable public key was committed. An installation that should move to 1.0.0 must stay on this candidate until 1.0.0 is out: a newer development release is refused and waits for the next stable release ([INSTALL.md](../INSTALL.md)).
 - [ ] Merge `docs/releases/X.Y.Z.json` ([format](releases/README.md)) with every gate passed on that candidate. You enter G-9 yourself: it is your approval for production.
-- [ ] Start the workflow: `gh workflow run stable.yml --ref main -f version=X.Y.Z --repo fuzzypeanut/fuzzypeanut`. It first checks everything without a key. Then open the run in Actions, choose **Review deployments** and approve `stable`. No package is public until the signed release has been installed on fresh hosts.
+- [ ] Start the workflow: `gh workflow run stable.yml --ref main -f version=X.Y.Z --repo fuzzypeanut/fuzzypeanut`. It first checks everything without a key. Then open the run in Actions, read its summary, which names the candidate's digest and the scanner that was used (compare them with your record and with `tools/distribution/scanner.sh`), choose **Review deployments** and approve `stable`. No package is public until the signed release has been installed on fresh hosts.
 - [ ] If a job fails after `sign`, use **Re-run failed jobs** within 7 days. The same signed files are used again. If `source:X.Y.Z` is already published, do not start a new run for that version.
 - [ ] To withdraw a bad stable release, mark it revoked, raise the versions of the applications, and promote a new candidate under a higher version ([how](release-keys.md#withdrawing-a-stable-release)). This cannot be taken back.
 - [ ] Before the next development release, merge the change that makes a version range accept later prereleases ([PRD 0095](../prds/Todo/0095-stable-releases.md) piece 8, pull request #305). Without it the Registry refuses Calendar, Documents, Spreadsheets and Presentations at `1.0.1-dev.N`.
-- [ ] In the same step, raise the base versions of **all seven applications** in `tools/distribution/images.tsv` ([how](../tools/distribution/README.md)), also of those that did not change: every release needs new versions of all of them. Check it in a checkout with the change. Each line must say `ok`; until then the publication is refused.
+- [ ] In the same step, raise all fifteen base versions in `tools/distribution/images.tsv` ([how](../tools/distribution/README.md)): the **seven applications**, also those that did not change, and the **eight platform images** (`identity`, `fp-auth`, `authorization`, `audit`, `registry`, `deployment-controller`, `gateway`, `shell`), which all get the same version. Check it in a checkout with both changes. It must print fifteen lines, each `ok`. If it prints nothing, the published release could not be read, and nothing was checked. Until all are raised the publication is refused.
 
   ```bash
-  curl -fsS https://fuzzypeanut.github.io/fuzzypeanut/stable/suite.json |
-    jq -r '.platforms.amd64.packages | to_entries[] | "\(.key) \(.value.version)"' | while read -r app last; do
-      next=$(awk -v app="$app" '$1 == app { print $5 }' tools/distribution/images.tsv)
+  suite=$(curl -fsS https://fuzzypeanut.github.io/fuzzypeanut/stable/suite.json) &&
+    awk '!/^#/ && NF { print $1, $5 }' tools/distribution/images.tsv | while read -r name next; do
+      last=$(jq -er --arg name "$name" '.platforms.amd64.packages[$name].version // .version' <<<"$suite") || break
       if [[ "$next" != "$last" && "$(printf '%s\n' "$last" "$next" | sort -V | tail -1)" == "$next" ]]; then
-        echo "$app $last -> $next ok"
+        echo "$name $last -> $next ok"
       else
-        echo "$app $last -> $next RAISE IT"
+        echo "$name $last -> $next RAISE IT"
       fi
     done
   ```

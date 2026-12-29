@@ -35,7 +35,6 @@ concurrency:
 permissions: {}
 env:
   FP_RELEASE_ARCHITECTURES: amd64  # #246
-  FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
   REGISTRY_IMAGE: registry@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 jobs:
   check:

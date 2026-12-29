@@ -11,6 +11,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 [[ $# == 5 ]] || { sed -n '6,9p' "$0" >&2; exit 2; }
 destination=$1 candidate=$2 development=$(realpath "$3") promotion=$(realpath "$4")
+[[ "$destination" == localhost:* && "${FP_STAGING:-localhost:5000/fuzzypeanut}" == localhost:* ]] ||
+    { echo 'This test writes only to registries on localhost.' >&2; exit 2; }
 mkdir -p "$5"
 work=$(realpath "$5") repo=$PWD
 export FP_RELEASE_ARCHITECTURES=amd64
@@ -54,4 +56,5 @@ jq -e '[.plugins[].versions] | length == 7 and all([.[] | {version, revoked}] ==
     [{version: "1.0.1", revoked: false}, {version: "1.0.0", revoked: true}])' "$work/next/site/index.json" >/dev/null ||
     { jq -c '.plugins[].versions[] | {version, revoked}' "$work/next/site/index.json" >&2; exit 1; }
 rm -rf "$work"/*/layouts
+docker image rm --no-prune "$FP_TRIVY_IMAGE" >/dev/null
 echo 'PASS 1.0.0 is withdrawn, and 1.0.1 is promoted with all seven applications at 1.0.1 and the withdrawn versions still revoked'

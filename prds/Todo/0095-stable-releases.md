@@ -113,7 +113,7 @@ Each piece is one pull request per repository. Pieces 1 to 6 publish nothing.
 5. **Trust order in `update`, then update and rollback qualification** with the dry-run releases (R-11 to R-13, R-17 to R-20; A-8, A-9, A-12 to A-14, A-16, A-17).
 6. **Stable workflow, gate record and documents** (R-6, R-10, R-14, R-15; A-4, A-6, A-7, A-15): the workflow, the shared Pages job, INSTALL.md, SECURITY.md (supported versions), `docs/release-keys.md` and the owner checklist.
 7. **Owner:** create the stable environments and keys, publish the last development release, clear the gates and approve 1.0.0 (A-11).
-8. **After 1.0.0, before the first development release that follows it** (R-3): pull request #305, with which a version range that names a prerelease accepts later ones too, and higher base versions of all seven applications. It must not merge before 1.0.0 is published. Without it no development release after 1.0.0 can be made, and so no candidate for `1.0.1`.
+8. **After 1.0.0, before the first development release that follows it** (R-3): pull request #305, with which a version range that names a prerelease accepts later ones too, and higher base versions of all seven applications and of the eight platform images, from which the suite then takes its own version. It must not merge before 1.0.0 is published. Without it no development release after 1.0.0 can be made, and so no candidate for `1.0.1`.
 
 ## Owner decisions
 

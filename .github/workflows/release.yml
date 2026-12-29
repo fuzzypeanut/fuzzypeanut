@@ -102,10 +102,8 @@ jobs:
             contacts|calendar|mail|documents|spreadsheets|presentations|files)
               bash tools/distribution/build-frontend.sh "$COMPONENT" "$ARCH" "$RUNNER_TEMP/oci" ;;
           esac
-      # The same reviewed Trivy digest and threshold as container-candidates.yml.
+      # With the scanner that tools/distribution/scanner.sh names.
       - name: Scan
-        env:
-          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
         run: |
           for archive in "$RUNNER_TEMP"/oci/*.oci.tar; do
             bash tools/distribution/scan-image.sh "$archive" "${archive%.oci.tar}.vulnerabilities.json"
@@ -240,7 +238,6 @@ jobs:
       - name: Promote the release to a stable one (test-only keys)
         env:
           FP_PLAIN_HTTP: '1'
-          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
           FP_STABLE_KEYS: ${{ runner.temp }}/test-keys/stable
         run: |
           bash tools/distribution/tests/promote.sh localhost:5001/fuzzypeanut "0.1.0-dev.$GITHUB_RUN_NUMBER" \
