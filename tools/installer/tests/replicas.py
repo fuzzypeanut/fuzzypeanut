@@ -22,6 +22,7 @@ import base64
 import hashlib
 import http.client
 import json
+import re
 import select
 import socket
 import ssl
@@ -507,12 +508,19 @@ def stored(application, writes):
             for event in json.loads(body):
                 if event["id"] not in seen:
                     seen.add(event["id"])
-                    found.setdefault(event["title"], []).append(event["id"])
-    else:  # Files: a folder cannot hold a name twice, so the content is what can be wrong.
+                    found.setdefault(event["details"]["title"], []).append(event["id"])
+    else:  # Files gives a second file another name, "... (1).bin", so every file whose name begins like this one counts.
+        def device(method, path, headers=None):
+            return exchange(CONFIG["services"]["app"], shell_name("app"), method, path, {**device_headers(), **(headers or {})},
+                            port=CONFIG["servicePort"])
+        status, body = device("PROPFIND", "/dav/webdav/", {"Depth": "1"})
+        assert status == 207, (status, body[:200])
+        listed = {}
+        for path, first in re.findall(r"href>((/dav/webdav/Replica-write-Files-[0-9a-f-]{36})[^<]*)</", body.decode()):
+            listed.setdefault(first, []).append(path)
         for name in writes:
-            status, body = exchange(CONFIG["services"]["app"], shell_name("app"), "GET", file_path(name), device_headers(),
-                                    port=CONFIG["servicePort"])
-            found[name] = [hashlib.sha256(body).hexdigest()] if status == 200 else [status]
+            answers = [device("GET", path) for path in listed.get(file_path(name).removesuffix(".bin"), [])]
+            found[name] = [hashlib.sha256(body).hexdigest() if status == 200 else status for status, body in answers]
     return found
 
 
