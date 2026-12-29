@@ -489,6 +489,11 @@ async fn identity_reply(request: reqwest::RequestBuilder) -> Result<Value> {
 
 const BUSY: StatusCode = StatusCode::TOO_MANY_REQUESTS;
 
+/// The answer when a place is missing, here or at Identity. The Shell then asks no second question beside its first.
+fn busy() -> Response {
+    (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store"), (header::RETRY_AFTER, "1")]).into_response()
+}
+
 fn plain(error: StatusCode) -> StatusCode {
     if error == BUSY { UNAVAILABLE } else { error }
 }

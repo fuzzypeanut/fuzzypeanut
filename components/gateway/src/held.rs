@@ -30,7 +30,7 @@ pub(crate) async fn bounded(State(app): State<Arc<App>>, request: Request, next:
     let refused = || (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store")]).into_response();
     let mut held = Vec::new();
     if let Some(account) = account() {
-        let Ok(slots) = app.held.wait(None, account, "").await else { return refused() };
+        let Ok(slots) = app.held.wait(None, account, "").await else { return busy() };
         held = slots;
     }
     let (mut parts, body) = next.run(request).await.into_parts();
@@ -40,7 +40,7 @@ pub(crate) async fn bounded(State(app): State<Arc<App>>, request: Request, next:
         held.clear();
     } else if member && held.is_empty() {
         // The first request of a session is what makes its account known.
-        let Ok(slots) = app.held.wait(None, account().unwrap_or_default(), "").await else { return refused() };
+        let Ok(slots) = app.held.wait(None, account().unwrap_or_default(), "").await else { return busy() };
         held = slots;
     }
     let Ok(data) = to_bytes(body, usize::MAX).await else { return refused() };

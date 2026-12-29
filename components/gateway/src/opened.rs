@@ -4,7 +4,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-/// As long as the Shell keeps an application open behind its cover.
+/// Much longer than the 4.5 seconds for which the Shell keeps an application open without a new confirmation.
 const REMEMBERED: Duration = Duration::from_secs(10 * 60);
 /// Without a free entry an application is not named, and the page closes it.
 const ENTRIES: usize = 8192;

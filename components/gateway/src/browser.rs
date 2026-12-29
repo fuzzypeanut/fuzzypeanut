@@ -47,10 +47,19 @@ pub async fn current(State(app): State<Arc<App>>, request: Request) -> Result<Re
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(current)).into_response())
 }
 
+/// Tells the Shell apart whether a server was full or a check failed.
+fn with_busy(answer: Result<Response>) -> Result<Response> {
+    if matches!(answer, Err(super::BUSY)) { Ok(super::busy()) } else { answer }
+}
+
 pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    with_busy(current_organizations(app, request).await)
+}
+
+async fn current_organizations(app: Arc<App>, request: Request) -> Result<Response> {
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let signer = app.membership_key.as_ref().ok_or(UNAVAILABLE)?;
-    let session = timeout(CHECK_TIMEOUT, lookup(&app, &handle, None)).await.map_err(|_| UNAVAILABLE)??
+    let session = timeout(CHECK_TIMEOUT, distinct_lookup(&app, &handle, None)).await.map_err(|_| UNAVAILABLE)??
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let actor = session["actorId"].as_str().filter(|actor| Uuid::parse_str(actor).is_ok()).ok_or(UNAVAILABLE)?;
     let authority = &app.authorization;
@@ -68,7 +77,7 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
         let actor = actor.clone();
         async move {
             if !super::identifier(&org) { return Err(UNAVAILABLE); }
-            let current = timeout(CHECK_TIMEOUT, lookup(&app, &handle, Some(&org)))
+            let current = timeout(CHECK_TIMEOUT, distinct_lookup(&app, &handle, Some(&org)))
                 .await.map_err(|_| UNAVAILABLE)??;
             Ok::<_, StatusCode>(current.filter(|session| session["actorId"] == actor).map(|_| org))
         }
@@ -424,7 +433,7 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
 }
 
 /// Until when after its start a catalog check without an answer is asked again. An application that is really away must
-/// not hold up the catalog of the others: the Shell waits 1.8 seconds for it.
+/// not hold up the catalog of the others: the Shell asks a second time after one second.
 const REPEAT_UNTIL: std::time::Duration = std::time::Duration::from_millis(800);
 
 /// Asks CHECK once more when it got no answer, never after a refusal and never when Identity had no free place: more
@@ -439,7 +448,7 @@ async fn repeated<T, F: Future<Output = Result<T>>>(check: impl Fn() -> F) -> Re
             check().await
         }
         answer => answer,
-    }.map_err(super::plain)
+    }
 }
 
 async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(Vec<CandidateRoute>, serde_json::Value)> {
@@ -532,6 +541,10 @@ fn browser_actions(actions: Vec<ActionOffer>, launchable: &std::collections::BTr
 }
 
 pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    with_busy(current_applications(app, request).await)
+}
+
+async fn current_applications(app: Arc<App>, request: Request) -> Result<Response> {
     if app.administration_only { return Err(StatusCode::NOT_FOUND); }
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
@@ -590,7 +603,7 @@ pub async fn application_settings(State(app): State<Arc<App>>,
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
-    let mut catalog = authorized_catalog(app.clone(), &handle, organization, Some(&plugin)).await?;
+    let mut catalog = authorized_catalog(app.clone(), &handle, organization, Some(&plugin)).await.map_err(super::plain)?;
     let route = catalog.visible.remove(&plugin).filter(|r| r.has_settings).ok_or(DENIED)?;
     let path = format!("{}/settings",route.path);
     // A nested effective route can have a different permission from the application root.
@@ -617,13 +630,13 @@ pub async fn module_asset(State(app): State<Arc<App>>,
         || request.uri().query().is_some() { return Err(INVALID); }
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let expected = format!("sha256:{hash}");
-    let visible = authorized_catalog(app.clone(), &handle, &org, Some(&plugin)).await?.visible;
+    let visible = authorized_catalog(app.clone(), &handle, &org, Some(&plugin)).await.map_err(super::plain)?.visible;
     if visible.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
     }
     let root = std::env::var("FP_FRONTEND_BLOBS").map_err(|_| StatusCode::NOT_FOUND)?;
     let bytes = app.modules.get(root.as_ref(), &hash).await?;
-    let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await?.visible;
+    let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await.map_err(super::plain)?.visible;
     if current.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -2223,6 +2236,14 @@ mod catalog_tests {
         assert_eq!(served, json!({"contacts.contact-actions":{"fields":{"email":{"maxLength":254,"format":"email"}}}}));
     }
 
+    #[test]
+    fn only_a_full_server_makes_the_shell_wait() {
+        let full = with_busy(Err(crate::BUSY)).unwrap();
+        assert_eq!((full.status(), &full.headers()[header::RETRY_AFTER]), (UNAVAILABLE, &"1".parse().unwrap()));
+        assert_eq!(with_busy(Err(UNAVAILABLE)).unwrap_err(), UNAVAILABLE);
+        assert_eq!(with_busy(Err(DENIED)).unwrap_err(), DENIED);
+    }
+
     #[tokio::test]
     async fn a_catalog_check_is_repeated_without_an_answer_and_never_after_a_refusal() {
         use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -2242,7 +2263,7 @@ mod catalog_tests {
         let started = tokio::time::Instant::now();
         assert_eq!(ask(&[Err(UNAVAILABLE)]).await, Err(UNAVAILABLE));
         assert_eq!(asked.load(Relaxed), 2, "once more only");
-        assert_eq!(ask(&[Err(crate::BUSY), Ok(())]).await, Err(UNAVAILABLE));
+        assert_eq!(ask(&[Err(crate::BUSY), Ok(())]).await, Err(crate::BUSY));
         assert_eq!(asked.load(Relaxed), 1, "Identity had no free place");
         assert!(started.elapsed() < std::time::Duration::from_millis(1000));
         // A check that failed late is not asked again.

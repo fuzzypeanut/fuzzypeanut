@@ -174,6 +174,10 @@ at most 8,192 entries. In every other case, also after a restart of the gateway,
 the application is left out without a word, as one that is refused or does not
 exist.
 
+When the gateway or Identity has no free place for the catalog or for the list of
+organizations, the `503` carries `Retry-After: 1`. The Shell then waits that long
+and has only one question open. A `503` for another reason has no such header.
+
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for
 reading a request stops uploads on slow connections. Let the proxy close an idle

@@ -161,6 +161,21 @@ test('error envelopes match the shared parity cases', async () => {
   }
 })
 
+test('an error tells how long the server wants the client to wait', async () => {
+  const {ApiError, request} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  try {
+    for (const [header, seconds] of [['1', 1], ['120', 120], [undefined, undefined], ['-1', undefined], ['1.5', undefined],
+      ['Wed, 21 Oct 2026 07:28:00 GMT', undefined], ['999999', undefined]]) {
+      globalThis.fetch = async () => new Response(null, {status: 503, headers: header ? {'Retry-After': header} : {}})
+      await assert.rejects(request('/api/v1/fixture/error'), error =>
+        error instanceof ApiError && error.status === 503 && error.retryAfter === seconds, header)
+    }
+  } finally {
+    globalThis.fetch = previous
+  }
+})
+
 test('cursor iteration and limits match the shared parity cases', async () => {
   const {pages, pageLimit} = await import('../dist/index.js')
   for (const item of fixture.cursorCases) {

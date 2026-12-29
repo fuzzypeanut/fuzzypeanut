@@ -72,6 +72,7 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
   - `administration.confirmRetainedPurge` resolves to `shell.ChangeRetainedPurgeResponse`.
   - `localSession.logout` resolves to `{status: 'signed_out'}`, now documented in Shell v1.
 - Every generated operation that requires `Idempotency-Key` throws `TypeError` before sending if the key is missing or empty.
+- `ApiError.retryAfter` holds the seconds of a `Retry-After` header. A date in that header is not read.
 - New helpers: `pages`, `pageLimit` and the type `OperationOptions`, which supplies `signal` and extra headers, such as `X-FP-Organization` for plugin routes.
 
 ### Contract changes in this release

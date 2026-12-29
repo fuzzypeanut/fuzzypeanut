@@ -2903,8 +2903,8 @@ paths:
                   unchecked:
                     description: >-
                       Applications from X-FP-Open-Applications that are not in this catalog because their check did not
-                      finish, for example while they restart. This is no answer about access: hide their content and ask
-                      again. Only an application that this session could use within the last ten minutes is named. A
+                      finish, for example while they restart. This is no answer about access: ask again, and withdraw them
+                      when no answer confirms them in time. Only an application that this session could use within the last ten minutes is named. A
                       refused, removed or unknown application is left out without a word. Omission means none.
                     type: array
                     minItems: 1
@@ -2912,7 +2912,7 @@ paths:
                     items: {type: string}
         '400': {description: Invalid organization or list of open applications}
         '401': {description: Authentication required}
-        '503': {description: Catalog authority unavailable}
+        '503': {description: Catalog authority unavailable. With Retry-After when a server had no free place}
   /api/v1/ui/{organization}/{plugin}/{digest}:
     get:
       operationId: getApprovedModule
