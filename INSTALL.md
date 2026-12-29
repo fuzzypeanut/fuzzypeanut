@@ -313,12 +313,34 @@ bash tools/installer/suite.sh backup [DIRECTORY]          # default: FP_HOME/bac
 bash tools/installer/suite.sh restore DIRECTORY --replace-data
 ```
 
-A backup is a consistent set taken while the installation runs:
+A backup is a consistent set, taken without stopping the installation. Files content is copied first, while everything runs. Then every service and application is paused for a moment. During the pause PostgreSQL keeps the state of every database for the backup, and the keys and what changed in the storage meanwhile are copied. The databases, in that state, and the packages are copied after the pause, while everybody works on.
+
+**What users notice.** During the pause pages do not answer. Afterwards everybody is still signed in. What was open at that moment can fail:
+
+- A new page or request waits and is answered after the pause. One that was already being handled can fail with an error; repeat it.
+- An upload in the browser stops with an error if the pause lasts more than a few seconds. **Retry** continues it where it left off; what was uploaded is kept.
+- A download, or a transfer over WebDAV, ends with an error if the pause lasts more than about four seconds. Start it again; a file is never stored half.
+- Mail that was being sent is sent after the pause. If the mail server's answer was lost, Mail says that the outcome is unknown and does not send the message twice. New mail waits at your mail provider.
+
+The size of the databases and of the content does not matter for the length of the pause. The number of files does, because each one is checked for a change: about five seconds for each 100,000 files on a busy test machine. `backup` prints how long the pause was. For a small household expect some seconds, on a busy or slow machine more, and make backups of a large installation when few people work.
+
+**The longest pause is 60 seconds.** If the copies are not complete by then, the services continue, and the backup is refused and removed. The same happens when a long transaction locks a table for more than ten seconds; run `backup` again when it has ended. If it is always too slow, make the backup while FuzzyPeanut is stopped, which has no limit: `suite.sh stop`, `suite.sh backup`, `suite.sh start`. `FP_BACKUP_PAUSE_LIMIT` sets another limit in seconds. Above 60, Mail can lose its claim on a message that it is sending, and more messages end with an unknown outcome.
+
+**While the databases are copied**, which can take minutes with several gigabytes, everything works except that no application is installed, updated or removed. The Administrative Shell accepts such a request and shows **Waiting for deployment and readiness**; it continues by itself when the databases are copied. A backup that starts while an application is being installed or updated is refused before the pause. PostgreSQL also cannot reclaim the space of deleted records during that time.
+
+`backup` says what it waits for. On Helm it copies the storage through a Pod that must start first, before the pause. While that Pod does not start, for example because the node is full or an image is still being pulled, the reason is printed every ten seconds, and after ten minutes the backup is given up. Nobody notices this wait.
+
+One command at a time works on an installation. A second backup, or a backup during an update, a restore or a start, is refused, and the reverse too.
+
+If a backup fails, is interrupted or runs out of disk space, the services continue and the partial backup is removed. If the command itself is killed (`kill -9`), the services still continue, and you remove the directory ending in `.partial` yourself. The pause also ends when the command is suspended (Ctrl-Z); the backup is then refused when you resume it. A second process of `backup` sees to this. If it ends together with the command, for example in a power cut, or on Kubernetes when the machine on which you run `backup` is lost, services can stay paused: run `suite.sh start`, which starts everything again. While it runs, a backup needs free space for the uncompressed databases and packages in addition to its final size.
+
+**What is outside this installation is not in the backup.** Of folders on [external storage](#8-storage-and-mail) it holds only the records, not the content. Back up that storage with its provider's own means, for example versioning, and keep deleted content at least as long as your backups: after a restore, a file whose content was deleted there since the backup cannot be read. The installer always runs its own PostgreSQL. If you run the components yourself with another database server, this command does not back it up.
 
 | File | Contents |
 | --- | --- |
 | `postgres.sql.gz` | Every database |
-| `storage.tar.gz` | Files content in object storage |
+| `storage.tar.gz`, `storage-changes.tar.gz` | Files content in object storage, and what changed while it was copied |
+| `generated-secrets.json`, `packages.tar.gz` | On Helm only: the generated secrets and the packages kept in the cluster |
 | `installation.tar.gz` | `FP_HOME`: CA, keys, credentials, signed packages, settings and installer state |
 | `SHA256SUMS` | Checksums, verified before restore |
 

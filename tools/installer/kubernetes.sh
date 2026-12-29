@@ -355,10 +355,29 @@ start_helper() {
         metadata: {name: $pod, labels: {"app.kubernetes.io/name": "operator", "app.kubernetes.io/part-of": "fuzzypeanut",
                                         "fuzzypeanut.io/installation": $owner}},
         spec: ($base + {restartPolicy: "Never", containers: [{name: "helper", image: $image, imagePullPolicy: "IfNotPresent",
-            command: ["sleep", "3600"], securityContext: $security,
-            volumeMounts: [{name: "data", mountPath: "/data", readOnly: $ro}]}],
-            volumes: [{name: "data", persistentVolumeClaim: {claimName: $claim}}]})}' | ns create -f - >/dev/null
-    ns wait --for=condition=Ready "pod/$pod" --timeout=10m >/dev/null
+            command: ["sleep", "86400"], securityContext: $security,
+            volumeMounts: [{name: "data", mountPath: "/data", readOnly: $ro}, {name: "tmp", mountPath: "/tmp"}]}],
+            volumes: [{name: "data", persistentVolumeClaim: {claimName: $claim}}, {name: "tmp", emptyDir: {}}]})}' | ns create -f - >/dev/null
+    pod_ready "$pod" 600
+}
+# Waits until helper POD is ready, for at most SECONDS, and says what it waits for: a full or slow node, or an image.
+pod_ready() {
+    local pod=$1 limit=$2 began=$SECONDS told=0 seconds reason=
+    while true; do
+        reason=$(ns get pod "$pod" -o json | jq -r '
+            if any(.status.conditions[]?; .type == "Ready" and .status == "True") then "ready" else
+                ([.status.containerStatuses[]?.state | (.waiting, .terminated) // empty | "\(.reason) \(.message // "")"]
+                 + [.status.conditions[]? | select(.type == "PodScheduled" and .status != "True") | "\(.reason): \(.message // "")"])[0]
+                // "not started" end') || reason='the cluster does not answer'
+        [[ "$reason" != ready ]] || return 0
+        seconds=$((SECONDS - began))
+        ((seconds < limit)) || fail "The Pod $pod did not start within $limit s: $reason"
+        if ((seconds >= told + 10)); then
+            told=$seconds
+            say "Waiting for the Pod $pod since $seconds s: $reason" >&2
+        fi
+        sleep 1
+    done
 }
 stop_helper() { ns delete pod "$1" --wait=false >/dev/null 2>&1 || true; }
 
@@ -579,6 +598,8 @@ archive_cluster() {
     kubectl -n "$workloads" get secrets -l "fuzzypeanut.io/enrolled-by=controller,$owned=$FP_INSTALLATION" -o json |
         jq -c '[.items[] | select(.metadata.name | startswith("fp-generated-")) | {name: .metadata.name, data}]' \
         >"$1/generated-secrets.json"
+}
+archive_packages() {
     start_helper fp-packages packages true
     ns exec fp-packages -- sh -ec 'cd /data && find . -mindepth 1 | tar -czf - --no-recursion -T -' >"$1/packages.tar.gz"
     stop_helper fp-packages
@@ -661,9 +682,7 @@ check_shells() {
     compose_check_shells
 }
 
-dump_database() {
-    ns exec statefulset/postgres -- sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec pg_dumpall -U postgres --clean --if-exists'
-}
+dump_database() { ns exec -i statefulset/postgres -- bash -c "$dump_script" bash "$dump_kept"; }
 load_database() {
     ns exec -i statefulset/postgres -- sh -ec \
         'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
@@ -672,12 +691,98 @@ query_registry() {
     ns exec statefulset/postgres -- sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
         exec psql -X -v ON_ERROR_STOP=1 -U postgres -d fp_registry -Atc "$1"' sh "$1" </dev/null
 }
+# The helper, and with it the snapshot, stays from the first archive to the second (start_controllers removes it).
 archive_objects() {
-    start_helper fp-objects storage-data true
-    ns exec fp-objects -- tar czf - -C /data .
-    stop_helper fp-objects
+    if [[ "$2" == 1 ]]; then start_helper fp-objects storage-data true; fi
+    ns exec fp-objects -- sh -ec "$object_archive" sh /tmp/objects "$2"
 }
+read_objects() { ns exec fp-objects -- sh -ec "$warm_objects"; }
+
+# Pausing for a backup (suite.sh). Kubernetes cannot pause a Pod, but the node's containerd can pause its containers.
+# Prints "CONTAINER STATUS" for this installation's Pods, except PostgreSQL and the helpers that make the copies.
+writers() {
+    local pods deployments tasks
+    pods=$(ns get pods -l app.kubernetes.io/part-of=fuzzypeanut -o json) || return
+    deployments=$(kubectl -n "$workloads" get deployments -l "$owned=$FP_INSTALLATION" -o json) || return
+    tasks=$(node_ctr tasks ls </dev/null) || return
+    # The Pods of applications carry only the label their Deployment selects; those of migrations name the installation.
+    kubectl -n "$workloads" get pods -o json | jq -r --arg owned "$owned" --arg owner "$FP_INSTALLATION" \
+        --slurpfile platform <(printf '%s' "$pods") --slurpfile deployments <(printf '%s' "$deployments") '
+        [$deployments[0].items[].spec.selector.matchLabels] as $selectors
+        | ($platform[0].items[] | select(.metadata.labels["app.kubernetes.io/name"] != "postgres"
+                and (.metadata.name | IN("fp-objects", "fp-packages", "fp-sources") | not))),
+          (.items[] | .metadata.labels as $labels | select($labels[$owned] == $owner
+                or any($selectors[]; to_entries | all(.value == $labels[.key]))))
+        | (.status.containerStatuses, .status.initContainerStatuses)[]? | .containerID // empty | sub("^containerd://"; "")' |
+        awk 'NR == FNR { status[$1] = $3; next } $1 in status { print $1, status[$1] }' <(printf '%s\n' "$tasks") - | sort -u
+}
+running_writers() { writers | awk '$2 == "RUNNING" { print $1 }'; }
+writer_states() { writers; }
+migrating() {
+    [[ -n "$(kubectl -n "$workloads" get pods -l "fuzzypeanut.io/migration,$owned=$FP_INSTALLATION" -o json |
+        jq -r '.items[] | select(.status.phase | IN("Succeeded", "Failed") | not) | .metadata.name')" ]]
+}
+running_controllers() {
+    ns get deployments -l 'app.kubernetes.io/name in (controller,activator)' -o json |
+        jq -r '.items[] | select(.spec.replicas > 0) | "\(.metadata.name) \(.spec.replicas)"'
+}
+stop_controllers() {
+    [[ -n "$stopped_controllers" ]] || return 0
+    say 'Waiting until the controllers have stopped' >&2
+    ns scale deployment -l 'app.kubernetes.io/name in (controller,activator)' --replicas=0 >/dev/null
+    ns wait --for=delete pod -l 'app.kubernetes.io/name in (controller,activator)' --timeout=5m >/dev/null
+}
+start_controllers() {
+    local name replicas status=0
+    stop_helper fp-objects
+    while read -r name replicas <&3; do
+        [[ -z "$name" ]] || ns scale "deployment/$name" "--replicas=$replicas" >/dev/null || status=1
+    done 3<<<"$stopped_controllers"
+    return "$status"
+}
+# node_tasks ACTION CONTAINERS...: pause or resume, all at once.
+node_tasks() {
+    local action=$1 container started=()
+    shift
+    for container in "$@"; do
+        node_ctr tasks "$action" "$container" </dev/null >/dev/null 2>&1 &
+        started+=("$!")
+    done
+    wait "${started[@]}" || true
+}
+paused_tasks=()
+pause_writers() {
+    local listed running
+    for _ in $(seq 1 10); do
+        listed=$(running_writers)
+        [[ -n "$listed" ]] || return 0
+        mapfile -t running <<<"$listed"
+        paused_tasks+=("${running[@]}")
+        node_tasks pause "${running[@]}"
+    done
+    fail 'Not every service could be paused, so no consistent backup is possible now. Run backup again.'
+}
+# Resumes what this run paused, which needs only the node, or else (start) whatever is found paused.
+unpause_writers() {
+    local listed attempt paused
+    for attempt in $(seq 1 30); do
+        if ((${#paused_tasks[@]})); then
+            listed=$(node_ctr tasks ls </dev/null | awk 'NR == FNR { ours[$1]; next } $1 in ours { print $1, $3 }' \
+                <(printf '%s\n' "${paused_tasks[@]}") -)
+        else
+            listed=$(writers)
+        fi && {
+            mapfile -t paused < <(awk '$2 ~ /^PAUS/ { print $1 }' <<<"$listed")
+            ((${#paused[@]})) || return 0
+            node_tasks resume "${paused[@]}"
+        }
+        ((attempt < 3)) || sleep 1
+    done
+    return 1
+}
+# Restores the object store from BACKUP, as on Compose.
 restore_objects() {
+    local archive
     # The restored state names Secrets of the cluster it was backed up from; create every Secret afresh.
     rm -f "$state"/.synced-* "$home"/.rendered-*
     ensure_cluster
@@ -686,9 +791,13 @@ restore_objects() {
     start_helper fp-objects storage-data false
     # The helper may not change the claim's root, whose mode and time the archive's ./ entry carries, so the archive
     # is extracted into a directory the helper creates and its entries are then moved to the root.
-    ns exec -i fp-objects -- sh -ec 'rm -rf /data/.restore; mkdir /data/.restore
-        tar xzf - -C /data/.restore --no-same-owner --no-same-permissions -m
-        find /data/.restore -mindepth 1 -maxdepth 1 -exec mv -t /data {} +
+    ns exec fp-objects -- sh -ec 'rm -rf /data/.restore; mkdir /data/.restore'
+    for archive in "$1/storage.tar.gz" "$1/storage-changes.tar.gz"; do
+        [[ -f "$archive" ]] || continue
+        ns exec -i fp-objects -- tar xzf - --listed-incremental=/dev/null -C /data/.restore --no-same-owner \
+            --no-same-permissions -m <"$archive"
+    done
+    ns exec fp-objects -- sh -ec 'find /data/.restore -mindepth 1 -maxdepth 1 -exec mv -t /data {} +
         rmdir /data/.restore'
     stop_helper fp-objects
     ns scale deployment/storage --replicas=1 >/dev/null
