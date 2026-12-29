@@ -44,10 +44,11 @@ async function ok(response, what, expected = [200, 201, 204]) {
   return response.status() === 204 || response.status() >= 400 ? null : response.json()
 }
 const headers = {'X-FP-Organization': organization, Origin: origin}
-// One signed-in client's calls to an application API.
+// One signed-in client's calls to an application API. A GET is repeated once, as a browser does, when it meets the end
+// of a connection that was kept over a long pause.
 const caller = context => async (method, plugin, path, data, expected, extra = {}) => ok(
   await context.request.fetch(`${origin}/api/v1/plugins/org.fuzzypeanut.${plugin}${path}`, {method, data,
-    headers: {...headers, ...(method === 'GET' ? {} : {'Idempotency-Key': randomUUID()}), ...extra}, timeout: 60000}),
+    headers: {...headers, ...(method === 'GET' ? {} : {'Idempotency-Key': randomUUID()}), ...extra}, timeout: 60000, maxRetries: method === 'GET' ? 1 : 0}),
   `${method} ${plugin}${path}`, expected)
 async function eventually(check, what, timeout = 30000) {
   const deadline = Date.now() + timeout
@@ -74,7 +75,7 @@ async function administrator(browser) {
 // Applications are open to the `members` group.
 async function setMembership(shell, memberId, assigned) {
   const scope = {Origin: admin, 'X-FP-Organization': organization}
-  const {revision} = await ok(await shell.request.get(admin + '/api/v1/admin/groups', {headers: scope}), 'group revision')
+  const {revision} = await ok(await shell.request.get(admin + '/api/v1/admin/groups', {maxRetries: 1, headers: scope}), 'group revision')
   await ok(await shell.request.put(admin + '/api/v1/admin/groups', {data: {groupId: 'members', memberId, assigned},
     headers: {...scope, 'If-Match': `"${revision}"`, 'Idempotency-Key': randomUUID()}}), 'group membership')
 }
@@ -272,7 +273,7 @@ async function caldav() {
     await eventually(async () => {
       const events = []
       for (let after = 0; after !== null;) {
-        const page = await ok(await shell.request.get(`${admin}/api/v1/admin/audit?after=${after}`, {headers: {Origin: admin, 'X-FP-Organization': organization}}), 'Audit')
+        const page = await ok(await shell.request.get(`${admin}/api/v1/admin/audit?after=${after}`, {maxRetries: 1, headers: {Origin: admin, 'X-FP-Organization': organization}}), 'Audit')
         events.push(...page.items)
         after = page.nextSequence ?? null
       }
@@ -988,7 +989,7 @@ async function presenter() {
       }
     })
     // An earlier run on this installation may have ended the session.
-    if (!(await context.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).ok()) await signIn(context, account)
+    if (!(await context.request.get(origin + '/api/v1/session', {maxRetries: 1, headers: {Origin: origin}})).ok()) await signIn(context, account)
     const api = caller(context)
     id ??= await deck(api, 'Presenter gate')
     const page = await context.newPage()

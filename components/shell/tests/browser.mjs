@@ -1321,7 +1321,7 @@ try {
       return Math.floor(Date.now()/30_000)
     }
     const sessionActor = async client => {
-      const current = await client.request.get(origin+'/api/v1/session')
+      const current = await client.request.get(origin+'/api/v1/session',{maxRetries:1})
       return current.status()===200 ? (await current.json()).actorId : current.status()
     }
     const opened = []
