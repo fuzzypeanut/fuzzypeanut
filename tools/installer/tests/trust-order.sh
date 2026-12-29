@@ -41,7 +41,7 @@ jq -n --arg b "$(key B)" --arg c "$(key C)" '{namespace: "org.fuzzypeanut", publ
 say() { :; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 for name in quiesce import_images operator start_platform reconcile_applications secure_packages index_fingerprint \
-    secure_sources configure_source directory require_images; do eval "$name() { :; }"; done
+    secure_sources configure_source directory require_images administration_notice; do eval "$name() { :; }"; done
 architecture() { echo amd64; }
 installer_revision() { echo 1.0.1; }
 installed_apps() { printf '%s\n' "${apps[@]}"; }
