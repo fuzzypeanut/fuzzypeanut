@@ -89,6 +89,17 @@ administrator=$(cat "$work/actor")
 # Creates workshop with household's permissions and admits both Gateways for it.
 # shellcheck source=tools/installer/tests/second-organization.sh
 source tools/installer/tests/second-organization.sh
+# The installer lets the applications of household ask Authorization about its groups, for sharing. The same for workshop.
+docker run --rm --network none -v "$FP_HOME/runtime/authorization:/owner" "$python_image" python -Bc '
+import json, sys
+for name in ("sharing-admission.json", "group-admission.json"):
+    with open("/owner/" + name, "r+") as file:
+        entries = json.load(file)
+        others = json.loads(json.dumps(entries).replace("\"household\"", json.dumps(sys.argv[1])))
+        file.seek(0)
+        json.dump(entries + others, file)' "$second"
+docker restart "$(service_container authorization)" >/dev/null
+for _ in $(seq 1 30); do bash "$suite" health >/dev/null 2>&1 && break; sleep 2; done
 # records ORGANIZATION seed|verify: synthetic records in all seven applications. The browser keeps them in one file.
 records() {
     [[ "$2" == seed ]] || cp "$work/seed-$1.json" "$work/seed.json"
