@@ -273,16 +273,22 @@ pub(crate) async fn access(
                    OR EXISTS (SELECT FROM organization_provider WHERE organization_id=d.organization AND provider_id=d.provider))
             FOR SHARE OF d").bind(input.id).bind(digest.as_slice()).bind(input.protocol.name())
             .bind(&input.book).fetch_optional(&mut *tx).await?;
-        match &row {
-            Some((account,org,_)) if input.route.is_some() && !input.recheck => audit(&mut tx,input.id,*account,org,"use").await?,
+        let recorded = match &row {
+            Some((account,org,_)) if input.route.is_some() && !input.recheck => {
+                audit(&mut tx,input.id,*account,org,"use").await?;
+                true
+            }
             row if input.recheck && (input.refused || row.is_none()) => {
                 sqlx::query("INSERT INTO device_credential_event (credential,account,organization,action)
                     SELECT id,account,organization,'refuse' FROM device_credential WHERE id=$1 AND secret_digest=$2 AND protocol=$3")
                     .bind(input.id).bind(digest.as_slice()).bind(input.protocol.name()).execute(&mut *tx).await?;
+                true
             }
-            _ => {}
-        }
-        tx.commit().await?;
+            _ => false,
+        };
+        // The row lock alone makes PostgreSQL write to its log, and a commit would wait until the disk has it. Nothing
+        // is lost with a rollback here, and it holds the lock for just as long.
+        if recorded { tx.commit().await? } else { tx.rollback().await? }
         Ok(row)
     }.await;
     let (account, organization, books) = match result {

@@ -1,7 +1,8 @@
 """One-time proofs (PRD 0061): used once, also after a crash of the database, and their rows go after they expired.
 And the checks behind open pages, which wait for a place, never keep others from signing in, signing out or suspending.
 
-run.sh kills PostgreSQL and starts it again when this prints CRASH.
+run.sh kills PostgreSQL and starts it again when this prints CRASH, and lets every commit wait that must last from HOLD
+to RELEASE.
 """
 from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
@@ -233,6 +234,41 @@ def main():
                 time.sleep(.25)
             assert answers[-1] == 409, answers
             print("PASS a used sign-in proof is refused after PostgreSQL was killed")
+
+            # While the disk is slow, a check of a connected device answers unless it has something to record.
+            device, password = str(uuid4()), encode(os.urandom(32)).decode()
+            sql("INSERT INTO device_credential (id,secret_digest,account,account_generation,provider,provider_revision,issuer,"
+                "subject,organization,protocol,books,name) SELECT %s,%s,u.id,u.session_generation,p.id,p.revision,%s,'subject',"
+                "'household','webdav','{files}','Fixture' FROM canonical_user u, provider p WHERE u.id=%s AND p.id=%s",
+                device, sha256(password.encode()).digest(), issuer, actor, provider)
+            first = {"id": device, "password": password, "protocol": "webdav"}
+            use = {**first, "route": {"owner": "fp.files", "action": "fp.files.read", "id": "dav"}}
+
+            def access(body):
+                began = time.monotonic()
+                return post("identity/devices/access", proof(edge, 30, sub=edge)[0], body), time.monotonic() - began
+
+            def held(wanted):
+                for _ in range(120):
+                    if (sql("SHOW synchronous_standby_names")[0][0] != "") == wanted:
+                        return
+                    time.sleep(.25)
+                raise AssertionError("run.sh did not change PostgreSQL's setting")
+
+            print("HOLD", flush=True)
+            held(True)
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                asked = {"first": pool.submit(access, first), "again": pool.submit(access, {**use, "recheck": True}),
+                         "use": pool.submit(access, use)}
+                time.sleep(3)
+                print("RELEASE", flush=True)
+                held(False)
+                answers = {name: answer.result() for name, answer in asked.items()}
+            assert [status for status, _ in answers.values()] == [200] * 3, answers
+            assert answers["first"][1] < 1 and answers["again"][1] < 1 and answers["use"][1] > 2, answers
+            assert sql("SELECT action FROM device_credential_event WHERE credential=%s", device) == [("use",)]
+            print(f"PASS device checks without a record answered in {answers['first'][1] * 1000:.0f} and "
+                  f"{answers['again'][1] * 1000:.0f} ms while commits waited, and a new use waited {answers['use'][1]:.1f} s")
 
             # 160 open connections ask without a pause, 96 for a session and 64 again for the open transfer of a device
             # that no longer exists. Every look at a key takes 20 ms more.

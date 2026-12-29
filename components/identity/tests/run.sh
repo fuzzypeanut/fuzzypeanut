@@ -48,14 +48,28 @@ docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e P
 docker run -d --name "$project-proofs" --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
     -v "$root/deps:/deps:ro" -v "$PWD/components/identity/tests:/tests:ro" "$python" python -Bu /tests/proofs.py >/dev/null
-for _ in $(seq 240); do
-    docker logs "$project-proofs" 2>&1 | grep -q '^CRASH$' && break
-    [[ $(docker inspect -f '{{.State.Running}}' "$project-proofs") == true ]] || break
-    sleep 0.5
-done
-if docker logs "$project-proofs" 2>&1 | grep -q '^CRASH$'; then
+asked() {
+    for _ in $(seq 240); do
+        docker logs "$project-proofs" 2>&1 | grep -q "^$1$" && return
+        [[ $(docker inspect -f '{{.State.Running}}' "$project-proofs") == true ]] || return
+        sleep 0.5
+    done
+    return 1
+}
+# Commits wait for a standby that does not exist, at the point where they otherwise wait for the disk.
+standby() {
+    compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
+        psql -X -q -v ON_ERROR_STOP=1 -o /dev/null -v name="$1" -f -' sh "$1" \
+        <<<"ALTER SYSTEM SET synchronous_standby_names=:'name'; SELECT pg_reload_conf();"
+}
+if asked CRASH; then
     compose kill -s KILL postgres
     compose up -d --wait postgres
+fi
+if asked HOLD; then
+    standby missing
+    asked RELEASE || true
+    standby ''
 fi
 result=$(docker wait "$project-proofs")
 docker logs "$project-proofs"
