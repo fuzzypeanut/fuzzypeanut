@@ -341,7 +341,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
         FP_RELEASE_URL=$tree bash "$runner" update >"$work/update-refused.log" 2>&1 || status=$?
         cat "$work/update-refused.log"
         [[ $status != 0 ]] && grep -q "Refused: $expected" "$work/update-refused.log" &&
-            grep -q 'Nothing was changed' "$work/update-refused.log" || { echo "update from $tree was not refused" >&2; exit 1; }
+            grep -qE 'Nothing was (changed|installed)' "$work/update-refused.log" || { echo "update from $tree was not refused" >&2; exit 1; }
         [[ "$(snapshot)" == "$before" && ! -e "$FP_HOME/update-in-progress" ]] ||
             { echo "the refused update from $tree changed the installation" >&2; exit 1; }
     }
@@ -479,6 +479,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     # installation to a stable release that was promoted from it, and nothing but a rollback goes back. On Helm, where an
     # update takes a quarter of an hour, this is also the update to a later release signed with another key (A-50, A-51).
     update_refused "${FP_TEST_UPDATE}stable-withdrawn/" 'the source index does not offer .* (VERSION_REVOKED)' "$suite"
+    runs_release "$version"
     pass "PRD 0095 A-9 ($target): update to the withdrawn stable release $stable was refused with VERSION_REVOKED and changed nothing"
     update_to "$stable_url" drops-keys
     pass "PRD 0095 R-11$(on_helm ' / A-50') ($target): $version moved to the stable release $stable in $took s by its own update, with the seeded data and all seven applications; the Registry trusts exactly the stable publisher keys and no longer $dropped"
