@@ -250,7 +250,7 @@ To serve a trusted private network directly, install with `FP_BIND` set to the s
 
 ### Clients that share one address
 
-FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8 for one account. This takes effect with the next version of fp-auth, which must be pinned before 1.0.0. Until then, all clients together have 60 attempts in a minute, and successful ones count too. Successful sign-ins do not count. The client's address is that of the connection to the Shell. FuzzyPeanut 1.0 has no setting for a trusted proxy and does not read `X-Forwarded-For`, so in these cases all clients share one address and its limit:
+FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8 for one account. Successful sign-ins do not count. This takes effect with the next version of fp-auth, which must be pinned before 1.0.0. Until then, all clients together have 60 attempts in a minute, and successful ones count too. The client's address is that of the connection to the Shell. FuzzyPeanut 1.0 has no setting for a trusted proxy and does not read `X-Forwarded-For`, so in these cases all clients share one address and its limit:
 
 - **A reverse proxy or load balancer** in front of the Shells. Let the proxy itself limit the requests of each client to `/api/v1/auth/`. Without that, one client can use up the limit, and nobody can sign in through the proxy until the minute ends.
 - **The loopback binding**, also over SSH forwarding, and `suite.sh forward`. These are for a few people who trust each other.
