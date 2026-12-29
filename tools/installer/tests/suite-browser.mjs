@@ -2031,6 +2031,15 @@ try {
     const contact = await api('POST', 'org.fuzzypeanut.contacts', '/contacts',
       {name, email: 'persistence@example.invalid', telephone: '+1 555 0100'}, [201])
     const folder = await api('POST', 'org.fuzzypeanut.files', '/folders', {parent: 'root', name}, [200, 201])
+    // upgrade.sh seeds while images are built, and a busy host can answer 503. The same key makes a repeated write the same write.
+    const share = async (plugin, path, data, extra) => {
+      const key = randomUUID()
+      for (let attempt = 1; ; attempt++) {
+        if (await api('POST', plugin, path, data, attempt < 5 ? [200, 503] : [200], {...extra, 'Idempotency-Key': key})) return
+        console.log(`the share in ${plugin} got a 503 (attempt ${attempt})`)
+        await new Promise(resolve => setTimeout(resolve, 2000 * attempt))
+      }
+    }
     // Files exercise the object storage provider as well as the Files database.
     const store = async target => {
       const content = randomBytes(64 * 1024)
@@ -2047,11 +2056,11 @@ try {
     assert.equal(file.id, first.id)
     const trashed = await store({name: 'trashed.bin'})
     await api('POST', 'org.fuzzypeanut.files', '/nodes/trash', {ids: [trashed.id]})
-    await api('POST', 'org.fuzzypeanut.files', `/shares?id=${folder.id}`, {groupId: 'members', role: 'viewer'})
+    await share('org.fuzzypeanut.files', `/shares?id=${folder.id}`, {groupId: 'members', role: 'viewer'})
     // A contact with a photo (128 by 128 pixels) in an address book that the members share.
     const book = (await api('POST', 'org.fuzzypeanut.contacts', '/books', {name, access: 'private'}, [201])).id
-    await api('POST', 'org.fuzzypeanut.contacts', '/books/shares', {revision: 0, grant: {bookId: book, groupId: 'members', role: 'view'}},
-      [200], {'If-Match': '"0"'})
+    await share('org.fuzzypeanut.contacts', '/books/shares', {revision: 0, grant: {bookId: book, groupId: 'members', role: 'view'}},
+      {'If-Match': '"0"'})
     const photo = randomBytes(128 * 128 * 3).toString('base64')
     const portrait = (await api('POST', 'org.fuzzypeanut.contacts', `/contacts?book=${book}`,
       {name, email: '', telephone: '', profile: {photo}}, [201])).id
@@ -2064,8 +2073,8 @@ try {
       details: {...details(name, '2027-03-01', '2027-03-02'), repeat: {frequency: 'weekly', interval: 1, end: {kind: 'count', count: 3}}}})).id
     await api('POST', 'org.fuzzypeanut.calendar', '/events', {operation: 'update', id: event, revision: 1, scope: 'occurrence',
       occurrence: '2027-03-08', details: details(name + ' moved', '2027-03-10', '2027-03-11')}, [200], {'If-Match': '"1"'})
-    await api('POST', 'org.fuzzypeanut.calendar', '/shares', {revision: 0, grant: {calendarId: calendar, groupId: 'members', access: 'limited'}},
-      [200], {'If-Match': '"0"'})
+    await share('org.fuzzypeanut.calendar', '/shares', {revision: 0, grant: {calendarId: calendar, groupId: 'members', access: 'limited'}},
+      {'If-Match': '"0"'})
     const office = {}
     for (const [, plugin] of officeLibraries) {
       const {reference} = await api('POST', plugin, '/resources', {title: name}, [200, 201])
@@ -2079,11 +2088,11 @@ try {
     const template = {id: randomUUID(), name, subject: name, html: '<p>' + name + '</p>'}
     await api('PUT', mail, '/preferences', {...value, templates: [...value.templates, template]},
       [200], {'If-Match': '"' + revision + '"'})
-    // The format stays 2: after a rollback upgrade.sh verifies these records with the previous revision's browser, which
-    // ignores `more`.
+    // upgrade.sh verifies the records of the earlier revision with this browser too. Those have format 2 without `more`,
+    // so `verify` accepts both.
     await writeFile('/state/seed.json', JSON.stringify({format: 2, name, contact: contact.id, folder: folder.id,
       file: file.id, digest: file.digest, calendar, office, template,
-      more: {earlier: first.digest, trashed: trashed.id, book, portrait, photo, event}}), {mode: 0o600})
+      more: {earlier: first.digest, trashed: trashed.id, trashedDigest: trashed.digest, book, portrait, photo, event}}), {mode: 0o600})
     pass('created synthetic records in all seven applications, including a 64 KiB file with two revisions in object storage, a file in the trash, a photo, a changed recurring event and shares with the members')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
@@ -2108,7 +2117,7 @@ try {
       pass('the same calendar, document, workbook, presentation and personal Mail template are intact')
     }
     if (seed.more) {
-      const {earlier, trashed, book, portrait, photo, event} = seed.more
+      const {earlier, trashed, trashedDigest, book, portrait, photo, event} = seed.more
       const members = (grants, wanted) => assert.ok(grants.some(grant => grant.groupId === 'members'
         && Object.entries(wanted).every(([key, value]) => grant[key] === value)), 'the share with the members is missing: ' + JSON.stringify(grants))
 
@@ -2132,7 +2141,17 @@ try {
       assert.equal(createHash('sha256').update(Buffer.from(old.data, 'base64')).digest('hex'), earlier, 'the earlier revision changed')
       assert.ok((await api('GET', files, '/trash?limit=500')).items.some(item => item.id === trashed), 'the trashed file is missing')
       members((await api('GET', files, `/shares?id=${seed.folder}`)).groups, {role: 'viewer'})
-      pass('the recurring event with its changed occurrence, the contact photo, both file revisions, the trashed file and the shares of calendar, address book and folder are intact')
+      pass('the recurring event with its changed occurrence, the contact photo, both file revisions, the entry in the trash and the shares of calendar, address book and folder are intact')
+      // Only the last `verify` of a run asks for this, because the entry is then gone.
+      if (process.argv[3] === 'restore-trash') {
+        await api('POST', files, '/nodes/restore', {ids: [trashed]})
+        const back = await api('GET', files, `/content/chunk?id=${trashed}&seq=0`)
+        assert.equal(createHash('sha256').update(Buffer.from(back.data, 'base64')).digest('hex'), trashedDigest, 'the file from the trash changed')
+        pass('the file restored from the trash has its original content (SHA-256 verified)')
+      }
+    } else {
+      assert.notEqual(process.argv[3], 'restore-trash', 'these records have no file in the trash')
+      console.log('SKIP events, photo, revisions, trash and shares: these records were made by an earlier revision without them')
     }
   } else if (!fresh) {
     throw new Error('Unknown phase ' + phase)

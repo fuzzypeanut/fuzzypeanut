@@ -506,7 +506,7 @@ bash "$suite" health
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover
 browser apps
-browser verify
+browser verify restore-trash
 # PRD 0042 and issue #115: disabling Calendar and Mail withdraws their actions from an open Contacts tab, and
 # re-enabling them in Manage plugins brings the actions back to it (CA-2) and the applications back with their data.
 # It needs the re-enrolled administrator, so it runs before the recovery reruns (which contain the administrator

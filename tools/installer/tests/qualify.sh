@@ -32,7 +32,7 @@ browser() {
         -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" \
         -v "$PWD/tools/installer/tests/accessibility.mjs:/fixture-test/accessibility.mjs:ro" \
         -v "$PWD/tools/installer/tests/accessibility-known.json:/fixture-test/accessibility-known.json:ro" -- \
-        /fixture-test/test.mjs "$1" | tee -a "$results"
+        /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # The seven applications and the IN-8 Ledger plugin keep running workloads (owner decision 2026-12-12: installing
 # Ledger, or approving anything else, leaves the earlier installations' intents executable).
@@ -316,7 +316,7 @@ bash "$suite" start 2>&1 | tee "$work/start-reenabled.out"
 if grep -q Warning "$work/start-reenabled.out"; then echo 'start warned after the re-enablement' >&2; exit 1; fi
 workloads_running 'after start following the re-enablement'
 pass 'after re-enabling Calendar and Mail, suite.sh status reports both running and suite.sh start reconciles every application with no warning'
-browser verify
+browser verify restore-trash
 # Issue #124: Ledger reinstalls from Available plugins after a retained uninstall and after a purge (reinstall.sh).
 # The Registry's operator CLI runs as suite.sh's operator does, in the Registry's network namespace.
 registry_catalog() {
