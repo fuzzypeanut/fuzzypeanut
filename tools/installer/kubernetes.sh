@@ -155,6 +155,11 @@ for directory in sys.argv[1:]:
     entries = sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in Path("/owner", directory).iterdir() if p.is_file())
     print(directory, hashlib.sha256(repr(entries).encode()).hexdigest())' "$@")
 }
+sync_secrets() {
+    rm -f "$state"/.synced-*
+    sync_runtime operator "${runtime_dirs[@]}"
+    sync_inputs
+}
 sync_inputs() {
     local dir
     for dir in "$FP_SECRETS_DIR"/application-inputs/fp-application-*; do
@@ -209,6 +214,9 @@ chart_values() {
     chart_args+=(--set "contactsMigration.enabled=$([[ "$FP_CONTACTS_MIGRATION" == 1 ]] && echo true || echo false)")
     [[ ! -s "$state/contacts-migration-egress.json" ]] ||
         chart_args+=(--set-json "contactsMigration.pinned=$(cat "$state/contacts-migration-egress.json")")
+    # The calendar servers approved with suite.sh outside-access.
+    [[ ! -s "$state/calendar-subscriptions.json" ]] ||
+        chart_args+=(--set-json "calendarSubscriptions=$(jq -c 'map({cidr, ports})' "$state/calendar-subscriptions.json")")
     # PRD 0041: FP_IDENTITY=oidc runs the two OIDC adapters (oidc-app, oidc-admin) instead of fp-auth and admin-auth,
     # with egress only to the approved address of the issuer's host.
     chart_args+=(--set-string "identity.provider=$FP_IDENTITY")
@@ -319,6 +327,7 @@ operator_file() {
     return "$status"
 }
 controller() { ns exec deploy/controller -- /usr/local/bin/fp-deployment-controller "$@"; }
+controller_hold() { ns exec -i deploy/controller -- /usr/local/bin/fp-deployment-controller hold-repairs; }
 
 # Runs SCRIPT ARGS... in a Pod as the PostgreSQL administrator. The Service's endpoints follow PostgreSQL's readiness
 # with a short delay, so the Pod first waits until it answers.
@@ -428,6 +437,7 @@ database_up() {
 
 start_platform() {
     say 'Starting the platform on Kubernetes'
+    renew_due_certificates stop
     ensure_cluster
     upgrade_sign_in_policy
     approve_inputs
@@ -438,10 +448,9 @@ start_platform() {
     # the sharing directory (issue #125).
     configure authorization-controller
     configure settings-gateway
+    announce_certificates
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
-    rm -f "$state"/.synced-*
-    sync_runtime "${runtime_dirs[@]}"
-    sync_inputs
+    sync_secrets
     # The node may have collected stopped services during a restore or while
     # the suite was offline. Each workload rechecks its own approved image.
     import_images platform
@@ -469,6 +478,7 @@ start_platform() {
     say "Waiting for the platform rollout" >&2
     local deployment
     for deployment in "${deployments[@]}"; do ns rollout status "deployment/$deployment" --timeout=10m >/dev/null; done
+    hold_repairs
     platform_ready
 }
 # Identity, Authorization and both sign-in services answer /health/ready from inside the platform namespace within
@@ -491,11 +501,10 @@ platform_ready() {
     run_pod "$spec" >/dev/null || fail 'Identity, Authorization or a sign-in service is not ready. See suite.sh status.'
 }
 # Stops every writer, keeping every object and claim: the controllers first, so that none restarts an application,
-# then the applications, then the platform, object storage and PostgreSQL.
+# then the applications, then the platform, object storage and PostgreSQL. An update migrates the Registry's database and
+# starts the new release after this, so no controller of the old release may be left.
 quiesce() {
     release_owned || return 0
-    ns scale deployment -l 'app.kubernetes.io/name in (controller,activator)' --replicas=0 >/dev/null
-    ns wait --for=delete pod -l 'app.kubernetes.io/name in (controller,activator)' --timeout=5m >/dev/null 2>&1 || true
     stop_applications
     platform_stop
 }
@@ -508,11 +517,15 @@ platform_restart() {
     ns rollout restart "${services[@]/#/deployment/}" >/dev/null
     for service in "${services[@]}"; do ns rollout status "deployment/$service" --timeout=10m >/dev/null; done
 }
-platform_stop() {
-    local selector=app.kubernetes.io/part-of=fuzzypeanut
-    ns scale deployment -l "$selector" --replicas=0 >/dev/null
-    ns scale statefulset -l "$selector" --replicas=0 >/dev/null
-    ns wait --for=delete pod -l "$selector" --timeout=5m >/dev/null 2>&1 || true
+platform_stop() { scale_down app.kubernetes.io/part-of=fuzzypeanut; }
+# Ends every Pod of the workloads that SELECTOR matches. During a restore only PostgreSQL and storage exist, and
+# kubectl scale fails if it finds nothing.
+scale_down() {
+    local found
+    found=$(ns get deployments,statefulsets -l "$1" -o name)
+    # shellcheck disable=SC2086
+    [[ -z "$found" ]] || ns scale $found --replicas=0 >/dev/null
+    ns wait --for=delete pod -l "$1" --timeout=5m >/dev/null 2>&1 || true
 }
 # Names this build's image of APP in the node under REFERENCE (default: the platform manifest its source entry
 # publishes), the digest reference the controller's Deployment runs (decision Q5). Only a digest of this build, its
@@ -585,6 +598,13 @@ observe_running() {
 # Stops every workload of this installation; reconcile creates them again from their approved definitions, and the
 # controller enrolls each anew.
 stop_applications() {
+    local controllers='app.kubernetes.io/name in (controller,activator)' found
+    # The controllers first, as in suite.sh. The wait also fails when no Pod is there any more; therefore the Pods are
+    # counted. A Pod that ended is kept as a record and runs nothing.
+    scale_down "$controllers"
+    found=$(ns get pods -l "$controllers" --field-selector 'status.phase!=Failed,status.phase!=Succeeded' -o name) ||
+        fail 'Kubernetes cannot say whether the controllers have stopped. Check that the cluster answers, then run the command again.'
+    [[ -z "$found" ]] || fail "The controllers have not stopped: ${found//$'\n'/, }. See why with kubectl -n $namespace describe, then run the command again."
     kubectl -n "$workloads" delete deployment -l "$owned=$FP_INSTALLATION" --wait=true --ignore-not-found >/dev/null
 }
 platform_logs() {
@@ -662,18 +682,26 @@ forward() {
         service/app "$FP_APP_PORT:$FP_APP_PORT" >/dev/null & pids+=($!)
     env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address "$FP_BIND" \
         service/admin "$FP_ADMIN_PORT:$FP_ADMIN_PORT" >/dev/null & pids+=($!)
-    trap 'kill "${pids[@]}" 2>/dev/null' EXIT INT TERM
+    # When one ends, the other must end too and free its port. The local list is gone by then, so the trap names them.
+    trap "kill ${pids[*]} 2>/dev/null || true" EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     echo "Forwarding https://$FP_APP_HOST:$FP_APP_PORT and https://$FP_ADMIN_HOST:$FP_ADMIN_PORT on $FP_BIND; Ctrl-C stops."
     wait -n "${pids[@]}"
 }
 eval "compose_$(declare -f check_shells)"
 check_shells() {
-    local pids=() status=0
+    local pids=() status=0 name
     if [[ "$(exposure)" == ClusterIP ]] && ! curl -sk --max-time 2 -o /dev/null "https://127.0.0.1:$FP_APP_PORT/"; then
-        env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address 127.0.0.1 \
-        service/app "$FP_APP_PORT:$FP_APP_PORT" >/dev/null & pids+=($!)
-        env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address 127.0.0.1 \
-        service/admin "$FP_ADMIN_PORT:$FP_ADMIN_PORT" >/dev/null & pids+=($!)
+        for name in app admin; do
+            (
+                # Left behind, a port-forward must not keep the hold on the controller's repairs.
+                [[ -z "$repair_hold" ]] || exec {repair_hold}>&-
+                if [[ $name == app ]]; then port=$FP_APP_PORT; else port=$FP_ADMIN_PORT; fi
+                exec env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward \
+                    --address 127.0.0.1 "service/$name" "$port:$port" >/dev/null
+            ) & pids+=($!)
+        done
         sleep 3
         ( compose_check_shells 127.0.0.1 ) || status=$?
         kill "${pids[@]}" 2>/dev/null || true
@@ -806,10 +834,16 @@ restore_objects() {
 delete_owned() {
     kubectl -n "$1" delete "$2" -l "$owned=$FP_INSTALLATION" --cascade=foreground --wait=true --ignore-not-found >/dev/null
 }
-# Whether this installation's release exists. A release of any other installation stops before anything changes.
+# Whether this installation's release exists. A release of any other installation stops before anything changes. If Helm
+# cannot tell, the command stops too: "no" would leave a running release running under an update.
 release_owned() {
-    local owner
-    helm status fuzzypeanut -n "$namespace" >/dev/null 2>&1 || return 1
+    local owner answer
+    if ! answer=$(helm status fuzzypeanut -n "$namespace" 2>&1 >/dev/null); then
+        [[ "$answer" == *'release: not found'* ]] ||
+            fail "Helm cannot say whether the release fuzzypeanut exists, so nothing was stopped: $answer
+Check that the cluster answers (helm status fuzzypeanut -n $namespace, kubectl get nodes) and that your access to it is still valid. Then run the same command again. An update first returns to the earlier release and then asks you to run it once more."
+        return 1
+    fi
     owner=$(helm get values fuzzypeanut -n "$namespace" -o json | jq -r '.installation // ""')
     [[ "$owner" == "$FP_INSTALLATION" ]] ||
         fail "The release fuzzypeanut in $namespace belongs to another installation (${owner:-unlabelled}). Nothing was changed."

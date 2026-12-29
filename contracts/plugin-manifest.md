@@ -45,6 +45,8 @@ A later minor release of the platform can add optional fields while `schemaVersi
 - A Registry refuses a field that it does not know with `INVALID_MANIFEST`. It never ignores one, so a package that uses a new field cannot be installed on an older platform.
 - The platform release that knows the field therefore comes first, and packages use it afterwards. Such a package raises its `sdks` range to the SDK release of that platform. The older Registry still reports the unknown field, because it checks the schema first.
 
+Names that begin with `fp.` belong to the platform. A package defines names only below its own plugin ID, and an operator should never approve `fp` as a publisher's prefix.
+
 ### The platform range
 
 The range is not compared because the Registry has no platform version to compare it with. Its image does not carry one: a stable release has the same image bytes as the development build that was qualified for it. The version of an installation is known only to its installer. Under the range rule above, `>=1.0.0 <2.0.0` also excludes every development release such as `1.0.0-dev.30` or `1.0.1-dev.1`, so a comparison would refuse the packages that these releases are made of.

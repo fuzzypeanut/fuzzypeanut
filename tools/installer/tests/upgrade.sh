@@ -182,6 +182,11 @@ pass "installed $old, enrolled the administrator and seeded synthetic data with 
 # A disposable runner holds two complete builds only if the first build's cache is reclaimed (never on a real host).
 if [[ ${FP_CI_RECLAIM_BUILD_CACHE:-} == 1 ]]; then docker builder prune -af >/dev/null; df -h "$FP_HOME" | tail -1; fi
 
+# The certificates of the installation have expired: the update renews them before it stops at anything that needs them,
+# and before its backup, so that the rollback of step 1 has them too.
+source tools/installer/tests/certificate-renewal.sh
+age_certificates all -1
+
 # 1. An update that fails after its backup. The Shell image is withdrawn as soon as the backup is complete, so the
 # platform migrations succeed and starting the new platform fails.
 log="$evidence/update-failed.out"
@@ -205,7 +210,8 @@ expect_tag "$old"
 bash "$earlier/tools/installer/suite.sh" health
 browser "$earlier" signin
 verify_all "$earlier"
-pass "an update that failed after its backup rolled back to $old automatically with every write acknowledged before maintenance"
+certificate_tool /certificates.py check 80 >/dev/null || { echo 'The update did not renew every certificate.' >&2; exit 1; }
+pass "an update of an installation with expired certificates renewed them; it failed after its backup and rolled back to $old automatically with every write acknowledged before maintenance"
 
 # 2. Stop after the providers and required consumers have been retired in the controlled
 # Contacts and Files upgrade. An arbitrary earlier revision need not require any replacement.
@@ -331,12 +337,18 @@ pass "after the refused rollback and restores, $new runs with every write"
 
 # 5. Rollback to the earlier revision. The write made after the update is lost by design.
 rm -f "$last_seed"
+bash "$suite" outside-access mail-public-hosts on
+bash "$suite" outside-access files-external-storage on
 bash "$suite" rollback | tee "$evidence/rollback.out"
 expect_tag "$old"
 bash "$earlier/tools/installer/suite.sh" health
 browser "$earlier" signin
 verify_all "$earlier"
-pass "rollback returned the installation to $old with the account and data from before the update"
+for network in mail files-external; do
+    [[ "$(docker network inspect "${FP_PROJECT:-fuzzypeanut}_$network" --format '{{.Internal}}')" == true ]] ||
+        { echo "The rollback left the network $network open." >&2; exit 1; }
+done
+pass "rollback returned the installation to $old with the account and data from before the update, and without the outside access allowed since"
 
 # 6. Newly declared inputs, from the earlier revision again.
 data_intact() {

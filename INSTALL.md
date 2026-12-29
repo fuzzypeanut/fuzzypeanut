@@ -159,8 +159,8 @@ Settings are optional environment variables. They are recorded at the first `ins
 | `FP_APP_HOST`, `FP_ADMIN_HOST` | `fp-app.localhost`, `fp-admin.localhost` | Browser host names, included in the server certificates |
 | `FP_APP_PORT`, `FP_ADMIN_PORT` | `8443`, `8444` | HTTPS ports |
 | `FP_BIND` | `127.0.0.1` | Listen address for both Shells |
-| `FP_MAIL_PUBLIC_HOSTS` | unset | Set to `1` to let Mail reach public IMAP and SMTP hosts. By default Mail has no outbound access. |
-| `FP_FILES_EXTERNAL_STORAGE` | unset | Set to `1` to let Files reach the external storage you approve with `files-external-storage` (section 8). By default Files reaches only the bundled storage. |
+| `FP_MAIL_PUBLIC_HOSTS` | unset | Set to `1` at the first install to let Mail reach public IMAP and SMTP hosts. By default Mail has no outbound access. Afterwards `outside-access` changes it (section 8). |
+| `FP_FILES_EXTERNAL_STORAGE` | unset | Set to `1` at the first install to let Files reach the external storage you approve with `files-external-storage` (section 8). By default Files reaches only the bundled storage. Afterwards `outside-access` changes it. |
 | `FP_CONTACTS_MIGRATION` | unset | Set to `1` at the first install to let Contacts reach the import sources you approve with `contacts-migration` (section 8). Afterwards `contacts-migration-access on` or `off` changes it. |
 | `FP_CARGO_JOBS` | `2` | Parallel Rust compiler jobs |
 | `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET`, `FP_CONTACTS_MIGRATION_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
@@ -299,7 +299,7 @@ An update can also bring a route with a new permission that every member needs. 
 
 - **Databases.** One PostgreSQL instance on the persistent Compose volume, with a separate database and roles for each service and application.
 - **Files content.** A private S3-compatible provider (VersityGW) on an internal network and a persistent Compose volume. It publishes no host port, and browsers never receive its credentials. The default quota is 10 GiB per member. All limits of the applications are in [Limits](docs/limits.md).
-- **Mail.** FuzzyPeanut Mail is a client for existing IMAP and SMTP providers. By default it can reach no outbound host. `FP_MAIL_PUBLIC_HOSTS=1` at install allows public hosts. Many public providers require OAuth, which is not implemented yet. Integrated mail hosting is a planned option ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). **Do not connect real email accounts to this preview.**
+- **Mail.** FuzzyPeanut Mail is a client for existing IMAP and SMTP providers. By default it can reach no outbound host. `suite.sh outside-access mail-public-hosts on` allows public hosts ([below](#access-to-servers-outside)). Many public providers require OAuth, which is not implemented yet. Integrated mail hosting is a planned option ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). **Do not connect real email accounts to this preview.**
 - **A private mail server.** To offer a household IMAP/SMTP server, for example one on your own network or one whose certificate comes from your own certificate authority, describe it in a JSON file and run `bash tools/installer/suite.sh mail-servers FILE`. The command validates the list, replaces any earlier one, and restarts Mail. Members then pick the server by name when they connect an account.
 
   ```json
@@ -310,9 +310,9 @@ An update can also bring a route with a new permission that every member needs. 
                 "domains": ["home.arpa"]}]}
   ```
 
-  `security` is `tls` or `starttls`. `ca` is optional; leave it out for a server with a publicly trusted certificate. `domains` optionally suggests the server for addresses in one domain. Mail may connect to private addresses only for servers listed here. Mail reaches servers through its egress network, which reaches only containers attached to it unless you installed with `FP_MAIL_PUBLIC_HOSTS=1`. A server elsewhere on your network therefore needs that setting. On Helm, each server also needs `network`, the address block Mail may reach it on, such as `"network": "192.168.1.20/32"` (no wider than /24, or /64 for IPv6, and with a numeric prefix, not a mask such as `/255.255.255.0`); see [section 14](#14-kubernetes-and-helm).
-- **Calendar subscriptions** have a dedicated egress network with no approved destinations by default.
-- **External storage for Files.** An operator can let Files keep some folders on an S3-compatible service, such as Backblaze B2, Wasabi or a MinIO server on your network. Install with `FP_FILES_EXTERNAL_STORAGE=1`, which gives Files outbound network access on its external storage network (no other application gains it, and Files connects only to the endpoints you list). Then describe the destinations and their credentials in a JSON file and run `bash tools/installer/suite.sh files-external-storage FILE`. The command validates the list, replaces any earlier one with its credentials, and restarts Files. An administrator then creates external folders on these destinations in Files' **Storage administration** and gives members or groups access.
+  `security` is `tls` or `starttls`. `ca` is optional; leave it out for a server with a publicly trusted certificate. `domains` optionally suggests the server for addresses in one domain. Mail may connect to private addresses only for servers listed here. Mail reaches servers through its egress network, which reaches only containers attached to it unless public hosts are allowed. A server elsewhere on your network therefore needs `outside-access mail-public-hosts on`. On Helm, each server also needs `network`, the address block Mail may reach it on, such as `"network": "192.168.1.20/32"` (no wider than /24, or /64 for IPv6, and with a numeric prefix, not a mask such as `/255.255.255.0`); see [section 14](#14-kubernetes-and-helm).
+- **Calendar subscriptions.** Members can subscribe to calendars on the servers you name with `suite.sh outside-access calendar-subscriptions add HOST` ([below](#access-to-servers-outside)). By default there is none, and Calendar has no outbound access.
+- **External storage for Files.** An operator can let Files keep some folders on an S3-compatible service, such as Backblaze B2, Wasabi or a MinIO server on your network. Run `bash tools/installer/suite.sh outside-access files-external-storage on`, which gives Files outbound network access on its external storage network (no other application gains it, and Files connects only to the endpoints you list). Then describe the destinations and their credentials in a JSON file and run `bash tools/installer/suite.sh files-external-storage FILE`. The command validates the list, replaces any earlier one with its credentials, and restarts Files. An administrator then creates external folders on these destinations in Files' **Storage administration** and gives members or groups access.
 
   ```json
   {"destinations": [{"id": "b2", "name": "Household B2", "endpoint": {"host": "s3.us-west-004.backblazeb2.com", "port": 443},
@@ -340,6 +340,32 @@ An update can also bring a route with a new permission that every member needs. 
 
   On Compose, `contacts-migration-access on` gives Contacts a network with outbound access, and Contacts itself connects only to the listed origins. On Helm, the chart's `fp-egress-profile-contacts-migration` policy admits public IPv4 addresses on port 443 and each pinned `address` on its own port, so an origin on another port needs `address`. The sign-in clients stay in `FP_HOME/runtime` with owner-only permissions, apart from the list. Real providers have not been tried yet.
 
+### Access to servers outside
+
+Mail, Files and Calendar reach no server outside the installation until you allow it. Show and change this at any time:
+
+```sh
+bash tools/installer/suite.sh outside-access                                  # show the current state
+bash tools/installer/suite.sh outside-access mail-public-hosts on             # or off
+bash tools/installer/suite.sh outside-access files-external-storage on        # or off
+bash tools/installer/suite.sh outside-access calendar-subscriptions add HOST  # or remove HOST, or off for all
+```
+
+Each command restarts only the application concerned, on Compose and Helm. The choice stays through restarts and updates and is part of the backup, so `restore` and `rollback` return to the choice of that backup. A disabled application stays disabled. On Compose this opens the application's own network, and the application itself connects only to the hosts it accepts. That network also reaches your local network, so an attacker who had taken over the application could too. On Helm a network policy also limits the addresses and ports. Contacts has its own command, `contacts-migration-access`.
+
+**Calendar servers.** `HOST` is a name such as `calendar.example.org`, or `calendar.example.org:8443` for another port than 443. `add` looks up its address, shows it and allows only that one.
+
+- **The address is fixed until you run `add` again.** If the server moves, Calendar shows "The last refresh could not download the calendar." below the subscription; then run the same `add` again. Large providers change their addresses often, so their calendars can stop this way at any time.
+- **No server on your own network.** Internal addresses, such as `192.168.1.20`, are refused. This is a limit of this release.
+- Calendar follows no redirect, so a link that leads to another host does not work.
+
+Instead of `add`, `calendar-subscriptions FILE` replaces the whole list, with at most 32 servers. Use it for a server without a publicly trusted certificate, whose certificate authority goes into `ca`:
+
+```json
+{"destinations": [{"origin": "https://calendar.example.org", "address": "203.0.113.10"},
+                  {"origin": "https://club.example.org:8443", "address": "203.0.113.20", "ca": "-----BEGIN CERTIFICATE-----\n..."}]}
+```
+
 ## 9. Start, stop, status and health
 
 ```bash
@@ -353,7 +379,7 @@ Docker keeps the last 30 MB of the log of each platform service and application:
 
 If you change the database password of a platform service by hand, restart that service. It reads its credential file only when it starts. Its open connections continue to work with the old password for up to 30 minutes, and new ones fail.
 
-Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` warns when any certificate expires within 14 days.
+Platform services restart automatically with the Docker daemon. The controller starts an active application again when its workload is missing or its container has ended, so after a Docker or host restart the applications follow the platform by themselves within a few minutes; `start` does it at once. An application that keeps ending is tried less and less often, up to every ten minutes. For the same reason `docker stop` does not keep a single application stopped: disable it in the Administrative Shell, or stop the whole installation with `stop`. On Kubernetes the controller leaves a Deployment that was scaled to 0 as it is, and creates a deleted one again. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` fails if a certificate has expired, and `health`, `status`, `start` and `backup` warn when one expires within 35 days ([section 11](#11-certificates-and-enrollment-renewal)).
 
 ## 10. Backup and restoration
 
@@ -412,6 +438,8 @@ The steps:
 4. Migrates the platform databases and starts the new platform.
 5. Publishes each application whose signed release version changed to the local source and reinstalls it from there. It retires the running version with its data kept, and the deployment controller migrates the existing database and starts the new version. Applications whose release is unchanged restart on their existing version.
 
+**Credentials that an earlier release left behind (Docker Compose).** If the container of an application was already gone when the application was disabled or uninstalled, a deployment controller before 1.0.0 kept that container's credentials in `FP_HOME/runtime/workload-credentials` and did not withdraw its key. This release removes both in that case. It does not remove what an earlier release left, because the files do not say which installation they belonged to. They stay in that private directory, and in backups, until the installation is removed.
+
 #### Applications that do not run during an update
 
 | Application | What `update` does |
@@ -426,9 +454,9 @@ An installation made before applications were installed from the local source ca
 
 An installation made before the applications moved to the `org.fuzzypeanut` namespace ([PRD 0040](prds/Todo/0040-official-container-distribution.md) R-12) cannot be updated either. Its applications run as `org.example.*` plugins, and a plugin's database, permissions and grants belong to its ID, so they cannot be renamed in place. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the application data. The backup can still be restored with the earlier revision's installer.
 
-The steps never run two revisions at the same time. If you deploy the components yourself and replace them one by one, update Identity before the Gateways. An Identity from before the open-transfer check (migration `0027`) refuses that check as invalid, so a newer Gateway ends every WebDAV transfer about five seconds after it began. Shorter requests work, nothing of an interrupted upload is stored, and transfers work again once Identity is updated. Identity's migration `0028` waits up to 15 seconds for its lock, and sign-ins can fail meanwhile. The clocks of the machines that run Identity and PostgreSQL must agree within a minute.
+The steps never run two revisions at the same time. If you deploy the components yourself and replace them one by one, update the deployment controller before the Registry, because an older controller beside a newer Registry can leave an active application without its workload ([deployment controller](components/deployment-controller/README.md)). Also update Identity before the Gateways. An Identity from before the open-transfer check (migration `0027`) refuses that check as invalid, so a newer Gateway ends every WebDAV transfer about five seconds after it began. Shorter requests work, nothing of an interrupted upload is stored, and transfers work again once Identity is updated. Identity's migration `0028` waits up to 15 seconds for its lock, and sign-ins can fail meanwhile. The clocks of the machines that run Identity and PostgreSQL must agree within a minute.
 
-If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
+If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If stopping, renewing the certificates or the backup fails, `update` starts the earlier revision again. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 
 **New inputs need your approval.** A new release of an application can declare an input that its earlier release did not have: a network profile (`egress`) or a secret (`secret`). `update` never approves one by itself. It stops before it retires any application, restores the backup, and prints the new inputs with the command that approves exactly those:
 
@@ -443,13 +471,27 @@ To return to the revision before the last update, run `bash tools/installer/suit
 
 ## 11. Certificates and enrollment renewal
 
-**Certificates** are valid for 90 days. To renew them under the same CA and keys:
+**Certificates** are valid for 90 days. Every `update` renews them. Every `start` and `restore` does so if one of them has expired or expires within 35 days. A suite that keeps running does not renew them by itself: a service reads its certificate only when it starts, so the renewal stops and starts the whole suite. For that, run this command, or let the host run it for you:
 
 ```bash
 bash tools/installer/suite.sh reissue-certificates
 ```
 
-It renews every server and client certificate, the CA itself when needed, and the deployment controller's workload CA (with its existing key), then restarts the services and applications. Browsers that already trust the CA keep working. Nothing else changes. Application workload certificates are issued by the controller for each running version, not by this command.
+It takes a few minutes without service, longer on a slow or busy host. An open application disappears from the page meanwhile, because the Shell cannot verify the member's access. Afterwards, members reload the page and go on in the same session. Accounts, sessions and data stay, and the command needs no network. It renews the certificates of the platform services, PostgreSQL, the object storage, the Gateways and the applications, all at once, so that one renewal is enough for the next 90 days.
+
+To renew them without having to think of it, let the host run it every week at a quiet time. With `--if-due`, it changes nothing until a certificate expires within 35 days. For example, in the crontab of the user who installed FuzzyPeanut, with the paths of your installation:
+
+```
+17 3 * * 0 cd /path/to/fuzzypeanut && FP_HOME=/path/to/fp-home bash tools/installer/suite.sh reissue-certificates --if-due
+```
+
+The path must be that of the installed release's installer. Change it after each update of a release installation: an installer of another release refuses the command.
+
+Without this line, watch for the warning: from 35 days before the end, the Overview page of the Administrative Shell names the date and the command, and so do `health`, `status`, `start` and `backup`.
+
+If the certificates have already expired, the services refuse each other and browsers refuse both Shells. The same command repairs that. `health` then fails and names it. A backup of any age can be restored with `restore`. `rollback` is different: it uses the installer of the earlier release, and one from before 1.0.0 cannot renew certificates. More than 90 days after such an update, `rollback` therefore refuses and changes nothing.
+
+The installation's certificate authority and the deployment controller's workload CA are valid for a year. The same command renews them, with their existing keys, when they have less than 120 days left. Until the old authority certificate ends, it and the new one verify the same certificates, so nothing is cut off in between, on Docker Compose or on Kubernetes. If the command reports that it renewed the certificate authority, import the new `development-ca.crt` wherever you trusted the old one, before the date it names. The certificates of your own mail, storage and identity servers are yours to renew. So is a certificate that you put in place of one of the installation's: it is not changed, and the commands above warn from 35 days before it ends.
 
 **Controller keys.** The deployment controller holds two more keys in `FP_HOME/runtime/controller`:
 
@@ -489,7 +531,7 @@ If the invitation expires, or the command is interrupted, run it again: it leave
 | `all predefined address pools have been fully subnetted` | Free unused Docker networks you own, or set `FP_COMPOSE_OVERRIDE` with explicit subnets and `FP_MAIL_SUBNET`/`FP_CALENDAR_SUBNET`. |
 | Build killed or very slow | Lower `FP_CARGO_JOBS`, then rerun `install`; it resumes. |
 | An application did not reconcile or become ready | The installer prints the workload image and logs. Run `status`, then rerun `install` or `start`. |
-| `start`, `restore` or `rollback` ends with `these applications are not running` (exit status 75) | The data is in place and the other applications run. Run the `start` command that the message names, and do not repeat the restore or rollback. After a rollback it is the earlier version's own installer. |
+| `start`, `update`, `restore` or `rollback` ends with `these applications are not running` (exit status 75) | The data is in place and the other applications run. Run the `start` command that the message names, and do not repeat the restore or rollback. After a rollback it is the earlier version's own installer. |
 | `Still being set up, so not running yet` | Nothing to do. The controller goes on with the set-up; `health` shows when it is done. |
 | `Waiting for input, so not running` | The plugin asks for something that `start` cannot supply, so the command succeeds without it. `INPUT_REQUIRED`: a secret is missing or can no longer be opened. Uninstall the plugin in the Administrative Shell, keep its data, and install it again with every requested secret. `EGRESS_BINDING_REQUIRED`: add an operator network profile with the name that the plugin requests. |
 | `these applications could not be set up` (exit status 75) | `DATABASE_PROVISIONING_FAILED` or `MIGRATION_FAILED`: the controller tries again by itself, and its log has the reason. Uninstall the plugin in the Administrative Shell if it keeps failing. |
@@ -582,9 +624,11 @@ Everything the installation creates carries the label `fuzzypeanut.io/installati
 
 For a source checkout, `rollback` temporarily checks out the earlier revision's installer and chart from Git. For a release installation it uses the earlier installer kept in `FP_HOME/installers` and the verified plan and application index in the backup.
 
-`mail-servers` works on Helm too. A Kubernetes egress policy admits address blocks, not host names, so on Helm each server in the file also names its `network`. The command records the approved networks in `FP_HOME/state`, and the chart's `fp-egress-profile-mail-destinations` policy then lets Mail reach each server's IMAP and SMTP ports on its network, and nothing else. Every later `install`, `update` and `restore` keeps the policy; a `rollback` to a revision from before Helm supported `mail-servers` drops it. Mail still connects only to the host names in the file, so the names must resolve to addresses in those networks from inside the cluster. Public mail hosts (`FP_MAIL_PUBLIC_HOSTS=1`) work as on Compose.
+`mail-servers` works on Helm too. A Kubernetes egress policy admits address blocks, not host names, so on Helm each server in the file also names its `network`. The command records the approved networks in `FP_HOME/state`, and the chart's `fp-egress-profile-mail-destinations` policy then lets Mail reach each server's IMAP and SMTP ports on its network, and nothing else. Every later `install`, `update` and `restore` keeps the policy; a `rollback` to a revision from before Helm supported `mail-servers` drops it. Mail still connects only to the host names in the file, so the names must resolve to addresses in those networks from inside the cluster. Public mail hosts (`outside-access mail-public-hosts on`) work as on Compose.
 
-`files-external-storage` works on Helm too. With `FP_FILES_EXTERNAL_STORAGE=1` the chart's `fp-egress-profile-files-external-storage` policy lets Files reach public addresses on port 443. The chart can also admit destinations on your own network (`filesExternalStorage.privateCidrs` and `privatePorts`, default 443 and 9000), but `suite.sh` does not set these values yet, so with `suite.sh` on Helm external storage must be a public service.
+`files-external-storage` works on Helm too. With `outside-access files-external-storage on` the chart's `fp-egress-profile-files-external-storage` policy lets Files reach public addresses on port 443. The chart can also admit destinations on your own network (`filesExternalStorage.privateCidrs` and `privatePorts`, default 443 and 9000), but `suite.sh` does not set these values yet, so with `suite.sh` on Helm external storage must be a public service.
+
+With `outside-access calendar-subscriptions` the chart's `fp-egress-profile-calendar-subscriptions` policy lets Calendar reach exactly the addresses and ports of the named servers.
 
 ## 15. The private development deployment
 

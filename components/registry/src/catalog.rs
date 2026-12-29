@@ -28,7 +28,31 @@ async fn pool(settings: PgPoolOptions) -> Result<PgPool> {
         // statement again for each of its first five uses on a connection, which every Shell catalog refresh waits for.
         .options([("statement_timeout", "2500"), ("lock_timeout", "1500"), ("plan_cache_mode", "force_generic_plan")]);
     settings.max_connections(SERVING_CONNECTIONS).acquire_timeout(Duration::from_secs(2))
+        .after_release(|connection, _| Box::pin(tidy(connection)))
         .connect_with(options).await.map_err(unavailable)
+}
+
+/// Prepares a connection for its next user when it comes back to the pool, also from a request that gave up at a time
+/// limit or because its client went away. It covers two faults of sqlx 0.8.6, which 0.9.1 repairs, and a habit:
+/// - A statement that fails after its request gave up leaves its error on the connection. sqlx then closes the
+///   connection, which over TLS waits for PostgreSQL to say more and may never end, and the pool counts it as taken for
+///   good. When every connection is lost, nothing is answered until a restart (issue 4449). So the error is read here.
+/// - A `begin` that is given up leaves its transaction open. The next statement without a transaction of its own runs in
+///   it, is answered as done and is never committed (issue 4393). So any open transaction is ended here. The pair does
+///   nothing on a sound connection; `ROLLBACK` alone would put a warning into PostgreSQL's log each time. In a failed
+///   transaction `BEGIN` is refused, and then only `ROLLBACK` helps.
+/// - A connection keeps its buffers at the size of the largest content it has carried. So they shrink here; the last one
+///   goes with the ping that the pool sends next.
+async fn tidy(connection: &mut sqlx::PgConnection) -> std::result::Result<bool, sqlx::Error> {
+    use sqlx::{Connection, Executor};
+    let mut result = connection.execute("BEGIN; ROLLBACK").await;
+    for _ in 0..3 {
+        if !matches!(result, Err(sqlx::Error::Database(_))) { break; }
+        result = connection.execute("ROLLBACK").await;
+    }
+    result?;
+    connection.shrink_buffers();
+    Ok(true)
 }
 
 pub(crate) async fn authority(tx: &mut Transaction<'_, Postgres>) -> Result<(i64, Value)> {
@@ -92,7 +116,8 @@ async fn change_trust(db: &PgPool, expected: i64, replacement: Value, resume_ini
 }
 
 /// The rules for new packages only (PRD 0066 S-2 and S-3). A package that was admitted before with the same digest may
-/// be admitted again, for example when it is reinstalled from its source. `digest` is that of the verified signature.
+/// be admitted again, for example when it is reinstalled from its source. "Before" means anywhere in this installation,
+/// for every organization and architecture. `digest` is that of the verified signature.
 pub(crate) async fn check_new(db: &PgPool, manifest: &Value, digest: &str) -> Result<()> {
     let Err(code) = crate::manifest::check_settings(manifest) else { return Ok(()) };
     // A release has one digest: it is taken, and not by another one.
@@ -1020,8 +1045,38 @@ pub async fn run(args: &[&str]) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_inputs, provisioning_plan, verify_release_change, ReleaseApproval};
+    use super::{check_inputs, connect_serving, provisioning_plan, verify_release_change, ReleaseApproval};
     use serde_json::json;
+    use sqlx::Connection;
+    use std::{future::{Future, poll_fn}, task::Poll, time::Duration};
+
+    /// Without `tidy` the INSERT is answered as done and nobody else ever sees its row.
+    #[tokio::test]
+    #[ignore = "needs a PostgreSQL over TLS, see tests/run-pool.sh"]
+    async fn a_begin_that_was_given_up_leaves_no_transaction_behind() {
+        let observer = connect_serving().await.unwrap();
+        sqlx::query("CREATE TABLE given_up (a int)").execute(&observer).await.unwrap();
+        for failed in [false, true] {
+            let pool = connect_serving().await.unwrap();
+            let mut connection = pool.acquire().await.unwrap();
+            // The first look sends BEGIN. An answer that is already there counts as finished; then once more.
+            loop {
+                let mut begin = Box::pin(connection.begin());
+                if poll_fn(|context| Poll::Ready(begin.as_mut().poll(context).is_pending())).await { break; }
+            }
+            if failed {
+                assert!(sqlx::query("SELECT 1/0").execute(&mut *connection).await.is_err());
+            }
+            drop(connection);
+            while pool.num_idle() == 0 { tokio::time::sleep(Duration::from_millis(10)).await; }
+            sqlx::query("INSERT INTO given_up VALUES (1)").execute(&pool).await.unwrap();
+            assert_eq!(pool.size(), 1, "the INSERT used another connection");
+            let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM given_up").fetch_one(&observer).await.unwrap();
+            assert_eq!(rows, 1, "after a failed statement: {failed}");
+            sqlx::query("DELETE FROM given_up").execute(&observer).await.unwrap();
+        }
+        sqlx::query("DROP TABLE given_up").execute(&observer).await.unwrap();
+    }
 
     fn manifest() -> serde_json::Value {
         json!({"services":[

@@ -1,9 +1,15 @@
 <script lang="ts">
   import Button from '../../design-system/src/Button.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
+  import Status from '../../design-system/src/Status.svelte'
 
   type Step = {view: string, action: string, text: string}
-  let {accounts, plugins, open}: {accounts: boolean, plugins: boolean, open: (view: string) => void} = $props()
+  let {accounts, plugins, certificatesExpireAt, open}: {
+    accounts: boolean, plugins: boolean, certificatesExpireAt?: string, open: (view: string) => void
+  } = $props()
+  // As the installer's commands do (suite.sh, certificate_days).
+  const expiry = $derived(certificatesExpireAt ? new Date(certificatesExpireAt) : undefined)
+  const due = $derived(!!expiry && expiry.getTime() - Date.now() < 35 * 86_400_000)
   const steps: Step[] = $derived([
     ...(accounts ? [{view: 'accounts', action: 'Manage accounts',
       text: 'Create an account for each person and issue a one-hour enrollment invitation.'}] : []),
@@ -17,6 +23,13 @@
 </script>
 
 <PageHeader title="Overview" description="Set up who can use this installation and what they can open." />
+{#if due && expiry}
+  <Status kind="error">
+    <p>The certificates of this installation expire on {expiry.toLocaleDateString(undefined, {dateStyle: 'long'})}. After that, nobody can sign in or open an application.</p>
+    <p>To renew them, run this on the server. FuzzyPeanut restarts and is unavailable for a few minutes.</p>
+    <p><code>bash tools/installer/suite.sh reissue-certificates</code></p>
+  </Status>
+{/if}
 <section class="fp-panel" aria-labelledby="getting-started-heading">
   <h2 id="getting-started-heading">Getting started</h2>
   <ol class="fp-steps">

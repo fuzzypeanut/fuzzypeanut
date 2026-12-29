@@ -195,6 +195,10 @@ if [[ "${FP_TEST_LIVE_NATIVE_INSTALL:-0}" == 1 ]]; then
         -e FP_GATEWAY_CONFIG_FILE=/state/ingress.json -e FP_GATEWAY_LISTEN=0.0.0.0:8446 \
         "${FP_TEST_SHELL_IMAGE:-fuzzypeanut-shell:prd0004-native-install}" >/dev/null
     if [[ "$native_watch" == 1 ]]; then start_native_watch; fi
+    if [[ "$enrollment" == 1 ]]; then
+        source components/deployment-controller/tests/live_repair.sh
+        activator pause
+    fi
     fixture browser-session
     native_install_browser install
     fixture native-install-fence "$native_target"
@@ -277,6 +281,7 @@ if [[ "$native_watch" == 1 ]]; then
         owner=$(printf '%s' "org-live3/$operation/$fence" | sha256sum | cut -c 1-32)
         activate_from_queue "$2"
     }
+    if [[ "$enrollment" == 1 ]]; then late_answers_before_activation; fi
     activate_from_queue 1
     # Exercise the empty-queue proof even when the first read won the race.
     if [[ "$enrollment" == 1 ]]; then fixture native-install-fence "$native_target"; fi
@@ -292,8 +297,13 @@ if [[ "$native_watch" == 1 ]]; then
         release_from_browser enable 4
         echo "PASS unattended $native_target applied browser-approved upgrade, rollback and re-enablement"
     fi
+    if [[ "$enrollment" == 1 ]]; then
+        missing_workload_comes_back
+        remove_workload
+    fi
     native_install_browser disable
     wait_native_cleanup
+    if [[ "$enrollment" == 1 ]]; then no_workload_returns; fi
     if [[ "$enrollment" == 1 && "$native_target" == kubernetes ]]; then verify_kube_unenrollment "$principal"
     elif [[ "$enrollment" == 1 ]]; then verify_unenrollment "$principal"; fi
     echo "PASS unattended $native_target controller deployed, activated and cleaned a browser-requested installation"

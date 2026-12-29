@@ -1,6 +1,7 @@
 # Licensing annotations in the REUSE 3.x format (https://reuse.software).
 # Original FuzzyPeanut code and documentation are Apache-2.0. Brand assets are reserved separately.
-# Third-party dependencies are not vendored here; their licenses are inventoried in docs/licenses/.
+# Third-party dependencies are not vendored here, except third-party/sqlx-core; their licenses are inventoried in
+# docs/licenses/.
 version = 1
 
 [[annotations]]
@@ -8,6 +9,12 @@ path = "**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 The FuzzyPeanut Authors"
 SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "third-party/sqlx-core/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2020 LaunchBadge, LLC"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 [[annotations]]
 path = ["logo.png", "components/shell/public/assets/fuzzypeanut-logo.png", "components/shell/public/assets/favicon-*.png"]

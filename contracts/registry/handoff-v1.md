@@ -197,6 +197,18 @@ returns 404 `CAPABILITY_UNAVAILABLE`, more than one 409
 `CAPABILITY_AMBIGUOUS`. The Gateway resolves and authorizes the request below
 `path` through route resolution and checks plugin, candidate and prefix.
 
+Version 1.16 adds `POST /internal/v1/registry/execution/withdrawn/{target}`.
+A controller signs `registry:withdraw-running:{target}` for a fence that is
+still current before it removes the workload. The Registry takes the
+organization lock that activation takes, so exactly one comes first. With
+`state` `submitted` the running report no longer counts and activation is
+refused until the controller reports a running workload again; a running report
+whose proof expires no later than the proof of the withdrawal changes nothing.
+With `state` `activated` an activation came first and stays. A stale, unknown,
+quarantined or cleaned fence is denied. A controller that gets no answer may
+still remove the workload; it repeats the withdrawal first for longer than a
+proof is valid.
+
 `POST /internal/v1/registry/providers/administration` follows the catalog
 administration envelope below with `request` `provider-admin`. Without
 `change` it returns the managed capabilities, their providers, declared
@@ -212,4 +224,4 @@ returns the original revision and records nothing.
 `POST /internal/v1/registry/catalog/administration` accepts the organization, canonical actor ID and an optional `disable` command with `plugin`, `generation` and UUID `requestId`. After checking the current organization grant, the administrative Gateway signs the exact body using `registry:catalog-admin`. The proof's `org` matches the requested organization, `request` is `catalog-admin`, and `fence` is the lowercase hexadecimal SHA-256 digest of the body. Registry requires a separately admitted catalog key for the organization. A read returns the generation and approved plugin digests. A disablement compares the catalog generation and returns the committed generation. Exact replay returns that original generation and does not append a duplicate journal entry.
 ## Native installation queue
 
-The private endpoint `POST /internal/v1/registry/execution/native-queue/{target}/{phase}` uses the existing signed handoff envelope with request `native-install` and fence `queue`. A `reconcile` request requires an admitted controller key and scope `registry:list-native-installs:{target}`. An `activate` request requires the separate activator key and scope `registry:activate-execution:{target}`. The response binds the organization and adapter and returns request IDs and fences for that queue. Registry queues only installations recorded for the deployment-configured adapter. Activation sees current running observations and still requires the normal proof-based activation operation. Reconciliation can also find withdrawn work for exact cleanup. A `provision` request (1.12) uses the controller key and scope `registry:list-native-installs:{target}`. It returns the current fences whose snapshot includes `provisioning` and whose `done` step has not been recorded, each with `completed`, the steps already done.
+The private endpoint `POST /internal/v1/registry/execution/native-queue/{target}/{phase}` uses the existing signed handoff envelope with request `native-install` and fence `queue`. A `reconcile` request requires an admitted controller key and scope `registry:list-native-installs:{target}`. An `activate` request requires the separate activator key and scope `registry:activate-execution:{target}`. The response binds the organization and adapter and returns request IDs and fences for that queue. Registry queues only installations recorded for the deployment-configured adapter. Activation sees current running observations and still requires the normal proof-based activation operation. Reconciliation can also find withdrawn work for exact cleanup. A `provision` request (1.12) uses the controller key and scope `registry:list-native-installs:{target}`. It returns the current fences whose snapshot includes `provisioning` and whose `done` step has not been recorded, each with `completed`, the steps already done. An `active` request (1.16) uses the same key and scope. It returns the eligible activations of the adapter whose fence is current, each with `pluginId` and `services`, the service names of its workloads, so that the controller can start a missing one again.

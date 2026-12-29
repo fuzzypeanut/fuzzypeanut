@@ -23,3 +23,7 @@ uuid = { version = "=1.21.0", features = ["serde", "v4"] }
 
 [profile.release]
 strip = true
+
+# Without two hangs of 0.8.6 over TLS (third-party/README.md).
+[patch.crates-io]
+sqlx-core = { git = "https://github.com/fuzzypeanut/fuzzypeanut", rev = "bae858275b6a4452104481158291e9ec7065533c" }

@@ -53,17 +53,20 @@ persistence:
   postgres: 10Gi
   objects: 20Gi
   packages: 10Gi
-# FP_MAIL_PUBLIC_HOSTS=1: Mail may reach public IMAP and SMTP servers (ports 25, 143, 465, 587, 993).
+# FP_MAIL_PUBLIC_HOSTS=1 or suite.sh outside-access mail-public-hosts on: Mail may reach public IMAP and SMTP servers (ports 25, 143, 465, 587, 993).
 mailPublicHosts: false
 # Private IMAP and SMTP servers the operator approved with suite.sh mail-servers: each entry lets Mail reach its
 # ports on the server's address block, for example [{cidr: 192.168.1.20/32, ports: [993, 465]}]. suite.sh sets it.
 mailPrivateServers: []
-# FP_FILES_EXTERNAL_STORAGE=1: Files may reach the operator-approved external storage (PRD 0048) over public HTTPS,
+# FP_FILES_EXTERNAL_STORAGE=1 or suite.sh outside-access files-external-storage on: Files may reach the operator-approved external storage (PRD 0048) over public HTTPS,
 # and on privatePorts of privateCidrs, such as a MinIO server on the local network.
 filesExternalStorage:
   enabled: false
   privateCidrs: []
   privatePorts: [443, 9000]
+# The calendar servers an operator approved with suite.sh outside-access calendar-subscriptions: Calendar may reach only
+# these addresses on these ports, for example [{cidr: 192.0.2.20/32, ports: [443]}]. suite.sh sets it.
+calendarSubscriptions: []
 # suite.sh contacts-migration-access on: Contacts may import from the origins an operator approved with suite.sh
 # contacts-migration (PRD 0055), over public HTTPS and on the ports of each pinned address, for example
 # [{cidr: 192.168.1.20/32, ports: [443]}]. suite.sh sets both.

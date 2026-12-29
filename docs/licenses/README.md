@@ -14,6 +14,8 @@ The applications and fp-auth are in repositories of their own. The licenses of w
 
 Regenerate with `bash docs/licenses/generate.sh` after changing any lock file. The script downloads crate metadata from crates.io and license fields from pypi.org.
 
+`sqlx-core` 0.8.6 (MIT OR Apache-2.0) is the only crate with a change of ours, two functions from its later release. Its source is in [third-party/](../../third-party/README.md), and the services take it from there. The inventory and the notice bundles list it like the published crate.
+
 "Shipped" is conservative: it counts every normal dependency, including some that features may compile out.
 
 ## Result

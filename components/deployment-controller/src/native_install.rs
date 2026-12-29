@@ -1,9 +1,10 @@
-use crate::{executor,handoff,provision,readiness};
+use crate::{executor,handoff,provision,readiness,repair};
 use std::time::Duration;
 
 pub async fn watch(target: &str, organization: &str, activation: bool) -> Result<(), &'static str> {
     if !matches!(target,"compose" | "kubernetes") { return Err("INVALID_TARGET"); }
     let mut pass: u64 = 0;
+    let mut repairs = if activation { None } else { repair::Repairs::new(target,organization) };
     loop {
         if !activation {
             provision_pending(target,organization).await;
@@ -28,6 +29,7 @@ pub async fn watch(target: &str, organization: &str, activation: bool) -> Result
             }
             Err(error) => eprintln!("{error} polling native installs"),
         }
+        if let Some(repairs) = &mut repairs { repairs.pass().await; }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }

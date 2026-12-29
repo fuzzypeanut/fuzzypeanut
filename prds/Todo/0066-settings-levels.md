@@ -1,6 +1,6 @@
 # PRD 0066 — Server, organization and personal settings
 
-Status: **Implemented; the refusal of S-2 waits for its first hosted installation (2026-12-29).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
+Status: **Implemented. The refusal of S-2 waits for its first hosted installation, and Mail lacks two tests, for S-5 and S-6 (2026-12-29).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
 
 ## Decision
 
@@ -123,9 +123,9 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 
 State on 2026-12-29, with the applications at the commits that [compat/suite.json](../../compat/suite.json) pins. "Platform" is this repository: contracts, SDKs, Registry, Gateway, Authorization, Audit and Shell.
 
-**Met:** S-1, S-3 to S-8 and S-11 to S-15. **Met as proposed:** S-9, which waits for the owner's confirmation ([owner checklist](../../docs/owner-checklist.md#open-questions)).
+**Met:** S-1, S-3, S-4, S-7, S-8 and S-10 to S-15. **Met as proposed:** S-9, which waits for the owner's confirmation ([owner checklist](../../docs/owner-checklist.md#open-questions)).
 
-**Open:** S-2 until the seven pinned applications have been installed with the refusal in hosted CI.
+**Open:** S-2 until the seven pinned applications have been installed with the refusal in hosted CI. S-5 and S-6 until Mail has the two tests that the table names.
 
 | ID | Done | Open |
 | --- | --- | --- |
@@ -133,8 +133,8 @@ State on 2026-12-29, with the applications at the commits that [compat/suite.jso
 | S-2 | The Registry refuses a new package without a declaration with `SETTINGS_DECLARATION_REQUIRED`: upload, command line, review and fetch from a source, `fp.sh preflight` and `fp plugin validate`. One admitted earlier keeps its whole life cycle and can be reinstalled from its source with the same digest. The seven pinned applications and the three templates declare their settings; `fp-auth` is not a Registry package | A hosted `clean-install` and `helm` with the refusal |
 | S-3 | Contract, fixtures and generated SDK types. Calendar, Contacts, Files, Mail and the three Office editors check their answers against the contract. Application configuration v1 is removed: a new package that uses it is refused with `CONFIGURATION_CONTRACT_WITHDRAWN`, and one admitted earlier keeps running without that route in the Shell. Infrastructure providers use settings v1 at the server and organization levels | None |
 | S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Contacts, Documents, Files and Mail store and enforce all their levels, Mail also while it synchronizes and removes old content, Spreadsheets and Presentations their personal settings. Calendar serves one organization for each deployment and shares the server values through its database | None |
-| S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files, Mail and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | None |
-| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Contacts, Files, Mail and the Office editors read and write the same stored values as those pages. An open page finds an application that starts serving later, and asks again when an answer is missing | None |
+| S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files, Mail and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | Mail: no test gives a member only the server grant or only the diagnosis grant |
+| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Contacts, Files, Mail and the Office editors read and write the same stored values as those pages. An open page finds an application that starts serving later, and asks again when an answer is missing | Mail: no browser test opens its settings on the Organization settings or the Personal settings page, or compares them with Mail's own screen |
 | S-7 | Sources, locks and limits in the editors | None |
 | S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application. Calendar, Contacts, Files, Mail and the Office editors answer the diagnosis route. Mail declares the only test, the check of a sender | None |
 | S-9 | Audit receipt before disclosure, and the member's own history (*proposed*). The record of a test names the tested setting. Calendar, Contacts, Files and Mail say in their settings that administrators can look. The Office editors have no such screen | The owner's confirmation |
@@ -150,11 +150,11 @@ State on 2026-12-29, with the applications at the commits that [compat/suite.jso
 | Application | PRD | Declares settings on main | Pinned release that declares them |
 | --- | --- | --- | --- |
 | Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0070-calendar-settings-levels.md), done | Yes | 1.0.0-dev.26 |
-| Documents | [0071](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0071-documents-settings.md), done | Yes | 1.0.0-dev.24 |
+| Documents | [0071](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0071-documents-settings.md), done | Yes | 1.0.0-dev.25 |
 | Spreadsheets | [0071](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0071-spreadsheets-settings.md), done | Yes | 1.0.0-dev.21 |
 | Presentations | [0071](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0071-presentations-settings.md), done | Yes | 1.0.0-dev.17 |
 | Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md), done | Yes | 1.0.0-dev.19 |
-| Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md), done | Yes | 1.0.0-dev.15 |
+| Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md), done | Yes | 1.0.0-dev.16 |
 | Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md), done | Yes | 1.0.0-dev.34 |
 
 The pins are in [compat/suite.json](../../compat/suite.json).

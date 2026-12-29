@@ -147,12 +147,13 @@ async function caldav() {
       const {id, password} = await issue(account, books)
       const authorization = 'Basic ' + Buffer.from(`${id}:${password}`).toString('base64')
       const client = await newContext(browser)
-      return (method, path, {status, body, ...extra} = {}) => client.request.fetch(origin + '/dav/caldav/calendars/' + path,
+      const send = (method, path, {status, body, ...extra} = {}) => client.request.fetch(origin + '/dav/caldav/calendars/' + path,
         {method, data: body, maxRedirects: 0, headers: {Authorization: authorization, Depth: '1',
           ...(body ? {'Content-Type': 'text/calendar; charset=utf-8'} : {}), ...extra}}).then(async response => {
         if (status !== undefined) assert.equal(response.status(), status, `${method} ${path} as ${account.login}: ${response.status()} ${await response.text()}`)
         return {status: response.status(), text: await response.text(), etag: response.headers().etag}
       })
+      return Object.assign(send, {id})
     }
     const issue = async (account, books) => {
       const response = await contexts[account.id].request.post(origin + '/api/v1/auth/local/devices', {headers: {Origin: origin},
@@ -267,6 +268,16 @@ async function caldav() {
     assert.equal((await listed('Group editor created', team)).length, 1)
     pass('a group grant allows a CalDAV write, and removing the member from the group refuses the next one')
     await setMembership(shell, grouped.id, true)
+
+    const kept = await tag('seed.ics')
+    await ok(await contexts[owner.id].request.post(origin + '/api/v1/devices', {headers: {Origin: origin},
+      data: {organization, protocol: 'caldav', revoke: own.id}}), 'device revocation')
+    await own('GET', home + 'seed.ics', {status: 401})
+    await own('PUT', home + 'seed.ics', {status: 401, body: event('seed', 'After device revocation'), ...kept})
+    assert.equal((await listed('After device revocation')).length, 0)
+    // Another device still works.
+    await member('PROPFIND', team + '/', {status: 207})
+    pass('revoking a CalDAV device refuses its next read and write, and no other device')
 
     // Audit: the editor, not the calendar owner, is the actor of the editor's writes.
     const wanted = [[created.id, editor.id, 'create'], [created.id, editor.id, 'update'], [created.id, editor.id, 'delete'], [groupEvent.id, grouped.id, 'create']]
