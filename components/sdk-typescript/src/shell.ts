@@ -167,6 +167,7 @@ export type AuthenticationMethodsResponse = {
   federatedInvitations?: boolean
   administratorStepUp?: 'local' | 'provider'
   deviceCredentials?: boolean
+  certificatesExpireAt?: string
 }
 
 export type BeginFederationRequest = {

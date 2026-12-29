@@ -6,7 +6,7 @@
 | --- | --- |
 | `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, recover-administrator, reissue-certificates, mail-servers, files-external-storage, contacts-migration, contacts-migration-access, remove |
 | `configure.py` | Writes the installation's private operator inputs: publisher key, database and storage credentials, policy, workload and egress approvals, sharing directory |
-| `certificates.py` | Checks and reissues certificates under the existing CA and keys |
+| `certificates.py` | Checks and renews certificates, the applications' too, under the existing CA and keys, and tells the administrative Gateway when they expire |
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
 | `components.sh` | Fetches fp-auth (override `FP_COMPONENT_DIR_FP_AUTH`), Contacts, Files, Mail, Calendar, Documents, Spreadsheets and Presentations from their own repositories at the commits pinned in `compat/suite.json` (PRD 0052 R-6), or uses a contributor's checkout in `FP_COMPONENT_DIR_<APP>`. `suite.sh` and the release scripts build and package them from there, not from `components/` |
 | `rust-build.awk` | Limits Rust jobs to `FP_CARGO_JOBS` (replacing a Dockerfile's own setting) and shares the Cargo caches between images |

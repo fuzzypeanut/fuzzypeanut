@@ -352,7 +352,7 @@ Docker keeps the last 30 MB of the log of each platform service and application:
 
 If you change the database password of a platform service by hand, restart that service. It reads its credential file only when it starts. Its open connections continue to work with the old password for up to 30 minutes, and new ones fail.
 
-Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` fails if a certificate has expired, and `health`, `status`, `start` and `backup` warn when one expires within 14 days ([section 11](#11-certificates-and-enrollment-renewal)).
+Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` fails if a certificate has expired, and `health`, `status`, `start` and `backup` warn when one expires within 35 days ([section 11](#11-certificates-and-enrollment-renewal)).
 
 ## 10. Backup and restoration
 
@@ -442,19 +442,25 @@ To return to the revision before the last update, run `bash tools/installer/suit
 
 ## 11. Certificates and enrollment renewal
 
-**Certificates** are valid for 90 days. To renew them under the same CA and keys:
+**Certificates** are valid for 90 days. Every `start`, `update` and `restore` renews them first if one of them has expired or expires within 35 days. A suite that keeps running does not renew them by itself: a service reads its certificate only when it starts, so the renewal stops and starts the whole suite. For that, run this command, or let the host run it for you:
 
 ```bash
 bash tools/installer/suite.sh reissue-certificates
 ```
 
-It renews each certificate that expires within 30 days, with its existing key: those of the platform services, PostgreSQL, the object storage and the Gateways' clients, and on Compose those of the applications. On `FP_TARGET=helm` the controller issues every application a new certificate at the restart. Then the command stops and starts the whole suite, because a service reads its certificate only when it starts; plan a few minutes without service. Accounts, sessions and data stay.
+It takes a few minutes without service. Accounts, sessions and data stay, and it needs no network. It renews the certificates of the platform services, PostgreSQL, the object storage, the Gateways and the applications, all at once, so that one renewal is enough for the next 90 days.
 
-`suite.sh` does not renew certificates by itself while the suite runs, and sends no message. `health`, `status`, `start` and `backup` warn when a certificate expires within 14 days, so run one of them at least once a week, or run the command above every two months.
+To renew them without having to think of it, let the host run it every week at a quiet time. With `--if-due`, it changes nothing until a certificate expires within 35 days. For example, in the crontab of the user who installed FuzzyPeanut, with the paths of your installation:
 
-If a certificate has already expired, services refuse each other and browsers refuse the Shells. Run the same command: it works then too. `start`, and `restore` from a backup older than its certificates, renew them first.
+```
+17 3 * * 0 cd /path/to/fuzzypeanut && FP_HOME=/path/to/fp-home bash tools/installer/suite.sh reissue-certificates --if-due
+```
 
-The CA of the installation and the controller's workload CA are valid for a year and are renewed by the same command, also with their existing keys. If it reports that it renewed the certificate authority, import the new `development-ca.crt` wherever you trusted the old one. Certificates of your own mail, storage or identity servers are yours to renew.
+Without it, watch for the warning: from 35 days before the end, the Overview page of the Administrative Shell names the date and the command, and so do `health`, `status`, `start` and `backup`.
+
+If the certificates have already expired, the services refuse each other and browsers refuse both Shells. The same command repairs that. `health` then fails and names it. A backup of any age can be restored.
+
+The installation's certificate authority and the deployment controller's workload CA are valid for a year. The same command renews them, with their existing keys, when they have less than 120 days left. Until the old authority certificate ends, it and the new one verify the same certificates, so nothing is cut off in between, on Docker Compose or on Kubernetes. If the command reports that it renewed the certificate authority, import the new `development-ca.crt` wherever you trusted the old one, before the date it names. The certificates of your own mail, storage and identity servers are yours to renew.
 
 **Controller keys.** The deployment controller holds two more keys in `FP_HOME/runtime/controller`:
 

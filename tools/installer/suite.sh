@@ -253,21 +253,20 @@ certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
 }
-# Renews what expires within 30 days and stops everything, since each service reads its certificate when it starts.
-renew_certificates() {
-    certificates reissue 30
-    quiesce
-}
-# Services refuse each other once a certificate has expired, for example when the suite was off or a backup is older
-# than 90 days. The start then renews first.
-renew_expired_certificates() {
-    certificates check 0 >/dev/null && return
-    say 'A certificate has expired. Renewing the certificates before the start' >&2
-    renew_certificates
+# Certificates last 90 days. Every start, update and restore renews them once they have less than this many days left,
+# also after they have expired: services refuse each other then, for example when the suite was off for a long time or
+# a backup is old. Meanwhile the commands an administrator runs, and the Administrative Shell, name the renewal.
+certificate_days=35
+renew_due_certificates() {
+    certificates check "$certificate_days" >/dev/null && return
+    say "Certificates have expired or expire within $certificate_days days. Renewing them" >&2
+    certificates reissue "$certificate_days"
+    # Each service reads its certificate when it starts.
+    if [[ "${1:-}" == stop ]]; then quiesce; fi
 }
 certificate_warning() {
-    certificates check 14 >/dev/null ||
-        echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
+    certificates check "$certificate_days" >/dev/null ||
+        echo "Warning: a certificate expires within $certificate_days days. Run: bash tools/installer/suite.sh reissue-certificates" >&2
 }
 # The platform publisher reads standard input for install-index.
 publisher() {
@@ -293,6 +292,7 @@ refresh_controller() { dc up -d --wait --no-deps --force-recreate controller >/d
 # the controller rotated. The Compose controller loads
 # images itself and reads FP_HOME/runtime/sources and the application inputs directly.
 import_images() { :; }
+sync_secrets() { :; }
 prepare_image() { :; }
 secure_sources() { :; }
 archive_cluster() { :; }
@@ -574,7 +574,7 @@ upgrade_sign_in_policy() {
 }
 
 start_platform() {
-    renew_expired_certificates
+    renew_due_certificates stop
     upgrade_sign_in_policy
     # Installations created before Identity, fp_auth and the Registry wrote to Audit gain their writer keys here;
     # existing keys stay.
@@ -597,6 +597,7 @@ start_platform() {
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
     configure settings-gateway
+    certificates announce
     if ! done_stage authorization-controller; then
         dc up -d --wait postgres >/dev/null
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
@@ -1728,6 +1729,7 @@ restore() {
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
+    renew_due_certificates
     import_images restore
     restore_objects "$source"
     restore_cluster "$source"
@@ -2033,6 +2035,9 @@ update() {
     printf '%s %s %s\n' "$old" "$new" "$target" >"$home/update-in-progress"
     say 'Stopping FuzzyPeanut for the update'
     quiesce
+    # Before the backup, so that a rollback has them too, and before anything asks the database, which may have refused.
+    renew_due_certificates
+    sync_secrets
     backup "$target"
     say "Updating $old -> $new"
     # errexit is ignored inside a subshell used as a condition, so the status is taken afterwards instead.
@@ -2179,6 +2184,8 @@ rollback_update() {
         # The update stopped before its backup was complete, so it had changed nothing but stopping the installation.
         # shellcheck disable=SC2046
         require_images "$old" $(installed_apps)
+        # The earlier start may not renew certificates.
+        renew_due_certificates
         action=(start)
     else
         fail "The backup from before the update, $target, is missing. Nothing was changed."
@@ -2423,7 +2430,7 @@ case "${1:-}" in
     [[ ! -f "$state/directory" ]] || certificate_warning
     ;;
   health)
-    certificates check 0 >/dev/null ||
+    [[ ! -f "$state/initialized" ]] || certificates check 0 >/dev/null ||
         fail 'A certificate has expired, so services refuse each other. Run: bash tools/installer/suite.sh reissue-certificates'
     check_shells
     # The Shells answer without asking the services behind them.
@@ -2439,16 +2446,23 @@ case "${1:-}" in
     certificate_warning
     ;;
   reissue-certificates)
+    [[ -z "${2:-}" || "${2:-}" == --if-due ]] || fail 'Usage: suite.sh reissue-certificates [--if-due]'
     [[ -f "$state/directory" ]] || fail 'There is no installation to reissue certificates for.'
     [[ ! -f "$home/update-in-progress" ]] ||
         fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
     refuse_unfinished_restore
+    if [[ "${2:-}" == --if-due ]] && certificates check "$certificate_days" >/dev/null; then
+        echo "No certificate expires within $certificate_days days. Nothing was changed."
+        exit 0
+    fi
     unpause_writers || fail 'Some services are paused and do not continue.'
-    renew_certificates
+    # Longer than any of them lasts, so all are renewed.
+    certificates reissue 91
+    quiesce
     start_platform
     reconcile_applications
-    certificates check 30 >/dev/null || fail 'A certificate still expires within 30 days.'
-    echo 'Every certificate is valid for at least 30 more days.'
+    certificates check 80 >/dev/null || fail 'A certificate was not renewed.'
+    echo 'Every certificate was renewed and is valid for 90 days.'
     finish 'Restarted the services and applications' .
     ;;
   mail-servers)

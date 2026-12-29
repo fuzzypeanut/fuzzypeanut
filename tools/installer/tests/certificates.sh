@@ -10,6 +10,7 @@ docker run --rm -i --network none --tmpfs /owner -e FP_BOOTSTRAP_GATEWAY_CLIENT=
     -v "$PWD/tools/installer/tests/age-certificates.py:/age.py:ro" "$python_image" python -B - <<'CHECK'
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 import subprocess
@@ -78,6 +79,7 @@ def verify():
 
 
 before = state()
+before_admin = ((owner / "admin/gateway.json").stat().st_uid, (owner / "admin/gateway.json").stat().st_mode & 0o777)
 assert run("/certificates.py", "check", 30).returncode == 0
 assert run("/certificates.py", "reissue", 30).returncode == 0
 assert not changed(before)
@@ -95,6 +97,40 @@ assert "workload-credentials/fp.workload.a/tls.crt" in new and not any("workload
 assert run("/certificates.py", "check", 30).returncode == 0
 verify()
 print("PASS certificates that are due are renewed with their keys, an application's under the workload CA; an operator's own bundle is left alone")
+
+# One due certificate renews all, so that one renewal in 90 days is enough.
+subprocess.run(["python", "-B", "/age.py", "ca/app-client", "20"], check=True)
+before = state()
+assert run("/certificates.py", "reissue", 30).returncode == 0
+assert changed(before) == new, changed(before) ^ new
+print("PASS one certificate that is due renews all of them, so that they stay due together")
+
+run("/certificates.py", "announce")
+gateway = owner / "admin/gateway.json"
+announced = json.loads(gateway.read_text())["certificatesExpireAt"]
+days = (datetime.fromisoformat(announced) - datetime.now(timezone.utc)).days
+assert days == 89 and (gateway.stat().st_uid, gateway.stat().st_mode & 0o777) == before_admin, (announced, days)
+print("PASS the administrative Gateway learns when the first certificate expires")
+
+# The authorities are renewed before a new certificate could outlive them. Until the old one ends, a service or browser
+# that still has it and one that has the new one accept the same certificates, old and new.
+subprocess.run(["python", "-B", "/age.py", "authorities", "100"], check=True)
+old_ca, old_workload_ca, old_leaves = Path("/tmp/old-ca.crt"), Path("/tmp/old-workload-ca.crt"), {}
+shutil.copy(ca, old_ca)
+shutil.copy(workload_ca, old_workload_ca)
+for name in ("identity", "workload-credentials/fp.workload.a"):
+    old_leaves[name] = Path("/tmp") / (name.replace("/", "-") + ".crt")
+    shutil.copy(owner / name / "tls.crt", old_leaves[name])
+assert run("/certificates.py", "check", 30).returncode == 0
+assert run("/certificates.py", "reissue", 91).returncode == 0
+assert ca.read_bytes() != old_ca.read_bytes() and workload_ca.read_bytes() != old_workload_ca.read_bytes()
+verify()
+for anchor in (ca, old_ca):
+    for middle in (workload_ca, old_workload_ca):
+        for name, old in old_leaves.items():
+            for leaf in (old, owner / name / "tls.crt"):
+                openssl("verify", "-x509_strict", "-CAfile", anchor, "-untrusted", middle, leaf)
+print("PASS an authority is renewed while the old one is valid, and each of the two verifies the old and the new certificates")
 
 subprocess.run(["python", "-B", "/age.py", "all", "-1"], check=True)
 assert run("/certificates.py", "check", 0).returncode == 1

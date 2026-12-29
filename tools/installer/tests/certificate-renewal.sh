@@ -6,7 +6,7 @@ certificate_tool() {
     docker run --rm -i --network none -v "$FP_HOME/runtime:/owner" -v "$PWD/tools/installer/certificates.py:/certificates.py:ro" \
         -v "$PWD/tools/installer/tests/age-certificates.py:/age.py:ro" "$(sed -n 's/^python_image=//p' "$suite")" python -B "$@"
 }
-# age_certificates leaves|all DAYS: they end in DAYS days, or ended that many days ago. Services read them at a start.
+# age_certificates leaves|all DAYS (age-certificates.py): they end in DAYS days, or ended that many days ago. Services read them at a start.
 age_certificates() { certificate_tool /age.py "$@"; }
 # The serial number of every certificate and authority in the installation's directory.
 certificate_files() {
@@ -83,22 +83,26 @@ after_renewal() {
 }
 # The suite runs with certificates that end in 5 days (age_certificates leaves 5, before the caller's last start).
 certificate_renewal() {
-    local name
+    local name end
     bash "$suite" health >"$work/health.out" 2>&1 || { cat "$work/health.out" >&2; exit 1; }
-    grep -q 'Warning: a certificate expires within 14 days. Run: .* reissue-certificates' "$work/health.out"
+    grep -q 'Warning: a certificate expires within 35 days. Run: .* reissue-certificates' "$work/health.out"
     served_certificates 0 | sort >"$work/served.before"
     for name in identity fp-auth admin-auth authorization audit registry app admin postgres storage; do
         grep -q "^$name " "$work/served.before" || { echo "$name serves no certificate" >&2; exit 1; }
     done
     [[ $(grep -c '^fp-[0-9a-f]\{32\} ' "$work/served.before") == 8 ]] || { cat "$work/served.before" >&2; exit 1; }
+    # The administrative Gateway serves the date to its Shell.
+    end=$(curl -sk "https://127.0.0.1:${browser_admin_port:-8444}/api/v1/auth/methods" | jq -er .certificatesExpireAt)
+    (($(date -d "$end" +%s) - $(date +%s) < 5 * 86400)) || { echo "the administrative Gateway names $end" >&2; exit 1; }
     certificate_files >"$work/files.before"
-    bash "$suite" reissue-certificates
+    bash "$suite" reissue-certificates --if-due
     served_certificates 60 | sort >"$work/served.after"
     all_renewed "$work/served.before" "$work/served.after"
     certificate_files >"$work/files.after"
     # The authorities are not due yet.
     all_renewed <(sed 1,2d "$work/files.before") <(sed 1,2d "$work/files.after")
     diff <(sed 2q "$work/files.before") <(sed 2q "$work/files.after") >&2
+    bash "$suite" reissue-certificates --if-due | grep -q 'Nothing was changed'
     after_renewal 'after reissue-certificates'
     pass 'health announced the end of the certificates; reissue-certificates renewed every one of the platform, PostgreSQL, the object storage and the applications, no service serves an old one, and session and data stay'
 

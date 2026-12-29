@@ -155,6 +155,11 @@ for directory in sys.argv[1:]:
     entries = sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in Path("/owner", directory).iterdir() if p.is_file())
     print(directory, hashlib.sha256(repr(entries).encode()).hexdigest())' "$@")
 }
+sync_secrets() {
+    rm -f "$state"/.synced-*
+    sync_runtime operator "${runtime_dirs[@]}"
+    sync_inputs
+}
 sync_inputs() {
     local dir
     for dir in "$FP_SECRETS_DIR"/application-inputs/fp-application-*; do
@@ -428,7 +433,7 @@ database_up() {
 
 start_platform() {
     say 'Starting the platform on Kubernetes'
-    renew_expired_certificates
+    renew_due_certificates stop
     ensure_cluster
     upgrade_sign_in_policy
     approve_inputs
@@ -439,10 +444,9 @@ start_platform() {
     # the sharing directory (issue #125).
     configure authorization-controller
     configure settings-gateway
+    certificates announce
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
-    rm -f "$state"/.synced-*
-    sync_runtime "${runtime_dirs[@]}"
-    sync_inputs
+    sync_secrets
     # The node may have collected stopped services during a restore or while
     # the suite was offline. Each workload rechecks its own approved image.
     import_images platform

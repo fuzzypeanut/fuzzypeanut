@@ -46,7 +46,7 @@ say() { :; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 dc() { shift 3; docker exec -i "$database" "$@"; }  # exec -T postgres COMMAND...
 for name in check_backup record_cluster teardown reset_data import_images restore_objects restore_cluster secure_packages \
-    secure_sources reconcile_applications require_images release_previous; do eval "$name() { :; }"; done
+    secure_sources reconcile_applications require_images release_previous renew_due_certificates; do eval "$name() { :; }"; done
 database_up() { [[ -z "$unreadable" ]]; }
 # The state of PostgreSQL: data is empty without a volume, database_running fails while stopped is set.
 data=1 stopped=''

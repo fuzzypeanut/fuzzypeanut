@@ -2,9 +2,12 @@
 
 Runs as root in a disposable, network-less container with the private runtime directory at /owner.
   check DAYS     list every certificate and exit 1 if any expires within DAYS days
-  reissue DAYS   renew each certificate that expires within DAYS days
+  reissue DAYS   if any certificate expires within DAYS days, renew all of them, so that they stay due together, and
+                 each authority that would not outlive them by a month
+  announce       tell the administrative Gateway, which shows it, when the first certificate expires
 
-Renewal keeps each existing private key, subject, subject alternative names and extended key usage, so clients
+Renewal keeps each existing private key (also an authority's: the old and the new authority certificate verify the same
+certificates, so nothing is cut off while one service or browser still has the old one), subject, subject alternative names and extended key usage, so clients
 that pin nothing but the CA keep working, and it preserves every file's owner and mode. When the CA itself is
 due, it is re-signed with its existing key and subject and every installed copy of the old CA is replaced; any
 browser or workstation that trusts the CA must import the new copy. Client identity bundles (client.pem) are
@@ -26,6 +29,7 @@ root = Path("/owner")
 CA = root / "ca" / "cert.crt"
 CA_KEY = root / "ca" / "private.key"
 WORKLOAD_CA = root / "controller" / "workload-ca.crt"
+LEAF_DAYS, CA_DAYS = 90, 365
 
 
 def openssl(*args, data=None):
@@ -146,27 +150,37 @@ def renew_workload_ca(days):
 
 
 def main():
-    command, days = sys.argv[1], int(sys.argv[2])
+    command = sys.argv[1]
     now = datetime.now(timezone.utc)
-    due = lambda path: (expiry(path) - now).days < days
+    ends = {path: expiry(path) for path in (CA, *([WORKLOAD_CA] if WORKLOAD_CA.exists() else []), *leaves())}
+    if command == "announce":
+        path = root / "admin" / "gateway.json"
+        config = json.loads(path.read_text())
+        updated = config | {"certificatesExpireAt": min(ends.values()).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if updated != config:
+            replace(path, json.dumps(updated).encode())
+        return
+    days = int(sys.argv[2])
+    due = [path for path, end in ends.items() if (end - now).days < days]
     if command == "check":
-        late = False
-        for path in [CA, *([WORKLOAD_CA] if WORKLOAD_CA.exists() else []), *leaves()]:
-            remaining = (expiry(path) - now).days
-            late |= remaining < days
-            print(f"{remaining:5d} days  {path.relative_to(root)}")
-        sys.exit(1 if late else 0)
+        for path, end in ends.items():
+            print(f"{(end - now).days:5d} days  {path.relative_to(root)}")
+        sys.exit(1 if due else 0)
     if command != "reissue":
         raise SystemExit(__doc__)
-    if due(CA):
-        print(f"Renewed the certificate authority and {renew_ca(365)} installed copies of it. "
-              "Import the new development-ca.crt wherever you trusted the old one.")
-    if WORKLOAD_CA.exists() and due(WORKLOAD_CA):
-        renew_workload_ca(365)
+    if not due:
+        print("No certificate is due.")
+        return
+    outlived = lambda ca: (ends[ca] - now).days < LEAF_DAYS + 30
+    if outlived(CA):
+        print(f"Renewed the certificate authority and {renew_ca(CA_DAYS)} installed copies of it. "
+              f"Import the new development-ca.crt wherever you trusted the old one, before {ends[CA]:%Y-%m-%d}.")
+    if WORKLOAD_CA in ends and outlived(WORKLOAD_CA):
+        renew_workload_ca(CA_DAYS)
         print("Renewed the workload certificate authority.")
-    renewed = [path for path in leaves() if due(path)]
+    renewed = list(leaves())
     for path in renewed:
-        renew(path, 90)
+        renew(path, LEAF_DAYS)
     print(f"Renewed {len(renewed)} certificates.")
 
 
