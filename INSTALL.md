@@ -243,7 +243,7 @@ FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8
 - **Kubernetes**, when its load balancer replaces the client's address. Whether it does depends on the load balancer, so check yours.
 - **An office or home** behind one IPv4 address. The limit is meant to be wide enough for that.
 
-People who are already signed in are not affected.
+People who are already signed in are not affected. Neither is a password sign-in on a browser where the member has signed in during the last 90 days: it has a limit of its own.
 
 ## 7. Accounts, organizations and permissions
 

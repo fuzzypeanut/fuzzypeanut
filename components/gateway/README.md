@@ -122,7 +122,9 @@ to `431`. Then remove them, or give FuzzyPeanut a domain that no other site shar
 The gateway tells fp_auth the client's address, which fp_auth needs for its limit
 of failed sign-ins. It is the address of the connection, in a proof signed with
 the session key (type `fp-client-address+jwt`, audience `fp.auth`). The gateway
-does not read `X-Forwarded-For` or a similar header.
+does not read `X-Forwarded-For` or a similar header. It also passes on the cookie
+`__Host-fp_browser`, by which fp_auth recognizes a browser that an account has
+signed in on. A malformed or repeated one is left out.
 
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for

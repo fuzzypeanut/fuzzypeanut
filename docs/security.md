@@ -39,7 +39,7 @@ The five seconds promise the following, counted from the commit of the withdrawa
 
 Clients that have not signed in have a small number of requests and connections of their own, so they do not take those of members. The numbers are in the [Gateway's README](../components/gateway/README.md). Four limits remain:
 
-- Clients behind one address, such as an office or a proxy, share the connections of that address until they have signed in, and its limit of 60 failed sign-ins in a minute. When it is crowded, a sign-in there can fail. FuzzyPeanut 1.0 has no setting for a trusted proxy.
+- Clients behind one address, such as an office or a proxy, share the connections of that address until they have signed in, and its limit of 60 failed sign-ins in a minute. When it is crowded, a sign-in there can fail. A browser that a member has signed in on has a separate limit for that member's password sign-ins. FuzzyPeanut 1.0 has no setting for a trusted proxy.
 - The limits for each address do not stop a client that has many addresses. It can stay below each of them and still take most of the places for clients that have not signed in. Members who are signed in keep theirs.
 - Four signed-in members with many slow downloads can take all places for answers. Other members then get an error until one of the downloads ends.
 - The Gateway does not limit how often an address connects. A firewall or a service in front of it has to do that.
