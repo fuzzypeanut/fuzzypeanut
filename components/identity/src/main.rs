@@ -8,6 +8,7 @@ mod accounts;
 mod federation;
 mod sharing;
 mod workload_keys;
+mod capacity;
 
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -33,7 +34,7 @@ use uuid::Uuid;
 struct App {
     db: PgPool,
     trust: Trust,
-    capacity: tokio::sync::Semaphore,
+    capacity: capacity::Capacity,
     delegation: Option<(String, EncodingKey, Option<String>)>,
     enrollment_provider: Option<String>,
     membership_delivery: bool,
@@ -245,7 +246,7 @@ struct LookupBody {
 
 async fn lookup(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<LookupBody>, JsonRejection>) -> Response {
-    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return unavailable() };
     let claims = match app.trust.verify(&app.db, &headers, "identity:inspect").await {
         Ok(Some(claims)) => claims,
         Ok(None) => return unauthorized(),
@@ -375,7 +376,7 @@ struct MembershipTarget {
 
 async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<Delegation>,JsonRejection>) -> Response {
-    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return unavailable() };
     let claims = match app.trust.verify(&app.db, &headers, "identity:delegate").await {
         Ok(Some(claims)) => claims,
         Ok(None) => return unauthorized(),
@@ -447,7 +448,7 @@ struct WorkloadReadiness {
 async fn workload_readiness(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<WorkloadReadiness>, JsonRejection>) -> Response
 {
-    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return unavailable() };
     let Ok(Json(body)) = supplied else { return invalid() };
     let Some(digest) = body.workload.strip_prefix("fp.workload.") else { return invalid() };
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -567,7 +568,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/workloads/readiness-proof", post(workload_readiness))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: tokio::sync::Semaphore::new(64),
+                .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: capacity::Capacity::new(64, 256),
                     enrollment_provider: env::var("FP_ENROLLMENT_PROVIDER_ID").ok().filter(|id| identifier(id)) }));
             let addr: SocketAddr = env::var("FP_IDENTITY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
