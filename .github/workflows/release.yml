@@ -568,6 +568,8 @@ jobs:
         env:
           FP_FIRST_PUBLICATION: ${{ inputs.first_publication && '1' || '0' }}
         run: |
+          FP_STABLE_SERIAL=$(bash tools/distribution/check-served.sh serial stable)
+          export FP_STABLE_SERIAL
           bash tools/distribution/release.sh last-stable ghcr.io/fuzzypeanut tools/installer/official-release-stable.json \
             "$RUNNER_TEMP/last-stable"
           [[ ! -f "$RUNNER_TEMP/last-stable/suite.json" ]] || echo "FP_STABLE_SUITE=$RUNNER_TEMP/last-stable/suite.json" >>"$GITHUB_ENV"
@@ -576,7 +578,10 @@ jobs:
           FP_RELEASE_KEYS: ${{ runner.temp }}/keys
           # R-11: the published release's revoked versions, and those a key no longer committed signed, carry forward.
           FP_PREVIOUS_SOURCE: ghcr.io/fuzzypeanut/source:dev
-        run: bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$GITHUB_RUN_NUMBER" tools/installer/official-release.json "$RUNNER_TEMP/release"
+        run: |
+          FP_DEV_SERIAL=$(bash tools/distribution/check-served.sh serial dev)
+          export FP_DEV_SERIAL
+          bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$GITHUB_RUN_NUMBER" tools/installer/official-release.json "$RUNNER_TEMP/release"
       - name: Publish to GHCR
         run: bash tools/distribution/release.sh publish "$RUNNER_TEMP/release" ghcr.io/fuzzypeanut
       - name: No key material in the release output (A-7)

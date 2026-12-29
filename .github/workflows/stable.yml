@@ -56,6 +56,8 @@ jobs:
           FP_CHECK_ONLY: '1'
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          FP_STABLE_SERIAL=$(bash tools/distribution/check-served.sh serial stable)
+          export FP_STABLE_SERIAL
           bash tools/distribution/release.sh promote ghcr.io/fuzzypeanut "docs/releases/$VERSION.json" \
             tools/installer/official-release.json tools/installer/official-release-stable.json "$RUNNER_TEMP/release"
 
@@ -89,6 +91,8 @@ jobs:
           VERSION: ${{ inputs.version }}
           FP_RELEASE_KEYS: ${{ runner.temp }}/keys
         run: |
+          FP_STABLE_SERIAL=$(bash tools/distribution/check-served.sh serial stable)
+          export FP_STABLE_SERIAL
           bash tools/distribution/release.sh promote ghcr.io/fuzzypeanut "docs/releases/$VERSION.json" \
             tools/installer/official-release.json tools/installer/official-release-stable.json "$RUNNER_TEMP/release"
       - name: No key material in the release output
@@ -177,6 +181,8 @@ jobs:
       - name: Look for a stable release
         id: stable
         run: |
+          FP_STABLE_SERIAL=$(bash tools/distribution/check-served.sh serial stable)
+          export FP_STABLE_SERIAL
           bash tools/distribution/release.sh last-stable ghcr.io/fuzzypeanut tools/installer/official-release-stable.json \
             "$RUNNER_TEMP/last-stable"
           [[ ! -f "$RUNNER_TEMP/last-stable/suite.json" ]] || echo 'exists=true' >>"$GITHUB_OUTPUT"
@@ -198,6 +204,8 @@ jobs:
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/keys
         run: |
+          FP_STABLE_SERIAL=$(bash tools/distribution/check-served.sh serial stable)
+          export FP_STABLE_SERIAL
           bash tools/distribution/release.sh resign ghcr.io/fuzzypeanut "$(date -u +%s)" \
             tools/installer/official-release-stable.json "$RUNNER_TEMP/release"
       - name: Remove the index key and the credential
@@ -233,6 +241,8 @@ jobs:
           VERSION: ${{ inputs.version }}
           REASON: ${{ inputs.revoke }}
         run: |
+          FP_STABLE_SERIAL=$(bash tools/distribution/check-served.sh serial stable)
+          export FP_STABLE_SERIAL
           bash tools/distribution/release.sh revoke ghcr.io/fuzzypeanut "$(date -u +%s)" \
             tools/installer/official-release-stable.json "$RUNNER_TEMP/release" "$VERSION" "$REASON"
       - name: Remove the index key and the credential

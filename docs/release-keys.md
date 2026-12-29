@@ -26,12 +26,22 @@ Every publication, promotion and Pages deployment first verifies what is already
 
 ```bash
 channel=dev file=tools/installer/official-release.json                # or: channel=stable file=tools/installer/official-release-stable.json
-curl -fsS "https://fuzzypeanut.github.io/fuzzypeanut/$channel/suite.json" -o last-suite.json
-keys previous "$file" last-suite.json
-rm last-suite.json
+for name in suite index; do curl -fsS "https://fuzzypeanut.github.io/fuzzypeanut/$channel/$name.json" -o "last-$name.json"; done
+keys previous "$file" last-suite.json last-index.json
+rm last-suite.json last-index.json
 ```
 
-This writes the digest of that `suite.json` to `previousSuite`. Exactly that release is then still read, with the keys in its own installer bundle, whose digest `suite.json` holds. Nothing else that the old key signs is accepted. Without the entry, or if another release was published in between, every command stops and says so; it never goes on without the earlier revocations. So merge nothing else until the first release with the new key is served. Later releases do not need the entry any more; the next key change replaces it.
+This writes the digests of the two files to `previousSuite` and `previousIndex`. Exactly that release with that index is then still read, with the keys in its own installer bundle, whose digest `suite.json` holds. Nothing else that an old key signs is accepted, also not a new index for the same release, which could leave out the revocations. Without the entry, or if anything was published in between, every command stops and says so; it never goes on without the earlier revocations.
+
+- **Merge nothing else until the first release with the new key is served.** If the weekly signing (Monday) runs before your pull request merges, the index is a new one: run the commands above again in the same pull request.
+- **Remove the entry once the first release with the new key is served**, in a small pull request:
+
+  ```bash
+  jq 'del(.previousSuite, .previousIndex)' "$file" >new.json && mv new.json "$file"
+  ```
+
+  Until then the old release can still be read. The commands also compare the stable release in the registry with the one that the site serves, and refuse an older index, so that nobody who can only write to the registry can bring the old release back.
+- After a change of a development key, only a development release made with the new key can become a stable one.
 
 The public parts of the development keys are committed in `tools/installer/official-release.json`. `publisher` is the key releases are signed with, and `overlapPublishers` lists further keys that installations trust during a rotation. Releases carry that file in their installer, so a release changes what installations trust only when they install or update to it.
 
@@ -147,6 +157,10 @@ gh workflow run stable.yml --ref main -f version=X.Y.Z -f revoke='Why, in one li
 ```
 
 Then approve `stable` under **Review deployments**. The run signs the stable index again, with the index key alone, and marks the seven packages of `X.Y.Z` revoked (`release.sh revoke`). A Registry refuses to fetch them from then on, with `VERSION_REVOKED`, and so does `install.sh` of that release. Applications that already run are not stopped. A package that the current stable release still uses is kept, unless `X.Y.Z` is the current one. **This cannot be taken back**, and until a higher version is promoted, nobody can install stable.
+
+The same candidate cannot replace the release: its applications have the versions that are now revoked, and a promotion of them is refused before anything is signed. Raise the base versions of the applications, let a new development release be made and tested, and promote that one.
+
+This works for every release whose publisher key is still trusted and whose index was signed with the current index key. If its publisher key was withdrawn, the first release after that has marked its versions revoked already. After a change of the index key alone, withdraw the publisher key that signed the release.
 
 ## The release update
 

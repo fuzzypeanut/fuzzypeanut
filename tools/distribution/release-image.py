@@ -133,8 +133,9 @@ def reindex(path, serial, days):
 def revoked(path, previous, trust):
     """Prints the unsigned index PATH with the revoked versions of the previous release's verified tree PREVIOUS
     carried forward (R-11): every version it already marked revoked, and every version whose signed manifest names a
-    publisher key TRUST, the committed trust, no longer holds active. A version PATH lists itself is never replaced,
-    and a plugin keeps at most 32 versions, its newest revoked ones."""
+    publisher key TRUST, the committed trust, no longer holds active. A release that lists such a version as its own is
+    refused: a revocation is final, and only a higher version replaces it. A plugin keeps at most 32 versions, its
+    newest revoked ones."""
     document = json.loads(Path(path).read_text())
     active = {key_id for key_id, key in json.loads(Path(trust).read_text()).items() if key["status"] == "active"}
     plugins = {plugin["id"]: plugin for plugin in document["plugins"]}
@@ -146,9 +147,13 @@ def revoked(path, previous, trust):
                 version = {**version, "revoked": True, "revokedReason": "signed by a withdrawn publisher key"}
             target = plugins.setdefault(plugin["id"], {"id": plugin["id"], "publisher": plugin["publisher"],
                                                       "name": plugin["name"], "versions": []})
-            if version["version"] not in {listed["version"] for listed in target["versions"]}:
+            listed = next((entry for entry in target["versions"] if entry["version"] == version["version"]), None)
+            if listed is None:
                 target["versions"].append(version)
                 print(f"revoked {plugin['id']} {version['version']}", file=sys.stderr)
+            elif not listed["revoked"]:
+                raise SystemExit(f"{plugin['id']} {version['version']} was revoked ({version['revokedReason']}). "
+                                 "A new release needs a higher version of it")
     print_index(document, plugins)
 
 
