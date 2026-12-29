@@ -146,6 +146,11 @@ fi
 old=$(git rev-parse --short=12 "$base")
 new=$(git -C "$current" rev-parse --short=12 HEAD)
 [[ "$old" != "$new" ]] || { echo 'The base revision is this checkout; there is nothing to upgrade.' >&2; exit 2; }
+if [[ -n "$rebaseline" ]]; then
+    printf 'UPGRADE PATH rebaselined: from this checkout %s to release bumps on top of it %s\n' "$old" "$new"
+else
+    printf 'UPGRADE PATH from the base revision %s to this checkout %s\n' "$old" "$new"
+fi | tee -a "$results"
 git worktree add --detach "$earlier" "$base" >/dev/null
 
 # PRD 0055 R-2: an update never approves a newly declared input by itself, and refuses an approval of anything else.
