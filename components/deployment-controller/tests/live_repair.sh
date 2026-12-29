@@ -10,18 +10,7 @@ execution_state() {
 }
 activated_installs() { repair_sql -c "SELECT count(*) FROM registry_runtime_activation WHERE request_id='$operation'"; }
 
-# Stops the activator in the middle of whatever it does.
-activator_task() {
-    local sandbox
-    sandbox=$(docker exec "$node" crictl pods --name '^native-activator$' --namespace fuzzypeanut-system -q)
-    docker exec "$node" crictl ps --pod "$sandbox" -q
-}
-activator() { # pause | resume
-    if [[ "$native_target" == kubernetes ]]; then
-        docker exec "$node" ctr -n k8s.io tasks "$1" "$(activator_task)"
-    elif [[ "$1" == pause ]]; then docker pause "$project-native-activator" >/dev/null
-    else docker unpause "$project-native-activator" >/dev/null; fi
-}
+activator() { native_watcher "$1" native-activator fuzzypeanut-system; } # pause | resume
 
 # What identifies the workload that runs now, empty if none does.
 workload_instance() {

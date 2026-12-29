@@ -134,6 +134,15 @@ native_install_browser() {
         -v "$PWD/tools/installer/tests/withhold-errors.mjs:/withhold-errors.mjs:ro" -e NODE_OPTIONS=--import=/withhold-errors.mjs \
         --entrypoint node "${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:prd0004-native-install}" browser_install.mjs "$1"
 }
+# Stops one of the two watchers in the middle of whatever it does, and lets it go on.
+native_watcher() { # pause | resume NAME NAMESPACE
+    local sandbox
+    if [[ "$native_target" == kubernetes ]]; then
+        sandbox=$(docker exec "$node" crictl pods --name "^$2$" --namespace "$3" -q)
+        docker exec "$node" ctr -n k8s.io tasks "$1" "$(docker exec "$node" crictl ps --pod "$sandbox" -q)"
+    elif [[ "$1" == pause ]]; then docker pause "$project-$2" >/dev/null
+    else docker unpause "$project-$2" >/dev/null; fi
+}
 start_native_watch() {
     profile=connected
     if [[ "$native_target" == kubernetes ]]; then
@@ -298,8 +307,8 @@ if [[ "$native_watch" == 1 ]]; then
         echo "PASS unattended $native_target applied browser-approved upgrade, rollback and re-enablement"
     fi
     if [[ "$enrollment" == 1 ]]; then missing_workload_comes_back; fi
-    # The Registry is away: the reconciler leaves the workload and its keys alone. The approval is withdrawn meanwhile, in
-    # the database that the Shell writes to. Once the Registry is back it denies the fence, and both are removed.
+    # The approval is withdrawn while the reconciler stands still, and then the Registry is away: the reconciler leaves the
+    # workload and its keys alone. Once the Registry is back it denies the fence, and both are removed.
     local_workload() {
         if [[ "$native_target" == kubernetes ]]; then
             kube -n fp-workloads get deployment "fp-$workload_hash" -o jsonpath='{.metadata.uid} {.metadata.deletionTimestamp}'
@@ -311,13 +320,15 @@ if [[ "$native_watch" == 1 ]]; then
     }
     kept=$(local_workload)
     test -n "$kept"
-    refusals=$(reconciler_logs | grep -c HANDOFF_UNAVAILABLE || true)
+    native_watcher pause native-reconciler fp-control
+    native_install_browser disable
     docker pause "$project-registry" >/dev/null
     if [[ "$native_target" == kubernetes ]]; then
         if kubernetes_reconcile registry-away >"$root/away" 2>&1; then cat "$root/away"; exit 1; fi
     elif controller_run reconcile-connected >"$root/away" 2>&1; then cat "$root/away"; exit 1; fi
     grep -x HANDOFF_UNAVAILABLE "$root/away"
-    native_install_browser disable
+    refusals=$(reconciler_logs | grep -c HANDOFF_UNAVAILABLE || true)
+    native_watcher resume native-reconciler fp-control
     for _ in $(seq 1 60); do
         (( $(reconciler_logs | grep -c HANDOFF_UNAVAILABLE || true) < refusals + 3 )) || break
         sleep 1
