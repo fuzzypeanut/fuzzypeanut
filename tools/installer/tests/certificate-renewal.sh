@@ -18,24 +18,33 @@ for path in (CA, WORKLOAD_CA, *leaves()):
     print(path.relative_to(root), openssl("x509", "-in", path, "-noout", "-serial").decode().strip())
 FILES
 }
-# served_certificate NAME CONTAINER PORT PROTOCOL VALID: the serial number of the certificate served there, which the
-# installation CA must verify for VALID more days. Without CONTAINER, PORT is one of this host. The host has no address
-# on the network of most services, so the client joins the network of CONTAINER.
+# served_certificate NAME VALID: the serial number of the certificate that openssl s_client received (its output is the
+# input), which the installation CA must verify for VALID more days.
 served_certificate() {
-    local chain="$work/served.pem" starttls=() client=()
-    [[ "$4" != postgres ]] || starttls=(-starttls postgres)
-    [[ -z "$2" ]] || client=(docker run --rm --network "container:$2" "$(sed -n 's/^python_image=//p' "$suite")")
-    # A server that wants a client certificate ends the connection after it has shown its own.
-    "${client[@]}" timeout 20 openssl s_client -connect "127.0.0.1:$3" "${starttls[@]}" -showcerts </dev/null 2>/dev/null |
-        sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' >"$chain" || true
+    local chain="$work/served.pem"
+    sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' >"$chain"
     [[ -s "$chain" ]] || return 1
-    openssl verify -attime $(($(date +%s) + $5 * 86400)) -CAfile "$FP_HOME/runtime/development-ca.crt" \
-        -untrusted "$chain" "$chain" >/dev/null || { echo "$1 serves a certificate that the CA does not verify for $5 more days" >&2; exit 1; }
+    openssl verify -attime $(($(date +%s) + $2 * 86400)) -CAfile "$FP_HOME/runtime/development-ca.crt" \
+        -untrusted "$chain" "$chain" >/dev/null || { echo "$1 serves a certificate that the CA does not verify for $2 more days" >&2; exit 1; }
     printf '%s %s\n' "$1" "$(openssl x509 -in "$chain" -noout -serial)"
+}
+# container_certificate ID ADDRESS...: what the container serves. The host has no address on the network of most
+# services, and the administrative Gateway listens on one of its addresses only, so the client joins the container's
+# network. A server that wants a client certificate ends the connection after it has shown its own.
+container_certificate() {
+    docker run --rm --network "container:$1" "$(sed -n 's/^python_image=//p' "$suite")" sh -c '
+        for address in "$@"; do
+            for port in 8443 8080 7070 5432; do
+                starttls=
+                [ "$port" != 5432 ] || starttls="-starttls postgres"
+                shown=$(timeout 20 openssl s_client -connect "$address:$port" $starttls -showcerts </dev/null 2>/dev/null)
+                case "$shown" in *"BEGIN CERTIFICATE"*) echo "$shown"; exit ;; esac
+            done
+        done' sh "${@:2}" </dev/null
 }
 # served_certificates VALID: what every platform service and application serves.
 served_certificates() {
-    local name address container port protocol tunnel
+    local name addresses container port starttls tunnel
     if [[ ${FP_TARGET:-compose} == helm ]]; then
         local space
         for space in fuzzypeanut-system fp-workloads; do
@@ -49,10 +58,11 @@ served_certificates() {
                 kubectl -n "$space" port-forward --address 127.0.0.1 "service/$name" ":$port" >"$work/tunnel" 2>&1 </dev/null &
                 tunnel=$!
                 for _ in $(seq 1 200); do grep -q '^Forwarding from' "$work/tunnel" && break; sleep 0.1; done
-                address=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\) .*/\1/p' "$work/tunnel")
-                protocol=tls
-                [[ "$port" != 5432 ]] || protocol=postgres
-                served_certificate "$name" "" "$address" "$protocol" "$1" ||
+                starttls=()
+                [[ "$port" != 5432 ]] || starttls=(-starttls postgres)
+                port=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\) .*/\1/p' "$work/tunnel")
+                served_certificate "$name" "$1" < <(timeout 20 openssl s_client -connect "127.0.0.1:$port" "${starttls[@]}" \
+                    -showcerts </dev/null 2>/dev/null) ||
                     { echo "$name serves no certificate" >&2; cat "$work/tunnel" >&2; exit 1; }
                 # It can end by itself when the server closes the connection.
                 kill "$tunnel" 2>/dev/null || true
@@ -64,13 +74,11 @@ served_certificates() {
     # A service without a listener (the controllers) is skipped; certificate_renewal checks that the others are there.
     { docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.oneoff=False
       docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"; } |
-        xargs docker inspect | jq -r '.[] | "\(.Config.Labels["com.docker.compose.service"] // .Name[1:]) \(.Id)"' |
-        while read -r name container; do
-            for port in 8443 8080 7070 5432; do
-                protocol=tls
-                [[ "$port" != 5432 ]] || protocol=postgres
-                if served_certificate "$name" "$container" "$port" "$protocol" "$1"; then break; fi
-            done
+        xargs docker inspect | jq -r '.[] | (.Config.Labels["com.docker.compose.service"] // .Name[1:]) as $name | .Id as $id |
+            [.NetworkSettings.Networks[].IPAddress | select(. != "")] | "\($name) \($id) \(join(" "))"' |
+        while read -r name container addresses; do
+            # shellcheck disable=SC2086
+            served_certificate "$name" "$1" < <(container_certificate "$container" $addresses) || true
         done
 }
 # all_renewed BEFORE AFTER: the same names, each with another serial number.
