@@ -1,6 +1,6 @@
 # PRD 0066 — Server, organization and personal settings
 
-Status: **Implemented except for one timing test in Mail (S-10); the refusal of S-2 waits for its first hosted installation (2026-12-29).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
+Status: **Implemented; the refusal of S-2 waits for its first hosted installation (2026-12-29).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
 
 ## Decision
 
@@ -125,12 +125,12 @@ State on 2026-12-29, with the applications at the commits that [compat/suite.jso
 
 **Met:** S-1, S-3 to S-8 and S-11 to S-15. **Met as proposed:** S-9, which waits for the owner's confirmation ([owner checklist](../../docs/owner-checklist.md#open-questions)).
 
-**Open:** S-2 until the seven pinned applications have been installed with the refusal in hosted CI, and S-10 for Mail.
+**Open:** S-2 until the seven pinned applications have been installed with the refusal in hosted CI.
 
 | ID | Done | Open |
 | --- | --- | --- |
 | S-1 | Schema, conformance fixtures and Registry tests. All seven applications declare their settings | None |
-| S-2 | The Registry refuses a new package without a declaration with `SETTINGS_DECLARATION_REQUIRED`: upload, command line, review and fetch from a source, `fp.sh preflight` and `fp plugin validate`. One admitted earlier keeps its whole life cycle. The seven pinned applications and the three templates declare their settings; `fp-auth` is not a Registry package | A hosted `clean-install` and `helm` with the refusal |
+| S-2 | The Registry refuses a new package without a declaration with `SETTINGS_DECLARATION_REQUIRED`: upload, command line, review and fetch from a source, `fp.sh preflight` and `fp plugin validate`. One admitted earlier keeps its whole life cycle and can be reinstalled from its source with the same digest. The seven pinned applications and the three templates declare their settings; `fp-auth` is not a Registry package | A hosted `clean-install` and `helm` with the refusal |
 | S-3 | Contract, fixtures and generated SDK types. Calendar, Contacts, Files, Mail and the three Office editors check their answers against the contract. Application configuration v1 is removed: a new package that uses it is refused with `CONFIGURATION_CONTRACT_WITHDRAWN`, and one admitted earlier keeps running without that route in the Shell. Infrastructure providers use settings v1 at the server and organization levels | None |
 | S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Contacts, Documents, Files and Mail store and enforce all their levels, Mail also while it synchronizes and removes old content, Spreadsheets and Presentations their personal settings. Calendar serves one organization for each deployment and shares the server values through its database | None |
 | S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files, Mail and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | None |
@@ -138,7 +138,7 @@ State on 2026-12-29, with the applications at the commits that [compat/suite.jso
 | S-7 | Sources, locks and limits in the editors | None |
 | S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application. Calendar, Contacts, Files, Mail and the Office editors answer the diagnosis route. Mail declares the only test, the check of a sender | None |
 | S-9 | Audit receipt before disclosure, and the member's own history (*proposed*). The record of a test names the tested setting. Calendar, Contacts, Files and Mail say in their settings that administrators can look. The Office editors have no such screen | The owner's confirmation |
-| S-10 | Core settings and the open personal editor within 5 seconds. Calendar, Contacts, Files and the Office editors time the next request, and Files a running cleanup pass. Mail keeps no copy: it reads the stored levels for each request, synchronization and removal of old content, and its tests see a change in the next one | A Mail test that measures the time, for a request and for a synchronization |
+| S-10 | Core settings and the open personal editor within 5 seconds. Calendar, Contacts, Files and the Office editors time the next request, and Files a running cleanup pass. Mail keeps no copy: it reads the stored levels for each request, synchronization and removal of old content. Its service test ([mail#106](https://github.com/fuzzypeanut/mail/pull/106)) changes the blocked senders at each of the three levels, and requires the next request and the start of the next synchronization within 5 seconds. How long that synchronization then takes at the mail server is measured, not limited | None |
 | S-11 | Gateway and Authorization scoping. Contacts, Documents, Files and Mail keep one account's settings apart in two organizations. Calendar, Spreadsheets and Presentations serve one organization for each deployment, refuse any other, and are tested with two deployments on one database | None |
 | S-12 | Rust, TypeScript and Python SDKs, shared vectors, and an example in all three templates | None |
 | S-13 | One organization, then two, with the inherited values listed first. The installed test creates the second organization with the operator command and compares its preview with the Shell's. It passed in hosted CI on 2026-12-29 ([#306](https://github.com/fuzzypeanut/fuzzypeanut/pull/306), `clean-install`) with the page setup of Documents, whose pinned release declares a server setting | None |
@@ -169,7 +169,7 @@ The pins are in [compat/suite.json](../../compat/suite.json).
 
 - [Personal route schemas](../../contracts/settings/README.md#personal-route-constraints) distinguish a member’s numeric choice from a managed bound and exclude personal locks from snapshots, writes and effective results (S-3, S-7 and S-8).
 
-- The [personal settings refresh](../../contracts/settings/README.md#personal-settings-refresh) updates a clean editor from a separate session and retains the original revision while a member is typing (S-3, S-6, S-7 and S-10). Application and background-worker timing still require separate verification.
+- The [personal settings refresh](../../contracts/settings/README.md#personal-settings-refresh) updates a clean editor from a separate session and retains the original revision while a member is typing (S-3, S-6, S-7 and S-10). The applications time their own requests and background work in their service tests.
 
 ### Personal choices outside current bounds
 
@@ -215,5 +215,5 @@ For S-7 and S-15, a member whose saved number falls outside a tightened range ca
 | S-1, S-2 | The Registry validates declarations and refuses a new package without one. Rust unit test, `components/registry/tests/conformance.py`, `source_install.py` (four ways of admission, and the life cycle of a package admitted earlier), `components/cli/tests` and the source installation in the Shell's browser suite. | All seven signed releases installed together, in the hosted `clean-install` and `helm` jobs. |
 | S-3 to S-5, S-11 | Gateway unit tests, Authorization service conformance, and Compose and Helm settings policy checks cover route permissions and organization isolation. The first installation administrator receives three separate grants. | Verify each application's storage and enforcement. A role name alone confers no access. |
 | S-6 to S-9, S-13, S-14 | Signed Shell browser scenarios cover personal and managed settings, lock propagation, workspace changes, diagnostic recording and paginated member history. Audit service conformance checks ledger access. | Confirm the proposed S-9 scope with the owner before release. The inheritance preview reads saved server values. |
-| S-10 | Applications own the read path for requests and background work, and time it in their service tests. | A measured time in Mail. |
+| S-10 | Applications own the read path for requests and background work, and time it in their service tests. | None. |
 | S-12, S-15 | The SDK qualification job checks shared vectors. Gateway and Shell tests cover inherited limits and locks. | The template examples pass in their own CI. Check them again when the SDKs are released. |

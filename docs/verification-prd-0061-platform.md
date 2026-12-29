@@ -34,9 +34,9 @@ The whole script passed on a clean checkout of `ab1765a5514a` ([output](evidence
 | Open WebDAV transfers after the policy denied the member Files | Last accepted answer after 984 ms; Identity recorded all six |
 | Open WebDAV transfers after `recover-administrator` | Last accepted answer after 872 ms; Identity recorded all six |
 | Last delegated proof issued before the recovery | 3.7 s (proofs live four seconds) |
-| Loss of one replica of each service | 4 of 3,213 reads failed |
+| Loss of one replica of each service | 4 of 3,213 reads failed; the last one 14.7 s after the loss of one admin replica |
 | Loss of PostgreSQL | 9 of 526 reads failed, the last after 4.5 s |
-| Kill and restart of the node | Every Pod ran again after 43 s |
+| Kill and restart of the node | Every Pod ran again after 43 s; 191 of 1,117 reads failed, the last after 39.6 s |
 | PostgreSQL under this load | 92 of 200 connections; at most 1,389 of 1,536 MiB memory |
 
 No acknowledged write was lost or repeated, and no failure was reported as a denial.

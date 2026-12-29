@@ -91,22 +91,37 @@ async fn change_trust(db: &PgPool, expected: i64, replacement: Value, resume_ini
     Ok(json!({"trustGeneration":next}))
 }
 
-/// Used for admission and again for every change to an admitted package, so a rule for new packages only (S-2 and S-3 of
-/// PRD 0066, `check_settings`) belongs in the admission routes and not here.
+/// The rules for new packages only (PRD 0066 S-2 and S-3). A package that was admitted before with the same digest may
+/// be admitted again, for example when it is reinstalled from its source. `digest` is that of the verified signature.
+pub(crate) async fn check_new(db: &PgPool, manifest: &Value, digest: &str) -> Result<()> {
+    let Err(code) = crate::manifest::check_settings(manifest) else { return Ok(()) };
+    // A release has one digest: it is taken, and not by another one.
+    let admitted: bool = sqlx::query_scalar(
+        "SELECT registry_fetch_version_taken($1,$2,'') AND NOT registry_fetch_version_taken($1,$2,$3)")
+        .bind(manifest["id"].as_str()).bind(release(manifest)?).bind(digest).fetch_one(db).await.map_err(unavailable)?;
+    if admitted { Ok(()) } else { Err(code) }
+}
+
+fn release(manifest: &Value) -> Result<String> {
+    let mut release = semver::Version::parse(manifest["version"].as_str().ok_or("INVALID_MANIFEST")?)
+        .map_err(|_| "INVALID_VERSION")?;
+    release.build = semver::BuildMetadata::EMPTY;
+    Ok(release.to_string())
+}
+
+/// Used for admission and again for every change to an admitted package, so a rule for new packages only
+/// (`check_new`) belongs in the admission routes and not here.
 pub(crate) fn verify_stage(manifest: &Value, trust: Value, blobs: &str, arch: &str) -> Result<(String,String,Value)> {
     let digest = signature::verify(manifest.clone(), trust)?;
     version::check_sdks(manifest)?;
     let workloads = tokio::task::block_in_place(|| artifact::verify(manifest, Path::new(blobs), arch))?;
-    let mut release = semver::Version::parse(manifest["version"].as_str().ok_or("INVALID_MANIFEST")?)
-        .map_err(|_| "INVALID_VERSION")?;
-    release.build = semver::BuildMetadata::EMPTY;
-    Ok((digest,release.to_string(),json!(workloads)))
+    Ok((digest,release(manifest)?,json!(workloads)))
 }
 
 async fn stage(db: &PgPool, manifest: Value, blobs: &str, arch: &str) -> Result<Value> {
-    crate::manifest::check_settings(&manifest)?;
     let (generation, trust): (i64, Value) = sqlx::query_as("SELECT generation,trust FROM registry_authority WHERE singleton")
         .fetch_one(db).await.map_err(unavailable)?;
+    check_new(db, &manifest, &signature::verify(manifest.clone(), trust.clone())?).await?;
     let (digest,version,workloads) = verify_stage(&manifest,trust,blobs,arch)?;
     let plugin = manifest["id"].as_str().ok_or("INVALID_MANIFEST")?;
     let mut tx = db.begin().await.map_err(unavailable)?;
