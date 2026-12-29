@@ -59,7 +59,7 @@ def package(plugin, version, *, database=False, secrets=(), key=None, dependenci
             key_id=KEY_ID, settings=(), configuration=False):
     def mutate(manifest):
         if settings is None:
-            del manifest["settings"]
+            manifest.pop("settings", None)
         else:
             manifest["settings"] = [{"id": f"{plugin}.note", "title": "Note", "description": "A fixture setting.",
                                      "levels": list(levels), "type": "text", "rule": "override"}
