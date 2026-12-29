@@ -66,7 +66,8 @@
   <section aria-label="Retained plugin data">
     <div class="fp-actions"><Button disabled={busy} onclick={load}>Refresh retained data status</Button></div>
     {#if catalog.scopes.length}
-      <Table caption="Retained plugin data eligible for purge" columns={['Plugin','Data scope','Actions']} rows={catalog.scopes}>
+      <Table caption="Retained plugin data eligible for purge" columns={['Plugin','Data scope','Actions']} rows={catalog.scopes}
+        key={item => JSON.stringify([item.plugin,item.uninstall,item.scope])}>
         {#snippet row(item)}
           <th scope="row">{item.plugin}</th>
           <td>{item.scope}</td>
