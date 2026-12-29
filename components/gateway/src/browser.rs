@@ -879,8 +879,9 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
                     _ => "/?auth=link-failed",
                 }
             } else if upstream.status()==StatusCode::GATEWAY_TIMEOUT { "/?auth=provider-slow" }
-            // The adapter asked Identity and got no answer.
-            else if upstream.status()==StatusCode::BAD_GATEWAY { "/?auth=unconfirmed" }
+            // The adapter got no answer from Identity, or this browser did not get the answer to the same return.
+            else if upstream.status()==StatusCode::BAD_GATEWAY
+                || unique_header(upstream.headers(),"x-fp-flow-result")==Some("used") { "/?auth=unconfirmed" }
             else if stepped == Some("conflict") { "/?auth=administrator-conflict" }
             else if stepped == Some("refused") { "/?auth=step-up-required" }
             else if invitation == Some("refused") { "/?auth=invitation-failed" }
@@ -2137,6 +2138,7 @@ mod sign_in_tests {
                 Some("refused") => StatusCode::UNAUTHORIZED.into_response(),
                 Some("no-session") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
                 Some("no-identity") => StatusCode::BAD_GATEWAY.into_response(),
+                Some("again") => (StatusCode::UNAUTHORIZED, [("x-fp-flow-result", "used")]).into_response(),
                 Some("failed") => StatusCode::OK.into_response(),
                 _ => std::future::pending().await,
             }
@@ -2151,8 +2153,9 @@ mod sign_in_tests {
             complete_federation(State(app.clone()), request.body(Body::empty()).unwrap())
         };
         let began = Instant::now();
-        let (slow, too_slow, refused, no_session, no_identity, failed, silent) = tokio::join!(back("slow"),
-            back("too-slow"), back("refused"), back("no-session"), back("no-identity"), back("failed"), back("silent"));
+        let (slow, too_slow, refused, no_session, no_identity, again, failed, silent) = tokio::join!(back("slow"),
+            back("too-slow"), back("refused"), back("no-session"), back("no-identity"), back("again"), back("failed"),
+            back("silent"));
         assert!(began.elapsed() < SIGN_IN_TIMEOUT + std::time::Duration::from_secs(2));
         for (answer, destination, cookies) in [
             (slow, "/", vec![CLEAR_PROVIDER, "__Host-fp_session=fixture"]),
@@ -2160,6 +2163,7 @@ mod sign_in_tests {
             (refused, "/?auth=failed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
             (no_session, "/?auth=failed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
             (no_identity, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (again, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
             (failed, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
             (silent, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
         ] {

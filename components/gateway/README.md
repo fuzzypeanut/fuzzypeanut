@@ -38,7 +38,7 @@ the protected Identity operator path.
 
 A sign-in at `localAuth` (password, recovery code or passkey) has ten seconds. Every other request to it, and every access check, has two.
 
-The return from an external identity provider has ten seconds as well, for the exchange of the code and Identity's answer. It always ends at a page of the Shell. That page says when the provider was too slow, or when no answer came and the result is not known. The start of such a sign-in has two seconds.
+The return from an external identity provider has ten seconds as well, for the exchange of the code and Identity's answer. It ends at a page of the Shell. That page says when the provider was too slow, or when no answer came and the result is not known, also after a reload during the wait. Only a return without its own cookies or with an unusable query gets a bare `403` or `400` instead of a page. The start of such a sign-in has two seconds.
 
 The gateway sends at most 16 of these requests at once to the adapters, as many as one adapter serves, and at most eight from one client address (for IPv6, one network of 64 bits). At most 112 more wait for a place, 16 of them from one address. Further ones are refused at once. A return waits at most five seconds and then has its ten, so it ends after 15 at the latest. A start waits within its two seconds. Who gets no place reads that too many sign-ins are waiting and that nothing was changed, or, at the start, that signing in or changing the account is temporarily unavailable. So one address cannot keep everybody else from signing in while the provider is slow, but two together can. Clients behind one proxy share its eight places.
 
