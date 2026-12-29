@@ -130,6 +130,7 @@ mod tests {
                 let claims = json!({"sub":account.to_string(),"number":number});
                 Ok::<_, StatusCode>(Json(json!({"proof":format!("e30.{}.c2ln", URL_SAFE_NO_PAD.encode(claims.to_string()))})))
             }))
+            .route("/internal/v1/identity/sessions/revoke", post(|| async { StatusCode::NO_CONTENT }))
             .route("/internal/v1/identity/sessions/lookup", post(move |Json(input): Json<Value>| async move {
                 let account = looking.accounts.lock().unwrap().get(input["handle"].as_str().unwrap()).copied();
                 account.map(|account| Json(json!({"actorId":account.to_string()}))).ok_or(StatusCode::UNAUTHORIZED)
@@ -184,7 +185,7 @@ mod tests {
             streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: TEST, local_auth: None, local_provider_id: None,
             federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
             federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
-            session_revocation_key: None, membership_key: None, account_administration_key: None, local_enrollment: false,
+            session_revocation_key: Some(signer()), membership_key: None, account_administration_key: None, local_enrollment: false,
             account_role_administration: false, authentication_policy_administration: false, registry_catalog_key: None,
             registry_uninstall_target: None, registry_package_admission: false, controller_input_key: None }
     }
@@ -408,7 +409,13 @@ mod tests {
         // One whom the Gateway does not know yet waits for a turn.
         assert_eq!(answer(&app, 1, Body::from("small")).await.0, StatusCode::OK);
         for client in flood { client.abort(); }
-        // A refused session is a stranger's again.
+        // A session that ended is a stranger's again.
+        let mut leaving = request(&handle(1), Body::empty());
+        leaving.headers_mut().remove("x-fp-organization");
+        assert!(app.places.account(&handle(1)).is_some());
+        assert_eq!(crate::browser::logout(State(app.clone()), leaving).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(app.places.account(&handle(1)), None);
+        // So is one that was refused.
         world.withdrawn.store(true, Ordering::Release);
         assert_eq!(answer(&app, 0, Body::from("small")).await.0, DENIED);
         assert_eq!(app.places.account(&handle(0)), None);

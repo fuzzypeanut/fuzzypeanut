@@ -90,16 +90,24 @@ been checked. Contacts takes 200 KB for one contact with its photo.
 The shared request slots are 64, at most 32 for each account. Only requests with
 a session or device password that was confirmed in the last 15 minutes take them;
 access is still checked for every request. All other requests share 32 slots of
-their own and wait up to two seconds for one. Open answers, such as downloads,
+their own and wait up to two seconds for one. Signing out ends that. Open answers, such as downloads,
 have 128 slots, at most 32 for each account and 96 for each organization. A
 request waits up to a second for one before it gets `503`.
 
 The gateway keeps up to 1,024 connections of members, at most 32 for each account,
-and 256 others. When there are more others, the address with the most of them loses
-its oldest one. An IPv6 address counts as its /64 network. Clients behind one
-address, such as a proxy or NAT, share its part until they have signed in. HTTP/1
-gives the head of a request 30 seconds and 32 KiB. HTTP/2 allows 16 KiB for it,
-64 requests at once and 512 KiB that no request has read yet.
+and 256 others. When there are more others, one gives way: first one that is idle,
+then one without a request, and among equals the oldest. An address with more than
+16 of them loses its own before any other address does. An IPv6 address counts as
+its /64 network. Clients behind one address, such as a proxy or NAT, share its part
+until they have signed in.
+
+The head of a request has at most 64 fields. HTTP/1 gives it 30 seconds and 32 KiB.
+HTTP/2 allows 8 KiB for it, 16 requests at once and 512 KiB that no request has
+read yet. A connection without a confirmed member runs four requests at once. Up to
+256 more wait on all such connections together, for at most two seconds, and up to
+512 requests wait for the 32 slots above. More get `503`. When a request finds no
+slot, the log says `Gateway refused a request: all of its places are taken`, at most
+once a second.
 
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for

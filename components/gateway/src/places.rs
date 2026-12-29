@@ -9,6 +9,8 @@ const KNOWN: usize = 8192;
 const MEMBERS: Limits = Limits { all: 64, organization: 64, account: 32, device: 0 };
 /// They wait for a place, first come first served, and keep it only while the services are asked who they are.
 pub(crate) const STRANGERS: usize = 32;
+/// How many of them wait. More are refused at once.
+const WAITING: usize = 512;
 
 type Digest = [u8; 32];
 
@@ -16,6 +18,16 @@ pub(crate) struct Places {
     known: Mutex<BTreeMap<Digest, (Uuid, Instant)>>,
     members: Streams,
     strangers: Arc<Semaphore>,
+    waiting: Semaphore,
+}
+
+/// The answer to a refused request is the same 503 as for a failed service, so the log tells them apart.
+pub(crate) fn refused() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let Ok(mut last) = LAST.lock() else { return };
+    if last.is_some_and(|last| last.elapsed() < Duration::from_secs(1)) { return; }
+    *last = Some(Instant::now());
+    eprintln!("Gateway refused a request: all of its places are taken");
 }
 
 fn key(secret: &str) -> Digest {
@@ -31,7 +43,8 @@ pub(crate) fn device(id: Uuid, password: &str) -> String { format!("{id}:{passwo
 
 impl Places {
     pub(crate) fn new() -> Self {
-        Self { known: Mutex::default(), members: Streams::new(MEMBERS), strangers: Arc::new(Semaphore::new(STRANGERS)) }
+        Self { known: Mutex::default(), members: Streams::new(MEMBERS), strangers: Arc::new(Semaphore::new(STRANGERS)),
+            waiting: Semaphore::new(WAITING) }
     }
 
     /// Remembers what the services just said about SECRET: the account it belongs to, or that it was refused.
@@ -53,8 +66,11 @@ impl Places {
 
     pub(crate) async fn open(&self, secret: &str) -> Result<Vec<OwnedSemaphorePermit>> {
         if let Some(account) = self.account(secret) { return self.members.wait(account, "").await; }
-        let place = timeout(CHECK_TIMEOUT, self.strangers.clone().acquire_owned()).await;
-        Ok(vec![place.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?])
+        let place = match self.waiting.try_acquire() {
+            Ok(_waiting) => timeout(CHECK_TIMEOUT, self.strangers.clone().acquire_owned()).await.ok().and_then(|place| place.ok()),
+            Err(_) => None,
+        };
+        place.map(|place| vec![place]).ok_or_else(|| { refused(); UNAVAILABLE })
     }
 
     /// Keeps the connection of a known member when there are too many others.

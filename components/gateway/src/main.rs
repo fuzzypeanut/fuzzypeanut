@@ -697,7 +697,7 @@ impl Streams {
 
     fn open(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
         self.shares(device, account, organization)?.into_iter()
-            .map(|slots| slots.try_acquire_owned().map_err(|_| UNAVAILABLE)).collect()
+            .map(|slots| slots.try_acquire_owned().map_err(|_| { places::refused(); UNAVAILABLE })).collect()
     }
 
     /// For requests that are over soon, such as many small ones of one page.
@@ -707,7 +707,7 @@ impl Streams {
             let mut permits = Vec::with_capacity(shares.len());
             for slots in shares { permits.push(slots.acquire_owned().await.map_err(|_| UNAVAILABLE)?); }
             Ok(permits)
-        }).await.map_err(|_| UNAVAILABLE)?
+        }).await.map_err(|_| { places::refused(); UNAVAILABLE })?
     }
 }
 
@@ -1145,7 +1145,8 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/finish", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
-        .fallback(proxy).layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app);
+        .fallback(proxy).layer(axum::middleware::from_fn(connection::bounded))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app);
     let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::default()));
     connection::limit(server.http_builder(), connection::HEAD_TIME);
     server.serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)

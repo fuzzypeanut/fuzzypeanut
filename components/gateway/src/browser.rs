@@ -162,7 +162,9 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
         }
     }
     let limit = if signs_in(parts.uri.path()) { SIGN_IN_TIMEOUT } else { CHECK_TIMEOUT };
-    provider_reply(outbound, limit).await
+    let reply = provider_reply(outbound, limit).await?;
+    if parts.uri.path().ends_with("/logout") && let Some(handle) = session(&parts.headers) { app.places.note(&handle, None); }
+    Ok(reply)
 }
 
 async fn provider_reply(outbound: reqwest::RequestBuilder, limit: std::time::Duration) -> Result<Response> {
@@ -949,6 +951,7 @@ pub async fn logout(State(app): State<Arc<App>>, request: Request) -> Result<Res
             .post(authority.url("/internal/v1/identity/sessions/revoke", None)).bearer_auth(proof)
             .json(&json!({"handle":handle})).send()).await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
         if response.status() != StatusCode::NO_CONTENT { return Err(UNAVAILABLE); }
+        app.places.note(&handle, None);
     } else if request.headers().get_all(header::COOKIE).iter().any(|value| {
         value.to_str().is_ok_and(|value| value.split(';').any(|cookie|
             cookie.trim_start().starts_with("__Host-fp_session=")))
