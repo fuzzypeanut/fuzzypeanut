@@ -192,7 +192,7 @@ inputs() {
 }
 leftovers() {
     [[ -z "$(migrations -aq)" ]] || fail 'a migration container remains'
-    if inputs | grep -q '^fp-migrate-'; then fail 'a migration credential directory remains'; fi
+    if inputs | grep '^fp-migrate-' >/dev/null; then fail 'a migration credential directory remains'; fi
 }
 # FILE STEP STATE: the controller reported STEP in STATE. Its JSON objects have sorted keys; other lines are skipped.
 reported() {
@@ -287,7 +287,7 @@ refused_input() {
     local output
     if output=$(input_key=${3:-} controller provision-snapshot compose <"$2" 2>&1); then fail "$1 was accepted"; fi
     grep -q '"code":"INPUT_REQUIRED","state":"failed","step":"generated-secrets"' <<<"$output" || fail "$1: $output"
-    if inputs | grep -qx "$admin_scope" && token >/dev/null 2>&1; then fail "$1 wrote a secret"; fi
+    if inputs | grep -x "$admin_scope" >/dev/null && token >/dev/null 2>&1; then fail "$1 wrote a secret"; fi
 }
 tampered=$(standard ciphertext | sed 's/^..../AAAA/')
 administrator_snapshot "$tampered" >"$root/work/tampered.json"
@@ -392,7 +392,7 @@ if controller drop-provisioned "$plugin" fp_identity >/dev/null 2>&1; then fail 
 controller drop-provisioned "$plugin" "$db" >/dev/null
 controller drop-provisioned "$plugin" "$db" >/dev/null
 [[ "$(objects "$db")" == "0|0" ]] || fail 'drop left objects'
-if inputs | grep -qx "fp-database-${db#fp_a}"; then fail 'drop left the stored runtime password'; fi
+if inputs | grep -x "fp-database-${db#fp_a}" >/dev/null; then fail 'drop left the stored runtime password'; fi
 admin postgres -c "CREATE ROLE ${db}_m" -c "CREATE DATABASE $db OWNER ${db}_m" >/dev/null
 if controller drop-provisioned "$plugin" "$db" >/dev/null 2>&1; then fail 'dropped a database the provisioner did not create'; fi
 if provision "$plugin" req-5 fence-5 "$fast" >/dev/null 2>&1; then fail 'adopted a foreign database'; fi

@@ -96,11 +96,11 @@ rebaseline=
 if [[ "$base" == providers ]]; then
     rebaseline='PRD 0043: from this checkout to Contacts and Files release bumps, not from an earlier revision'
     printf 'REBASELINED upgrading from this checkout to Contacts and Files release bumps on top of it (PRD 0043)\n' | tee -a "$results"
-elif ! git show "$base:$suite" | grep -q '^source_applications()'; then
+elif ! git show "$base:$suite" | grep '^source_applications()' >/dev/null; then
     rebaseline='decision Q8: from this checkout, not from the base revision'
     printf 'REBASELINED %s predates installing the applications from the local source (PRD 0031, decision Q8); upgrading from this checkout to Contacts and Files release bumps on top of it instead\n' \
         "$(git rev-parse --short=12 "$base")" | tee -a "$results"
-elif git show "$base:$suite" | grep -q 'plugin="org\.example\.\$1"'; then
+elif git show "$base:$suite" | grep 'plugin="org\.example\.\$1"' >/dev/null; then
     # PRD 0040 R-12: install the base revision's org.example applications and prove that update refuses them.
     old=$(git rev-parse --short=12 "$base")
     git worktree add --detach "$earlier" "$base" >/dev/null
@@ -146,6 +146,11 @@ fi
 old=$(git rev-parse --short=12 "$base")
 new=$(git -C "$current" rev-parse --short=12 HEAD)
 [[ "$old" != "$new" ]] || { echo 'The base revision is this checkout; there is nothing to upgrade.' >&2; exit 2; }
+if [[ -n "$rebaseline" ]]; then
+    printf 'UPGRADE PATH rebaselined: from this checkout %s to release bumps on top of it %s\n' "$old" "$new"
+else
+    printf 'UPGRADE PATH from the base revision %s to this checkout %s\n' "$old" "$new"
+fi | tee -a "$results"
 git worktree add --detach "$earlier" "$base" >/dev/null
 
 # PRD 0055 R-2: an update never approves a newly declared input by itself, and refuses an approval of anything else.
@@ -287,7 +292,7 @@ if [[ "$current" == "$target" ]]; then
     check_provider_update "$evidence/update.out" "$consumer_digests"
     pass 'provider bumps replaced Contacts and Files and all four required consumers, retained their data and left unrelated apps alone'
 fi
-bash "$suite" update | grep -q 'Already up to date'
+bash "$suite" update | grep 'Already up to date' >/dev/null
 pass 'rerunning update on an updated installation changed nothing'
 seed "$current"
 

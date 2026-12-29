@@ -103,7 +103,7 @@ install_mail() {
     dc restart identity authorization app
     dc exec -T controller /usr/local/bin/fp-deployment-controller reconcile-connected compose "$mail_org" "$request" "$fence"
     key=$(od -An -tx1 "$FP_SECRETS_DIR/application-inputs/$scope/secret.mail-credential-key" | tr -d ' \n')
-    if dc logs --no-color controller activator 2>&1 | grep -q "$key"; then echo 'Mail key appeared in controller logs.' >&2; return 1; fi
+    if dc logs --no-color controller activator 2>&1 | grep "$key" >/dev/null; then echo 'Mail key appeared in controller logs.' >&2; return 1; fi
     for attempt in $(seq 1 30); do
         if dc exec -T activator /usr/local/bin/fp-deployment-controller activate-connected compose "$mail_org" "$request" "$fence"; then
             printf '%s\n%s\n%s\n' "$fence" "$host" "$request" >"$FP_SECRETS_DIR/mail-native-workload"

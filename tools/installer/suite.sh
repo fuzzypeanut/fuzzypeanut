@@ -5,6 +5,7 @@
 #            | restore DIRECTORY --replace-data [--ignore-revocations]
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
 #            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
+#            | grant-administration APPLICATION
 #            | update [--approve-input PLUGIN:egress|secret:NAME ...]
 #            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
 #
@@ -502,7 +503,7 @@ databases() {
 }
 
 # One-time platform enrollment: workload keys, the native credential provider, the first administrator account,
-# its one-time invitation, the organization policy and the Registry's controller keys.
+# its one-time invitation and the Registry's controller keys.
 bootstrap() {
     say 'Admitting platform keys and creating the first administrator invitation'
     local key actor
@@ -535,12 +536,6 @@ bootstrap() {
         operator_file "$FP_SECRETS_DIR/credentials/enrollment-invitation" identity identity \
             operator installer bootstrap-enrollment "$actor" "$FP_IDENTITY" /enrollment/invitation >/dev/null
         mark enrollment
-    fi
-    if ! done_stage policy; then
-        configure policy "$FP_ORGANIZATION" "$actor" members
-        operator authorization authorization install-policy installer "$FP_ORGANIZATION" 0 /bootstrap/policy.json \
-            "${FP_ORGANIZATION_NAME:-Household}" >/dev/null
-        mark policy
     fi
     if ! done_stage registry-keys; then
         for key in owner-app owner-admin; do
@@ -829,17 +824,62 @@ follow_workloads() {
 # including a re-enable, upgrade or rollback in the Administrative Shell.
 directory() {
     done_stage directory && return
-    configure directory "$FP_ORGANIZATION" members contacts calendar mail files documents spreadsheets presentations
+    configure directory "$FP_ORGANIZATION" members "$source_name" contacts calendar mail files documents spreadsheets presentations
     platform_restart identity authorization
     platform_ready
     ensure_applications
     mark directory
 }
 
+# The policy of a new organization. The signed packages say which permissions are for the members and which only for the
+# administrator, so it follows the source. The first restart of Authorization, in directory, loads the ceiling with them.
+organization_policy() {
+    done_stage policy && return
+    configure policy "$FP_ORGANIZATION" "$(cat "$state/administrator")" members "$source_name"
+    # An installation that stopped before mark, below, already has this policy.
+    with_policy installed || operator authorization authorization install-policy installer "$FP_ORGANIZATION" 0 \
+        /bootstrap/policy.json "${FP_ORGANIZATION_NAME:-Household}" >/dev/null ||
+        fail "The organization's first policy could not be saved, for the reason above. After \"policy revision conflict\", an interrupted installation from another checkout already saved a different one: continue with install from that checkout."
+    mark policy
+}
+
+# A configure.py command with the organization's current policy on its standard input: nothing, if it has none.
+with_policy() {
+    query_registry "SELECT jsonb_build_object('revision',revision,'policy',snapshot) FROM organization_policy
+        WHERE organization_id='$FP_ORGANIZATION'" fp_authorization |
+        docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" \
+            -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
+}
+administration() { with_policy administration "$FP_ORGANIZATION" "$(cat "$state/administrator")" "$source_name" "$@"; }
+# After an update: names the permissions that this organization never admitted. Whether the operator left one out on
+# purpose cannot be known, so the update gives them to nobody.
+administration_notice() {
+    local missing kind app permission route installs
+    missing=$(administration) && installs=$(installed_workloads) || return 0
+    while read -r kind app permission route; do
+        [[ -n "$kind" ]] && grep -q " org\.fuzzypeanut\.$app\$" <<<"$installs" || continue
+        if [[ "$kind" == optional ]]; then
+            printf '%s has administrative functions that nobody in this organization may use. The update changed no access. To give them to the first administrator, run:\n\n  bash %s/suite.sh grant-administration %s\n\n' \
+                "${app^}" "$checkout/$installer" "$app"
+        else
+            printf '%s needs the permission %s for its route %s, which nobody in this organization has. The update changed no access, so members are refused there. INSTALL.md, section 7, says how to give it to them.\n\n' \
+                "${app^}" "$permission" "$route"
+        fi
+    done <<<"$missing"
+}
+grant_administration() {
+    local app=$1 revision
+    revision=$(administration "$app") || exit 1
+    operator authorization authorization install-policy installer "$FP_ORGANIZATION" "$revision" /bootstrap/policy.json >/dev/null ||
+        fail 'The policy could not be saved, for the reason above. After "policy revision conflict", somebody else changed it at the same time: run the command again.'
+    echo "The first administrator may now use the administrative functions of $app. Nobody else's access changed."
+}
+
 source_applications() {
     secure_packages
     if [[ "$fp_source" == release ]]; then release_py source "$(id -u)" "$(architecture)"; else publish; fi
     secure_sources
+    organization_policy
     configure_source
     say "Installing applications from the $source_name source (providers first)"
     local app
@@ -1189,10 +1229,10 @@ stop_dump() {
 load_database() {
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
 }
-# The answer of the Registry's database to the read-only query SQL.
+# query_registry SQL [DATABASE]: the answer of the Registry's database, or of another service's, to the query SQL.
 query_registry() {
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
-        exec psql -X -v ON_ERROR_STOP=1 -U postgres -d fp_registry -Atc "$1"' sh "$1" </dev/null
+        exec psql -X -v ON_ERROR_STOP=1 -U postgres -d "$2" -Atc "$1"' sh "$1" "${2:-fp_registry}" </dev/null
 }
 # archive_objects DIRECTORY TOLERATED writes the object store the first time, and what changed or was deleted since then
 # the second time: GNU tar keeps what it saw in the snapshot DIRECTORY/.objects. TOLERATED is 1 while services write
@@ -1676,8 +1716,9 @@ restore() {
     restore_cluster "$source"
     database_up
     # A full-cluster dump always re-creates the connected superuser, which fails harmlessly; any other error stops.
+    # The last grep reads everything: with -q it ends at the first match, and pipefail would hide a long list of errors.
     gunzip -c "$source/postgres.sql.gz" | load_database >/dev/null 2>"$home/.restore-errors"
-    if grep -v -e 'role "postgres" already exists' -e 'current user cannot be dropped' "$home/.restore-errors" | grep -q 'ERROR'; then
+    if grep -v -e 'role "postgres" already exists' -e 'current user cannot be dropped' "$home/.restore-errors" | grep 'ERROR' >/dev/null; then
         cat "$home/.restore-errors" >&2
         fail 'The database restore reported errors. The installation is stopped; rerun restore after fixing the cause.'
     fi
@@ -2067,6 +2108,7 @@ update() {
     fi
     mv -f "$home/update-in-progress" "$home/last-update"
     echo "Updated to $new. The backup from before the update is $target; suite.sh rollback returns to it."
+    administration_notice
 }
 
 # Records the keys that a rollback keeps revoked (carried, set by rollback_update), as the last step before the teardown,
@@ -2477,6 +2519,16 @@ case "${1:-}" in
     else
         echo 'Contacts can no longer reach any import source. The approved sources stay on file.'
     fi
+    ;;
+  grant-administration)
+    # Give the first administrator an application's administrative permissions, as a new installation does (INSTALL.md,
+    # section 7). For an installation from before the installer knew them: update leaves an organization's policy alone.
+    [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    [[ ! -f "$home/update-in-progress" ]] || fail 'An update did not finish. Run update or rollback first. Nothing was changed.'
+    [[ " ${apps[*]} " == *" ${2:-none} "* ]] || fail "Usage: suite.sh grant-administration APPLICATION, one of: ${apps[*]}"
+    installs=$(installed_workloads) || fail 'The installed applications could not be listed. Nothing was changed.'
+    grep -q " org\.fuzzypeanut\.$2\$" <<<"$installs" || fail "$2 is not installed and enabled. Nothing was changed."
+    grant_administration "$2"
     ;;
   sync-sources)
     # A local directory source an operator added below FP_HOME/runtime/sources becomes file:///sources/NAME/ in the

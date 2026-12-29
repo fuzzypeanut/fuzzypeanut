@@ -267,8 +267,30 @@ Use the Administrative Shell:
 - **Organizations.** Under **Membership**, add the account to the default organization. Then, under **Groups**, add it to `members`. Organization membership alone grants nothing. **Invite new member** does the first step in one go: it creates the account and a one-hour organization invitation. The account joins the organization, with no groups, when its holder finishes enrollment.
 - **Lost authenticator.** If someone loses their authenticator, recovery codes and passkeys, look the account up under **Accounts** and choose **Reset authenticator**. Confirm with your own password and a fresh authenticator code. The reset immediately ends the account's sessions and revokes its password, authenticator, recovery codes, passkeys and device passwords. External sign-in, memberships and data are kept. You get a one-time, one-hour invitation for the person to enroll new credentials as in [section 5](#5-enroll-the-first-administrator). Verify the request first, as for [recovery](#recovering-the-first-administrator). Any account administrator can reset another account, including another administrator. Nobody can reset their own account (use **Account → Local credentials** instead) or the first administrator's (use `recover-administrator`).
 - **Application access.** Every member of `members` can open all seven applications. Use **Application access** only for additional roles or entitlements.
+- **Administrative functions of applications.** Some applications have functions with a permission of their own: storage limits in Files, and rooms and equipment in Calendar. A new installation gives them to the first administrator only, never to `members`.
 
 Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application. The application offers every current member of `members`, plus the `members` group itself, as recipients. Removing an account from `members` takes away its application access and its sharing-directory entry on its next request. The applications keep their own sharing records, but the account cannot open them without application access. Installations made before this change keep the earlier policy, which granted applications to the first administrator only.
+
+**Administrative functions after an update.** `update` never changes who may use an application. An installation made before the installer knew an administrative permission, such as the one for rooms and equipment, therefore gives it to nobody. The update cannot tell whether you left it out on purpose, so it only names the application. To give the permission to the first administrator, run:
+
+```bash
+bash tools/installer/suite.sh grant-administration calendar
+```
+
+The command changes nobody else's access and needs no restart. It refuses if the organization's policy denies the permission or the first administrator may no longer install applications. Run it again to give the permission back after it was withdrawn.
+
+It also refuses if the installation's ceiling, `FP_HOME/runtime/authorization/ceiling.json`, does not cover the permission. Very old installations have such a file. Add `"applicationActions": "administrator-approved"` to it, so that the ceiling covers whatever an administrator admits for an installed application, then run `suite.sh stop`, `suite.sh start` and the command again. If the ceiling names the permission under `deny`, that entry must be removed too, because it overrides everything else.
+
+An update can also bring a route with a new permission that every member needs. Members are refused there until they have it. The update names the application, the permission and the route, and changes nothing. To give it to `members`, start from the organization's current policy (`organization_policy.snapshot`) and its revision, add the following, and run `install-policy` with that revision, as for [settings permissions](components/authorization/README.md#settings-permissions):
+
+1. The permission to `organization.allow`, and to the list of the application in `application_actions`, for example `"org.fuzzypeanut.calendar": ["PERMISSION"]`. The ceiling described above must cover it.
+2. An entry in `entitlements`:
+
+```json
+{"groupId": "members", "effect": "allow", "action": "PERMISSION",
+ "resource": {"organizationId": "household", "owner": "org.fuzzypeanut.calendar", "type": "platform.route",
+              "id": "ROUTE", "capabilityVersion": "1.0.0"}}
+```
 
 **Settings and diagnosis permissions.** The administrators of a new organization can change its settings and look at what applies to a member. An organization that already exists when you update keeps exactly the permissions it had, so administrators without these two do not receive them. [Settings permissions](components/authorization/README.md#settings-permissions) shows what to add to the organization's policy and how to install it.
 
