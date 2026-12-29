@@ -324,6 +324,8 @@ for service in "${services[@]}"; do
     platform rollout status "deployment/$service" --timeout=300s >/dev/null
     sleep 10
 done
+# Contacts has another workload since it was enabled again in phase 2, and status records it.
+bash "$suite" status >/dev/null
 for application in contacts files mail calendar documents spreadsheets presentations; do
     deployment=$(sed -n 2p "$FP_HOME/state/workload-$application") # as in registry-outage.sh
     pod=$(kubectl -n fp-workloads get pods -l "fuzzypeanut.io/workload=${deployment:?}" -o jsonpath='{.items[0].metadata.name}')
