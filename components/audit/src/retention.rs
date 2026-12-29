@@ -121,8 +121,14 @@ pub async fn apply(db: &PgPool, evidence: &str, public: &str, destination: &str,
         "wrong preceding retention evidence");
     let base = start(prior.as_ref().map(|(prior, _)| prior), org)?;
     if verify(db, evidence, public).await.is_err() {
-        ledger::verify_range(db, org, Some(b.checkpoint.clone()), base, None, None).await?;
-        ledger::verify_range(db, org, Some(b.through.clone()), base, Some(b.through.sequence), None).await?;
+        let complete = async {
+            ledger::verify_range(db, org, Some(b.checkpoint.clone()), base, None, None).await?;
+            ledger::verify_range(db, org, Some(b.through.clone()), base, Some(b.through.sequence), None).await
+        };
+        if let Err(error) = complete.await {
+            // Another run can have applied this same evidence since the first look. Then the ledger begins after it.
+            verify(db, evidence, public).await.map_err(|_| error)?;
+        }
     }
     let path = Path::new(destination).join(format!("{}.jws", b.operation));
     durable_file(&path, &bytes)?;
@@ -131,11 +137,18 @@ pub async fn apply(db: &PgPool, evidence: &str, public: &str, destination: &str,
     } else {
         "SELECT audit_apply_expiration($1,$2,$3,$4,$5,$6,$7,$8,$9)"
     };
+    let mut tx = db.begin().await?;
+    // Another run with this evidence can hold the ledger for longer than a request may wait. Waiting holds nothing.
+    sqlx::query("SELECT set_config('lock_timeout','30s',true),set_config('statement_timeout','30s',true)")
+        .execute(&mut *tx).await?;
+    ledger::lock(&mut tx, org).await?;
+    sqlx::query("SET LOCAL statement_timeout TO DEFAULT").execute(&mut *tx).await?;
     sqlx::query(statement)
         .bind(org).bind(b.first).bind(b.through.sequence).bind(hex::decode(b.through.digest)?)
         .bind(b.checkpoint.sequence).bind(hex::decode(b.checkpoint.digest)?).bind(b.retention_days)
         .bind(b.operation).bind(Sha256::digest(&bytes).to_vec())
-        .execute(db).await?;
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
     println!("{}", path.display());
     Ok(())
 }

@@ -1,5 +1,5 @@
 """HTTP/TLS, PostgreSQL and independent-checkpoint tests for the Rust audit executable."""
-from base64 import urlsafe_b64encode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
@@ -468,8 +468,39 @@ def main():
                     assert (destination / f"{expiry_id}.jws").read_bytes() == expiry.read_bytes()
                     db.execute("SELECT audit_release_hold(%s,%s)", (org, hold))
                     assert db.execute("SELECT min(sequence) FROM audit_record WHERE organization=%s", (org,)).fetchone()[0] == 1
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    list(pool.map(lambda _: cli(apply, expirer), range(2)))
+                def until(condition):
+                    limit = time.monotonic() + 20
+                    while not condition():
+                        assert time.monotonic() < limit, "the overlap did not come about"
+                        time.sleep(.01)
+                def started(arguments, environment):
+                    return subprocess.Popen([executable, *map(str, arguments)], env=environment, text=True,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                def succeeded(run):
+                    _, error = run.communicate(timeout=40)
+                    assert run.returncode == 0, error
+                # Two runs with the same evidence. The other one applies it after this one has seen the whole ledger and
+                # before it checks that ledger: PostgreSQL grants the table in the order of the requests.
+                boundary = json.loads(urlsafe_b64decode(expiry.read_text().split(".")[1] + "=="))
+                with psycopg.connect(migrator) as holder, psycopg.connect(migrator) as other, \
+                        psycopg.connect(migrator, autocommit=True) as watch, ThreadPoolExecutor(max_workers=1) as pool:
+                    waiting = lambda: watch.execute("SELECT count(*) FROM pg_locks WHERE NOT granted "
+                                                    "AND relation='audit_record'::regclass").fetchone()[0]
+                    holder.execute("LOCK TABLE audit_record IN ACCESS EXCLUSIVE MODE")
+                    run = started(apply, expirer)
+                    until(lambda: waiting() == 1)
+                    other.execute("SET LOCAL synchronous_commit=off")
+                    locked = pool.submit(other.execute, "LOCK TABLE audit_record IN ACCESS EXCLUSIVE MODE")
+                    until(lambda: waiting() == 2)
+                    holder.rollback()
+                    locked.result(timeout=20)
+                    other.execute("SELECT audit_apply_expiration(%s,%s,%s,%s,%s,%s,%s,%s,%s)", (
+                        org, boundary["first"], boundary["through"]["sequence"], bytes.fromhex(boundary["through"]["digest"]),
+                        boundary["checkpoint"]["sequence"], bytes.fromhex(boundary["checkpoint"]["digest"]),
+                        boundary["retentionDays"], boundary["operation"], hashlib.sha256(expiry.read_bytes()).digest()))
+                    other.commit()
+                    succeeded(run)
+                cli(apply, expirer)
                 with psycopg.connect(runtime, autocommit=True) as db:
                     for statement in ("DELETE FROM audit_retired_event", "UPDATE audit_prune_boundary SET sequence=1",
                                       "UPDATE audit_retention_journal SET action='altered'"):
@@ -485,7 +516,15 @@ def main():
                 manual_command = ["apply-retention", manual, public_key, destination, expiry]
                 cli([*manual_command, "-"], purger, False)
                 cli([*manual_command, manual_id], expirer, False)
-                cli([*manual_command, manual_id], purger)
+                # Two runs that both saw the whole ledger, and then wait longer than a request may.
+                with psycopg.connect(migrator) as holder, psycopg.connect(migrator, autocommit=True) as watch:
+                    holder.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (org,))
+                    runs = [started([*manual_command, manual_id], purger) for _ in range(2)]
+                    until(lambda: watch.execute("SELECT count(*) FROM pg_locks WHERE NOT granted "
+                                                "AND locktype='advisory'").fetchone()[0] == 2)
+                    time.sleep(2)
+                    holder.rollback()
+                    for run in runs: succeeded(run)
                 verify_retained = ["verify-retained", manual, public_key]
                 assert json.loads(cli(verify_retained, custody_env))["sequence"] == first_sequence + 3
                 cli(["verify-retained", expiry, public_key], custody_env, False)
@@ -497,27 +536,53 @@ def main():
                     db.execute("UPDATE audit_record SET payload=jsonb_set(payload,'{target}','\"rewritten\"') "
                                "WHERE organization=%s AND sequence=%s", (org, first_sequence + 2))
                 cli(verify_retained, custody_env, False)
-                print("PASS independent archive, durable evidence on interrupted prune, holds, concurrent retry, confirmed purge, retired event replay and authenticated suffix rewrite detection")
+                print("PASS independent archive, durable evidence on interrupted prune, holds, overlapping runs, confirmed purge, retired event replay and authenticated suffix rewrite detection")
+            # Audit answers 503 when the ledger or the machine is too slow. A writer then sends the same event again.
+            refused = []
+            def patient(request):
+                for _ in range(5):
+                    answer = request()
+                    if answer[0] != 503:
+                        break
+                    refused.append(answer)
+                    time.sleep(.2)
+                return answer
+            def rows():
+                with psycopg.connect(migrator) as db:
+                    return db.execute("SELECT count(*) FROM audit_record WHERE organization=%s", (org,)).fetchone()[0]
+            before = rows()
+            with psycopg.connect(migrator) as holder:
+                holder.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (org,))
+                delayed = make_event(org)
+                answer = write(delayed)
+                assert (answer[0], answer[1]["code"]) == (503, "AUDIT_UNAVAILABLE"), answer
+            assert patient(lambda: write(delayed))[0] in (200, 201)
+            assert rows() == before + 1
+            print("PASS an event refused while the ledger was locked is stored once when it is sent again")
             idle_start = snapshot(proc)
             time.sleep(2)
             idle_end = snapshot(proc)
             batches = []
             for _ in range(3):
-                starting = snapshot(proc)
+                starting, stored = snapshot(proc), rows()
+                refused.clear()
                 wall = time.monotonic()
                 def operation(index):
                     start = time.monotonic()
                     if index % 5 == 0:
-                        assert query(limit=5)[0] == 200
+                        answer = patient(lambda: query(limit=5))
+                        assert answer[0] == 200, answer
                     else:
-                        answer = write(make_event(org))
-                        assert answer[0] == 201, answer
+                        event = make_event(org)
+                        answer = patient(lambda: write(event))
+                        assert answer[0] in (200, 201), answer
                     return round((time.monotonic()-start)*1000,3)
                 with ThreadPoolExecutor(max_workers=8) as pool:
                     readings = list(pool.map(operation, range(100)))
                 elapsed = time.monotonic()-wall
                 ended = snapshot(proc)
-                batches.append({"latency_ms":readings,"elapsed_s":elapsed,
+                assert rows() == stored + 80, "each event is stored once"
+                batches.append({"latency_ms":readings,"refused":len(refused),"elapsed_s":elapsed,
                                 "cpu_s":ended["cpu_seconds"]-starting["cpu_seconds"],
                                 "rss_KiB":ended["VmRSS_KiB"],"peak_KiB":ended["VmHWM_KiB"]})
             with psycopg.connect(migrator) as db:
