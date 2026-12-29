@@ -245,8 +245,8 @@ impl Provider {
 }
 
 /// How long the provider has in all to confirm a sign-in: its discovery document, its keys and the exchange of the code.
-/// Identity then has three seconds. Both together stay below the ten seconds that the Gateway waits, so the member learns
-/// that the provider was too slow.
+/// Identity has what is left of ANSWER_TIME, at least three seconds. That stays below the ten seconds that the Gateway
+/// waits, so the member learns that the provider was too slow.
 pub const COMPLETE_TIME: Duration = Duration::from_secs(6);
 
 /// Maximum age, in seconds, of the IdP authentication an administrator step-up accepts (PRD 0041).

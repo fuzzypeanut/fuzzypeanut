@@ -204,6 +204,25 @@ def main():
         assert sign_in("admin@example.com")[0] == 200
         print("PASS an Identity that does not answer is told apart from one that refuses")
 
+        # A reload during the wait: the same return comes again with the cookie that no answer has retired yet.
+        def returned(url, cookie):
+            try:
+                with browser.open(Request(url, headers={"Cookie": "__Host-fp_oidc=" + cookie}), timeout=8) as reply:
+                    return reply.status, reply.headers.get("x-fp-flow-result")
+            except HTTPError as failure:
+                return failure.code, failure.headers.get("x-fp-flow-result")
+        code, payload = status(Request(begin, method="POST", headers={"Origin": ORIGIN}))
+        assert code == 200, (code, payload)
+        callback = dex_callback(payload["authorizationUrl"], "admin@example.com")
+        flow_state = parse_qs(urlsplit(callback).query)["state"][0]
+        cookie = next(cookie.value for cookie in cookies if cookie.name == "__Host-fp_oidc")
+        assert returned(callback, cookie) == (200, None)
+        assert returned(callback, cookie) == (401, "used")
+        unknown = "x" * len(flow_state)
+        assert returned(callback.replace(flow_state, unknown), unknown) == (401, None)
+        assert returned(callback, unknown) == (401, None)
+        print("PASS a repeated return is told apart from an unknown one only with the cookie of its flow")
+
         def callback_result(url, link_session):
             try:
                 with browser.open(Request(url, headers={"x-fp-link-session": link_session}), timeout=8) as reply:

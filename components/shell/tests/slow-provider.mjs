@@ -98,6 +98,22 @@ try {
     assert.ok(took < 10_000, `it took ${took} ms`)
     return took
   })
+  await check('a reload during the wait says that the result is not known', async () => {
+    await page.getByRole('button', {name:/^Sign in with (your identity provider|fixture-oidc)$/}).click()
+    await page.waitForURL(url => url.origin === 'https://fp-client:5556' && url.pathname.startsWith('/dex/auth/local'))
+    await page.locator('input[name=login]').fill('admin@example.com')
+    await page.locator('input[name=password]').fill('password')
+    const first = page.waitForRequest(request => request.url().startsWith(origin + '/api/v1/auth/oidc/callback?'))
+    await page.locator('button[type=submit]').click({noWaitAfter:true})
+    const callback = (await first).url()
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    const began = Date.now()
+    await page.goto(callback)
+    await context.clearCookies({domain:'fp-client'})
+    await page.getByText('No answer came in time, so the result is not known.', {exact:false}).waitFor({timeout:10_000})
+    assert.equal(await actor(), null)
+    return Date.now() - began
+  })
   await delay(3)
   await check('signing in at a provider that needs three seconds succeeds at the next try', async () => {
     const took = await signIn(() => account)

@@ -37,6 +37,32 @@ struct App {
     provider_administration: bool,
     profile: Uuid,
     capacity: tokio::sync::Semaphore,
+    used: Used,
+}
+
+/// How long a return takes at most. The Gateway waits ten seconds. An invitation asks Identity twice, within this time.
+const ANSWER_TIME: Duration = Duration::from_secs(9);
+
+/// The browser flows that were consumed in the last minute. Every answer retires the cookie of its flow. So whoever comes
+/// back with the cookie of a consumed flow, for example after a reload, did not get the answer, and the sign-in or the
+/// change may have taken effect. Another process does not know these flows and refuses the return like an unknown one.
+#[derive(Default)]
+struct Used(std::sync::Mutex<Vec<([u8;32],std::time::Instant)>>);
+
+impl Used {
+    const KEPT: Duration = Duration::from_secs(60);
+    const LIMIT: usize = 1024;
+
+    fn note(&self,state: [u8;32]) {
+        let Ok(mut used) = self.0.lock() else { return };
+        used.retain(|(_,at)| at.elapsed() < Self::KEPT);
+        if used.len() == Self::LIMIT { used.remove(0); }
+        used.push((state,std::time::Instant::now()));
+    }
+
+    fn recently(&self,state: &[u8;32]) -> bool {
+        self.0.lock().is_ok_and(|used| used.iter().any(|(other,at)| other == state && at.elapsed() < Self::KEPT))
+    }
 }
 
 #[derive(Deserialize)]
@@ -286,6 +312,7 @@ struct Flow {
 async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Result<Query<Callback>,QueryRejection>) -> Response {
     let Ok(Query(params)) = supplied else { return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST") };
     let Some(cookie) = cookie_digest(&headers) else { return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED") };
+    let until = tokio::time::Instant::now()+ANSWER_TIME;
     let state = digest(&params.state);
     // Both values are SHA-256 digests of unpredictable browser state.
     if cookie != state || params.iss.as_ref().is_some_and(|issuer| *issuer != app.provider.issuer) {
@@ -298,11 +325,17 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
         .bind(state.as_slice()).fetch_optional(&app.db).await;
     let flow = match flow {
         Ok(Some(value)) => value,
-        Ok(None) => return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED"),
+        Ok(None) => {
+            let refused = failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED");
+            return if app.used.recently(&state) { with_result(refused,"x-fp-flow-result","used") } else { refused };
+        }
         Err(_) => return unavailable(),
     };
+    app.used.note(state);
+    // The provider alone has less time than this, so whatever is still open at the end is open at Identity.
+    let mut res = tokio::time::timeout_at(until,finish(&app,&headers,params,flow)).await
+        .unwrap_or_else(|late| undone(Err(late.into())));
     // The flow is consumed, so every outcome, refusals included, retires its browser cookie.
-    let mut res = finish(&app,&headers,params,flow).await;
     res.headers_mut().append(header::SET_COOKIE,
         HeaderValue::from_static("__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"));
     res
@@ -334,9 +367,10 @@ async fn finish(app: &App,headers: &HeaderMap,params: Callback,flow: Flow) -> Re
             let Ok(proof) = app.proof(&app.profile.to_string(),"identity:record-provider-test",link.as_deref())
                 else { return unavailable(); };
             let Ok(url) = app.identity.join("/internal/v1/identity/provider-test") else { return unavailable(); };
-            let Ok(recorded) = app.identity_client.post(url).bearer_auth(proof).send().await
-                else { return unavailable(); };
-            if recorded.status()!=StatusCode::NO_CONTENT { return unavailable(); }
+            match app.identity_client.post(url).bearer_auth(proof).send().await {
+                Ok(recorded) if recorded.status()==StatusCode::NO_CONTENT => {}
+                other => return undone(other.map(|reply| reply.status()).map_err(Into::into)),
+            }
         }
         return (StatusCode::NO_CONTENT,
             [(header::HeaderName::from_static("x-fp-provider-test"),
@@ -455,7 +489,7 @@ async fn main() -> Result<()> {
                 account_linking:env::var("FP_OIDC_ACCOUNT_LINKING").as_deref()==Ok("1"),
                 provider_administration:env::var("FP_OIDC_PROVIDER_ADMINISTRATION").as_deref()==Ok("1"),
                 profile,
-                capacity:tokio::sync::Semaphore::new(16),
+                capacity:tokio::sync::Semaphore::new(16),used:Used::default(),
             };
             let router = Router::new()
                 .route("/health/live",get(|| async { response(StatusCode::OK,json!({"status":"live"})) }))
@@ -478,4 +512,20 @@ async fn main() -> Result<()> {
         _ => bail!("usage: fp-oidc-wrapper [serve|migrate|validate-config|prune-expired]"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_consumed_flow_is_remembered_and_their_number_is_limited() {
+        let used = Used::default();
+        let state = |number: usize| digest(&number.to_string());
+        assert!(!used.recently(&state(0)));
+        for number in 0..=Used::LIMIT { used.note(state(number)); }
+        assert!(!used.recently(&state(0)));
+        assert!(used.recently(&state(1)) && used.recently(&state(Used::LIMIT)));
+        assert_eq!(used.0.lock().unwrap().len(),Used::LIMIT);
+    }
 }
