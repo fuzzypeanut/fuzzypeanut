@@ -1231,6 +1231,45 @@ try:
     disable_legacy()
     run_change("enable", legacy, running)
     unaffected()
+
+    # After an uninstallation its source still offers exactly the stored package: every route takes that one again, and
+    # still refuses another package under the same version.
+    other = package("org.example.legacy", "1.0.0", settings=None, **third)
+    for hex_ in other.needed():
+        if not (s.STORE / hex_).exists():
+            (s.STORE / hex_).write_bytes(other.blobs[hex_])
+    disable_legacy()
+    uninstall("org.example.legacy", "remove-legacy")
+
+    def offered_again(item, serial):
+        write_index([vault, vault_reader, vault2, vault_reader2, vault_early, vault3, vault_reader3, item], serial=serial)
+        sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+        assert refresh()
+        until(lambda: next(row for row in ours(listed())[0])["serial"] == serial, f"index {serial}", timeout=240)
+        fetched = str(uuid.uuid4())
+        s.catalog("source-fetch", SOURCE, "org.example.legacy", item.version, "amd64", fetched)
+        return s.wait_job(SOURCE, "org.example.legacy", item.version, fetched)
+    code = "SETTINGS_DECLARATION_REQUIRED"
+    job = offered_again(other, 9)
+    assert (job["state"], job["code"]) == ("refused", code), job
+    assert review(other) == (409, {"code": code}) and admit(other) == (409, {"code": code})
+    (WORK / "again.json").write_bytes(other.manifest_bytes)
+    s.catalog("stage", WORK / "again.json", s.STORE, "amd64", error=code)
+    assert offered_again(legacy, 10)["state"] == "staged"
+    status, reply = admit(legacy)
+    assert status == 200 and reply["candidate"] == legacy.candidate, reply
+    (WORK / "again.json").write_bytes(legacy.manifest_bytes)
+    assert s.catalog("stage", WORK / "again.json", s.STORE, "amd64")["candidate"] == legacy.candidate
+    status, reviewed = review(legacy)
+    assert status == 200 and reviewed["candidate"] == legacy.candidate, reviewed
+    again = confirm("install", legacy, reviewed)
+    assert call(again) == (200, {"requestId": again["requestId"], "accepted": True})
+    until(lambda: request_state(again["requestId"])["state"] in ("pending", "refused"), "the installation of the stored package")
+    assert request_state(again["requestId"])["state"] == "pending", request_state(again["requestId"])
+    activate(again["requestId"])
+    unaffected()
+    print("PASS a stored package without a settings declaration is installed again from its source, and also taken by upload "
+          "and command line; another package under its version is still refused")
     print("PASS a package admitted before declarations were required and configuration v1 was withdrawn keeps running over the migration "
           "and a restart, and is disabled, enabled, upgraded and rolled back")
 finally:

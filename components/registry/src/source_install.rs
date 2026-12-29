@@ -344,6 +344,11 @@ async fn reviewed(db: &PgPool, org: &str, signer: &Signer, expiry: i64, change: 
             let manifest = strict_json::parse(&bytes).map_err(|_| refused("ARTIFACT_MISMATCH"))?;
             let (manifest, candidate) = staging::verify_manifest(manifest, trust, &selection, plugin, release)
                 .map_err(refused)?;
+            match catalog::check_new(db, &manifest, &candidate).await {
+                Ok(()) => (),
+                Err("CATALOG_UNAVAILABLE") => return Err(unavailable()),
+                Err(code) => return Err(refused(code)),
+            }
             Ok(Reviewed::Ready { manifest, candidate, digest: manifest_digest.to_owned() })
         }
         ("refused", Some(code), _) => Err(reply(StatusCode::CONFLICT, json!({"code": code}))),

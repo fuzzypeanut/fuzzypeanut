@@ -67,7 +67,7 @@ None of these is decided. Each is built with a provisional answer, or can wait, 
   - D-2: Mail and Calendar releases with this need a platform that can answer. They do not fall back to the old rule.
   - D-3: Mail still stops for a member who has not used it for 30 days, even if the member has access.
   - D-4: Resetting a member's sign-in, or restricting how they may sign in, does not stop their background work. Disabling the account does.
-  - D-5: If the part of the platform that starts and stops applications is down, an application that you switch off goes on with its background work until that part runs again. This is accepted for now and kept as a separate item.
+  - D-5: If the part of the platform that starts and stops applications is down, an application that you switch off goes on with its background work until that part runs again. Provisional: we leave it so for now, as a separate item.
   - D-6: A message became due while its sender had no access to Mail. If access returns within 24 hours, it is sent. After that it is not sent, appears as "Not sent", and its draft is open again.
   - D-7: A message waits because its sender did not use Mail for 30 days. It is sent when the sender returns, however late that is.
 
