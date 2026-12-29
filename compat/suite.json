@@ -35,7 +35,7 @@
       "id": "org.fuzzypeanut.documents",
       "repository": "https://github.com/fuzzypeanut/documents",
       "version": "1.0.0-dev.26",
-      "commit": "75e898a1bbcc474251ca4354506eef2d30a13b18"
+      "commit": "4db149f90aff55967ffd0fa6d1733a36c0c3e53b"
     },
     {
       "id": "org.fuzzypeanut.spreadsheets",
