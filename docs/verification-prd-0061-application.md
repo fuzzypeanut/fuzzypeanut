@@ -5,11 +5,14 @@ Sustained Office collaboration and shared-calendar CalDAV writes, run from 2026-
 Compose, and a single-node K3s with Restricted admission.
 
 The images are the applications pinned in `compat/suite.json` (Calendar `186f559`, Contacts `b7e5032`, Files `bf5b64c`,
-Mail `96942a4`), except the three editors, which have the fixes below and are not pinned yet:
+Mail `96942a4`), except the three editors, which had these fixes, not pinned at the time of the runs:
 [Documents #9](https://github.com/fuzzypeanut/documents/pull/9) at `fd1da74`,
 [Spreadsheets #10](https://github.com/fuzzypeanut/spreadsheets/pull/10) at `315e1d8` and
 [Presentations #9](https://github.com/fuzzypeanut/presentations/pull/9) at `d5c2561`. Changes merged into those branches
 later, such as personal settings (PRD 0071), were not part of the runs.
+
+The pins of 2026-12-29 (Documents `c65a108`, Spreadsheets `5a5f7a7`, Presentations `989a276`) contain these fixes and the later
+ones named in this record. The Office and presenter tests have not run with them yet.
 
 ## Shared-calendar CalDAV writes
 
@@ -107,8 +110,8 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 
 PRD 0016 left open: signed-in presenter and audience windows, reconnect and session expiry through the Shell. Run on
 2026-12-28 on local AMD64 Compose with `FP_TEST_PHASES=presenter`, one fresh installation, and Presentations `579f24b`
-([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the pinned commit.
-Restricted K3s has not run.
+([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the commit pinned then.
+The pin of 2026-12-29 contains that fix, but the test has not run with it. Restricted K3s has not run.
 
 **Pass condition.** Both windows show the same slide, animation step and black screen. After the end of access both drop the
 presentation within five seconds of the change ([PRD 0002](../prds/Done/0002-identity-authorization-audit.md)), do not show it

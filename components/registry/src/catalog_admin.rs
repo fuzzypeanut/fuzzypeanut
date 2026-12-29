@@ -197,7 +197,15 @@ pub async fn admit_package(State(db): State<PgPool>, headers: HeaderMap, bytes: 
             Ok(manifest) => manifest,
             Err(code) => return rejected(StatusCode::BAD_REQUEST,code),
         };
-    if let Err(code) = crate::manifest::check_settings(&manifest) { return rejected(StatusCode::CONFLICT,code); }
+    let checked = match crate::signature::verify(manifest.clone(),trust.clone()) {
+        Ok(digest) => crate::catalog::check_new(&db,&manifest,&digest).await,
+        Err(code) => Err(code),
+    };
+    match checked {
+        Ok(()) => (),
+        Err("CATALOG_UNAVAILABLE") => return unavailable(),
+        Err(code) => return rejected(StatusCode::CONFLICT,code),
+    }
     let (candidate,version,workloads) = match crate::catalog::verify_stage(&manifest,trust,&blobs,&arch) {
         Ok(verified) => verified,
         Err(code) => return rejected(StatusCode::CONFLICT,code),

@@ -1,3 +1,5 @@
+mod connections;
+mod pool;
 mod provider;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -466,6 +468,7 @@ async fn main() -> Result<()> {
     let options = PgConnectOptions::from_str(url.trim()).map_err(|_| anyhow::anyhow!("invalid database configuration"))?
         .ssl_mode(PgSslMode::VerifyFull).options([("statement_timeout","2300"),("lock_timeout","1500")]);
     let db = PgPoolOptions::new().max_connections(8).acquire_timeout(Duration::from_secs(2))
+        .after_release(|connection, _| Box::pin(pool::tidy(connection)))
         .connect_with(options).await.map_err(|_| anyhow::anyhow!("database connection failed"))?;
     match args.as_slice() {
         ["migrate"] => sqlx::migrate!().run(&db).await?,
@@ -507,7 +510,7 @@ async fn main() -> Result<()> {
                 .with_state(Arc::new(app));
             let addr: SocketAddr = env::var("FP_OIDC_LISTEN").unwrap_or_else(|_|"0.0.0.0:8443".into()).parse()?;
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt","/run/fp/tls.key").await?;
-            axum_server::bind_rustls(addr,tls).serve(router.into_make_service()).await?;
+            connections::bind(addr, tls).serve(router.into_make_service()).await?;
         }
         _ => bail!("usage: fp-oidc-wrapper [serve|migrate|validate-config|prune-expired]"),
     }

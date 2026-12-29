@@ -37,6 +37,7 @@ fi
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/deps:/deps" \
     -v "$PWD/components/identity/tests/requirements.lock:/requirements.lock:ro" "$python" \
     python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r /requirements.lock --target /deps
+cp components/deploy/tests/given_up.py "$root/deps/"
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
     -v "$root/deps:/deps:ro" -v "$PWD/components/identity/tests:/tests:ro" "$python" python -Bu /tests/conformance.py

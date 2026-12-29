@@ -21,3 +21,11 @@
 - A candidate can be promoted for 30 days after it was made.
 
 Get the digest from the published release: `curl -fsS https://fuzzypeanut.github.io/fuzzypeanut/dev/suite.json | sha256sum`. Check that its `version` is the candidate's, because the address always serves the newest development release.
+
+The workflow [Candidate qualification](../../.github/workflows/candidate.yml), started by hand with that version and digest, installs the published release with its own `install.sh` on Compose and Restricted K3s, and runs the accessibility and CalDAV tests on it, on request also the Office tests. Its summary names the digest. It covers the automated part of G-3, the CalDAV part of G-6 and, with the Office tests, the automated part of G-5. Whether another kind of run is enough for a gate is not decided.
+
+## Release notes for the next release
+
+What an operator must know before the update. Copy it into the notes of the release and then clear it here.
+
+- The Registry now refuses a new package that does not declare its settings. An installation from a source that was confirmed before the update but not yet downloaded is refused afterwards if its package has no declaration. Packages that are already stored keep working and can be reinstalled.

@@ -122,8 +122,8 @@ The gateway reads the files of the Shell, together at most 4 MiB, when it starts
 clients get the same copy, and so do all that load the same application module. An update
 of the Shell therefore needs a new container, as the supplied deployments start it. Other
 answers of the platform itself, such as lists and settings, are held in memory until the
-client has them. Requests for them have 96 slots, at most 16 for each account, as many
-as a browser asks for at once. An answer above 4 KiB keeps its slot until it is sent.
+client has them. Requests for them have 96 slots, at most 16 for each session, as many
+as a browser asks for at once, and 32 for each account. An answer above 4 KiB keeps its slot until it is sent.
 All these files and answers end when the client takes nothing for 30 seconds. Files also
 end after ten minutes, and answers after two, enough for 1 MiB at 9 KB each second. A test keeps 256 clients without a
 session that stop reading, on either origin, below 256 MiB with the clients themselves.

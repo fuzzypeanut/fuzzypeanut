@@ -107,6 +107,9 @@ export function install(exempt) {
     })
   }
   const finding = (rule, element, detail) => ({rule, element: describe(element), sample: sample(element), ...(detail ? {detail} : {})})
+  // For the evidence only: a name that a reader finds in the application. It may differ between runs, unlike describe().
+  const called = element => (element.getAttribute('aria-label') || element.getAttribute('title') || (element.isContentEditable ? '' : element.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 40) || label(element)
+  const trail = why => why + '. The last ' + walk.trail.length + ' controls: ' + walk.trail.join(' > ')
   const advised = element => /\besc(ape)?\b/i.test((element.getAttribute('aria-description') ?? '')
     + (element.getAttribute('aria-describedby') ?? '').split(/\s+/).map(id => element.getRootNode().getElementById(id)?.textContent ?? '').join(' '))
   const looks = list => new Map(list.map(element => [element, look(element)]))
@@ -198,7 +201,7 @@ export function install(exempt) {
       holder?.blur()
       const before = looks(list)
       holder?.focus({focusVisible: true})
-      walk = {scope, list, before, seen: new Set(), judged: new Set(), last: null}
+      walk = {scope, list, before, seen: new Set(), judged: new Set(), last: null, trail: []}
       if (!dialog) list[0]?.focus({focusVisible: true})
       return {controls: list.length, inside: !!focused() && within(focused(), at => at === scope)}
     },
@@ -218,6 +221,8 @@ export function install(exempt) {
         }
       }
       walk.last = element
+      // Five more than a ring needs, so that the way into it shows too.
+      walk.trail = [...walk.trail, element ? called(element) : 'the page itself'].slice(-20)
       const left = walk.list.filter(item => !walk.seen.has(item) && visible(item) && !item.matches(':disabled') && item.tabIndex >= 0
         && !within(item, at => at.inert))
       return {found, none: !element, known, same, left: left.length, inside: !element || walk.scope === document || within(element, at => at === walk.scope),
@@ -233,11 +238,11 @@ export function install(exempt) {
       const following = walk.list.filter(item => !walk.seen.has(item) && visible(item)
         && element.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING && !element.contains(item))
       following[0]?.focus({focusVisible: true})
-      return {found: [finding(rule, element)], moved: following.length > 0}
+      return {found: [finding(rule, element, trail('Tab, and Escape then Tab, left the focus on this control'))], moved: following.length > 0}
     },
-    // The focus stayed here, or in a ring around here, and the element names no other way out.
-    held() {
-      return [finding('keyboard-trap', walk.last)]
+    // The focus stayed here, or in a ring around here, and the element names no other way out. The reason goes to the evidence.
+    held(why) {
+      return [finding('keyboard-trap', walk.last, trail(why))]
     },
     end() {
       const last = walk.list.filter(visible).at(-1)
@@ -419,7 +424,9 @@ export async function audit() {
       state = await step(page)
       add(state.found)
     }
-    if (!trapped && (state.left ? circling >= 15 && !round : !left)) add(await page.evaluate(() => window.fpAccessibility.held()))
+    if (!trapped && (state.left ? circling >= 15 && !round : !left)) add(await page.evaluate(why => window.fpAccessibility.held(why), state.left
+      ? 'Ring: Tab reached ' + circling + ' known controls in a row and never came round, with ' + state.left + ' controls not yet reached'
+      : 'No way out: every control was reached, but ' + (start.controls + 20) + ' more presses of Tab did not come back to the start'))
     // What lies after a trap can still be reached backwards, from the end of the page.
     if (state.left && await page.evaluate(() => window.fpAccessibility.end())) {
       state = await step(page)
@@ -429,7 +436,7 @@ export async function audit() {
         state = await step(page)
         add(state.found)
         if (state.same) {
-          if (!state.advised) { add(await page.evaluate(() => window.fpAccessibility.held())); break }
+          if (!state.advised) { add(await page.evaluate(() => window.fpAccessibility.held('Backwards: Shift+Tab left the focus on this control'))); break }
           await page.keyboard.press('Escape')
           await page.keyboard.press('Shift+Tab')
           state = await step(page)
@@ -513,7 +520,7 @@ export async function audit() {
       findings: [...occurring.values()], unlisted: unlisted.length, gone, review}, null, 1))
     console.log('MEASURE accessibility: ' + views.length + ' view and theme combinations, axe-core ' + version + ' with ' + rules + ' rules, '
       + occurring.size + ' findings, ' + (occurring.size - unlisted.length) + ' of them listed, ' + review.length + ' left by axe-core for manual review')
-    for (const item of unlisted) console.log('VIOLATION ' + key(item) + ' | x' + item.count + (listed.has(key(item)) ? ', listed ' + listed.get(key(item)) : '') + ' | ' + item.sample + (item.detail ? ' | ' + item.detail.replace(/\s+/g, ' ').slice(0, 300) : ''))
+    for (const item of unlisted) console.log('VIOLATION ' + key(item) + ' | x' + item.count + (listed.has(key(item)) ? ', listed ' + listed.get(key(item)) : '') + ' | ' + item.sample + (item.detail ? ' | ' + item.detail.replace(/\s+/g, ' ').slice(0, item.rule === 'keyboard-trap' ? 900 : 300) : ''))
     for (const name of gone) console.log('GONE ' + name + ' (remove it from accessibility-known.json)')
     for (const item of problems) console.log('NOT CHECKED ' + JSON.stringify(item))
     assert.ok(!unlisted.length && !gone.length && !problems.length,
@@ -576,6 +583,11 @@ export async function selfTest(browser) {
     assert.deepEqual(result.problems, [])
     assert.deepEqual(defects.filter(rule => !found.has(rule)), [], 'the checks missed defects made for them')
     assert.ok(result.findings.some(item => item.view === 'beside' && item.rule === 'keyboard-trap'), 'the walk of a dialog that is not modal missed its trap')
+    // The evidence names the reason and the way there.
+    const traps = view => result.findings.filter(item => item.view === view && item.rule === 'keyboard-trap').map(item => item.detail)
+    assert.ok(traps('page').some(detail => /^Tab, and Escape then Tab, left .* > Trap$/.test(detail)), 'no reason for the trap: ' + traps('page'))
+    assert.ok(traps('ring').some(detail => /^No way out: .* > Two > Three > Four > Two/.test(detail)), 'no reason for the ring: ' + traps('ring'))
+    assert.ok(traps('middle ring').some(detail => /^Ring: .* with 2 controls .* > Two > Three > Two/.test(detail)), 'no reason for the middle ring: ' + traps('middle ring'))
     for (const view of ['ring', 'middle ring']) assert.ok(result.findings.some(item => item.view === view && item.rule === 'keyboard-trap'), 'the walk missed the trap of the ' + view)
     assert.ok(result.findings.some(item => item.theme === 'dark' && item.rule === 'focus-visible'), 'the focus was not checked in the dark theme')
   } finally {

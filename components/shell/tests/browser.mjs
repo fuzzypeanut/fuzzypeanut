@@ -2661,6 +2661,10 @@ try {
     assert.equal((await context.request.get(origin + '/apps/org-household/org.fuzzypeanut.calendar')).status(), 404)
     await page.getByRole('heading',{name:'Overview'}).waitFor()
     assert.equal(await nav.getByRole('button',{name:'Overview',exact:true}).getAttribute('aria-current'), 'page')
+    // The fixture's certificates expire in ten days.
+    const renewal = page.getByRole('alert').filter({hasText:'The certificates of this installation expire on'})
+    await renewal.getByText('bash tools/installer/suite.sh reissue-certificates',{exact:true}).waitFor()
+    console.log('PASS the overview names the end of the certificates and the command that renews them')
     await page.locator('#content').getByRole('button',{name:'Groups',exact:true}).click()
     await page.getByRole('heading',{name:'Groups'}).waitFor()
     console.log('PASS the Administrative Shell opens on an overview whose getting-started steps open their pages')

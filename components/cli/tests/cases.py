@@ -218,7 +218,7 @@ personal = change(change(change(provider, ["category"], "infrastructure-provider
 # A code of None means: whatever the Registry says.
 manifests = [(name, value, None) for name, value in fixtures.items()] + [
     ("template", base, None),
-    ("no settings list", change(base, ["settings"], None), None),
+    ("no settings list", change(base, ["settings"], None), "SETTINGS_DECLARATION_REQUIRED"),
     ("not an object", [], "INVALID_MANIFEST"),
     ("a low port", change(base, ["services", 0, "port"], 80), "INVALID_MANIFEST"),
     ("an unknown member", change(base, ["colour"], "red"), "INVALID_MANIFEST"),
@@ -332,10 +332,10 @@ assert result.returncode == 0 and "larger than 1 MiB" in result.stderr, result
 result = validate(base, lambda project: (project / contract.name).write_text("openapi: 3.1.0"))
 assert result.returncode == 0 and "warning: /api.openapi.json is not valid JSON" in result.stderr, result
 result = validate(change(base, ["settings"], None))
-assert result.returncode == 0 and "warning: the manifest has no settings list" in result.stderr, result
+assert result.returncode == 1 and "SETTINGS_DECLARATION_REQUIRED: the manifest has no settings list" in result.stderr, result
 result = validate(base)
 assert result.returncode == 0 and "note: /main.js is a build output" in result.stderr and result.stdout.startswith("accepted: org.example.hello-world 0.1.0")
-passed("changed, missing and linked contracts and a linked manifest are refused; unfinished packages, YAML and missing settings are not")
+passed("changed, missing and linked contracts, a linked manifest and missing settings are refused; unfinished packages and YAML are not")
 
 point = {"id": base["id"] + ".item-actions", "version": "1.0.0", "contract": {"path": "/point.json", "digest": "sha256:" + "0" * 64}}
 hosted = change(base, ["registrations", "extensionPoints"], [point])

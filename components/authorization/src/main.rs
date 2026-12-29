@@ -1,7 +1,9 @@
 mod appearance;
 mod admin;
+mod connections;
 mod group_membership;
 mod policy;
+mod pool;
 mod settings;
 mod application_access;
 mod sharing;
@@ -201,6 +203,7 @@ async fn main() -> Result<()> {
         .ssl_mode(PgSslMode::VerifyFull)
         .options([("statement_timeout", "2000"), ("lock_timeout", "1500")]);
     let db = PgPoolOptions::new().max_connections(8).acquire_timeout(Duration::from_secs(2))
+        .after_release(|connection, _| Box::pin(pool::tidy(connection)))
         .connect_with(options).await.map_err(|_| anyhow::anyhow!("database connection failed"))?;
     let args: Vec<String> = env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -250,7 +253,7 @@ async fn main() -> Result<()> {
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+            connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
     }

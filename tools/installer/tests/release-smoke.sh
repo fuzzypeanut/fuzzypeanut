@@ -15,6 +15,8 @@
 #                        update-older/ (this release, signed with the later one's key): update, its refusals and rollback (A-50 to A-52; pull requests);
 #                        stable/, a stable release promoted from this one, whose key this one also trusts (PRD 0095 R-11);
 #                        stable-withdrawn/, that release after it was marked revoked; and stable-next/, the stable release after it
+#   FP_TEST_CANDIDATE    optional: the digest of the release's suite.json. Runs candidate.sh after the installation and stops
+#                        there: the installation stays, and nothing below it (no network, mirror) runs
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
 # Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
@@ -41,10 +43,22 @@ on_helm() { if [[ "$target" == helm ]]; then printf '%s' "$1"; fi; }
 source "$harness/browser.sh"
 # shellcheck source=tools/installer/tests/withhold.sh
 source "$harness/withhold.sh"
-state=$work/browser
+state=$work/browser candidate_mail=
+app_port=${FP_APP_PORT:-8443} admin_port=${FP_ADMIN_PORT:-8444}
+if [[ -n "${FP_TEST_CANDIDATE:-}" ]]; then
+    state=$FP_HOME-state # where foundation-applications.sh reads the administrator's account
+    source "$harness/mail-server.sh"
+    source "$harness/candidate.sh"
+    curl -fsS -o "$work/candidate.json" "${url}suite.json"
+    candidate_digest "$work/candidate.json"
+fi
+# shellcheck disable=SC2034 # read by browser.sh
+browser_app_port=$app_port browser_admin_port=$admin_port
 browser() {
-    browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
-        -e FP_ORGANIZATION=household -v "$state:/state" -v "$evidence:/evidence" \
+    browser_run -e FP_APP_ORIGIN="https://fp-app.localhost:$app_port" -e FP_ADMIN_ORIGIN="https://fp-admin.localhost:$admin_port" \
+        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$state:/state" -v "$evidence:/evidence" \
+        -v "$harness/accessibility.mjs:/fixture-test/accessibility.mjs:ro" \
+        -v "$harness/accessibility-known.json:/fixture-test/accessibility-known.json:ro" \
         -v "$harness/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$@" | tee -a "$results"
 }
@@ -57,7 +71,7 @@ forward() {
     bash "$suite" forward >"$work/forward.log" 2>&1 &
     forwarder=$!
     for _ in $(seq 1 30); do
-        curl -sk --max-time 2 -o /dev/null https://127.0.0.1:8443/ && curl -sk --max-time 2 -o /dev/null https://127.0.0.1:8444/ && return
+        curl -sk --max-time 2 -o /dev/null "https://127.0.0.1:$app_port/" && curl -sk --max-time 2 -o /dev/null "https://127.0.0.1:$admin_port/" && return
         sleep 1
     done
     cat "$work/forward.log" >&2
@@ -83,6 +97,8 @@ offline() {
 }
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
+    [[ -z "$candidate_mail" ]] || docker rm -f "$candidate_mail" >/dev/null 2>&1 || true
+    [[ -z "${FP_TEST_CANDIDATE:-}" ]] || return 0 # never offline
     online
 }
 trap cleanup EXIT
@@ -123,7 +139,7 @@ cluster_untouched() {
 }
 
 if [[ "$target" == helm ]]; then
-    node=fp-ci-k3s
+    node=${FP_TEST_K3S_NODE:-fp-ci-k3s}
     bash "$harness/k3s-node.sh" "$node" "$work/kubeconfig"
     export KUBECONFIG=$work/kubeconfig FP_CTR="docker exec -i $node ctr"
     kubectl version | tee -a "$results"
@@ -177,6 +193,10 @@ installer=$work/installer
 suite=$installer/tools/installer/suite.sh
 started=$(date +%s)
 install_line() { curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash; }
+if [[ -n "${FP_TEST_CANDIDATE:-}" ]]; then
+    candidate_installer
+    install_line() { FP_INSTALLER_DIR="$installer" bash <"$work/install.sh"; }
+fi
 run_withheld "$work/install.out" install_line
 notice='development release, not for production'
 [[ "$url" != */stable/ ]] || notice='stable release'
@@ -278,6 +298,7 @@ pass "installed $version on $target $arch in $(( $(date +%s) - started )) s with
 enroll
 browser apps
 pass "A-8 / A-27$(on_helm ' / A-11 / A-32') ($target): the seven applications of release $version open in Chromium"
+if [[ -n "${FP_TEST_CANDIDATE:-}" ]]; then candidate; exit; fi
 
 # A-14 / A-29 / A-34: no public network after installation.
 offline

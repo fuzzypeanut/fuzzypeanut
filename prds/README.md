@@ -86,13 +86,13 @@ All three wait for official publication under 0040, which needs the owner. Indep
 | Step | PRD | Needs first |
 | --- | --- | --- |
 | 1 | [0066](Todo/0066-settings-levels.md) Server, organization and personal settings | Nothing |
-| 2 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders | 0066 |
+| 2 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders (done) | 0066 |
 
 All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. The former internal copies are removed (0052 R-7). Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
 ### C. Settings in the other applications
 
-[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels is in progress. [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md) Files and [0071](Done/0071-office-settings-levels.md) Office are done. 0066 can't refuse packages without a settings declaration until every first-party application has one and the suite pins those releases.
+[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md) Contacts, [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md) Files and [0071](Done/0071-office-settings-levels.md) Office are done. Every first-party application now declares its settings, and the Registry refuses a new package that does not (0066 S-2).
 
 ### D. Release qualification
 

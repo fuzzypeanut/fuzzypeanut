@@ -155,6 +155,11 @@ for directory in sys.argv[1:]:
     entries = sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in Path("/owner", directory).iterdir() if p.is_file())
     print(directory, hashlib.sha256(repr(entries).encode()).hexdigest())' "$@")
 }
+sync_secrets() {
+    rm -f "$state"/.synced-*
+    sync_runtime operator "${runtime_dirs[@]}"
+    sync_inputs
+}
 sync_inputs() {
     local dir
     for dir in "$FP_SECRETS_DIR"/application-inputs/fp-application-*; do
@@ -429,6 +434,7 @@ database_up() {
 
 start_platform() {
     say 'Starting the platform on Kubernetes'
+    renew_due_certificates stop
     ensure_cluster
     upgrade_sign_in_policy
     approve_inputs
@@ -439,10 +445,9 @@ start_platform() {
     # the sharing directory (issue #125).
     configure authorization-controller
     configure settings-gateway
+    announce_certificates
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
-    rm -f "$state"/.synced-*
-    sync_runtime "${runtime_dirs[@]}"
-    sync_inputs
+    sync_secrets
     # The node may have collected stopped services during a restore or while
     # the suite was offline. Each workload rechecks its own approved image.
     import_images platform
@@ -509,11 +514,15 @@ platform_restart() {
     ns rollout restart "${services[@]/#/deployment/}" >/dev/null
     for service in "${services[@]}"; do ns rollout status "deployment/$service" --timeout=10m >/dev/null; done
 }
-platform_stop() {
-    local selector=app.kubernetes.io/part-of=fuzzypeanut
-    ns scale deployment -l "$selector" --replicas=0 >/dev/null
-    ns scale statefulset -l "$selector" --replicas=0 >/dev/null
-    ns wait --for=delete pod -l "$selector" --timeout=5m >/dev/null 2>&1 || true
+platform_stop() { scale_down app.kubernetes.io/part-of=fuzzypeanut; }
+# Ends every Pod of the workloads that SELECTOR matches. During a restore only PostgreSQL and storage exist, and
+# kubectl scale fails if it finds nothing.
+scale_down() {
+    local found
+    found=$(ns get deployments,statefulsets -l "$1" -o name)
+    # shellcheck disable=SC2086
+    [[ -z "$found" ]] || ns scale $found --replicas=0 >/dev/null
+    ns wait --for=delete pod -l "$1" --timeout=5m >/dev/null 2>&1 || true
 }
 # Names this build's image of APP in the node under REFERENCE (default: the platform manifest its source entry
 # publishes), the digest reference the controller's Deployment runs (decision Q5). Only a digest of this build, its
@@ -589,10 +598,7 @@ stop_applications() {
     local controllers='app.kubernetes.io/name in (controller,activator)' found
     # The controllers first, as in suite.sh. The wait also fails when no Pod is there any more; therefore the Pods are
     # counted. A Pod that ended is kept as a record and runs nothing.
-    found=$(ns get deployments -l "$controllers" -o name) ||
-        fail 'Kubernetes cannot say which controllers run, so nothing was stopped. Check that the cluster answers, then run the command again.'
-    [[ -z "$found" ]] || ns scale deployment -l "$controllers" --replicas=0 >/dev/null
-    ns wait --for=delete pod -l "$controllers" --timeout=5m >/dev/null 2>&1 || true
+    scale_down "$controllers"
     found=$(ns get pods -l "$controllers" --field-selector 'status.phase!=Failed,status.phase!=Succeeded' -o name) ||
         fail 'Kubernetes cannot say whether the controllers have stopped. Check that the cluster answers, then run the command again.'
     [[ -z "$found" ]] || fail "The controllers have not stopped: ${found//$'\n'/, }. See why with kubectl -n $namespace describe, then run the command again."

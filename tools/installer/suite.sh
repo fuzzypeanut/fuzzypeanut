@@ -3,7 +3,7 @@
 #
 #   suite.sh install | update | rollback [--ignore-revocations] | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data [--ignore-revocations]
-#            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
+#            | renew-enrollment | recover-administrator | reissue-certificates [--if-due] | mail-servers FILE
 #            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
 #            | grant-administration APPLICATION
 #            | update [--approve-input PLUGIN:egress|secret:NAME ...]
@@ -253,6 +253,44 @@ certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
 }
+# Certificates last 90 days. Every start, update and restore renews them once they have less than this many days left,
+# also after they have expired: services refuse each other then, for example when the suite was off for a long time or
+# a backup is old. Meanwhile the commands an administrator runs, and the Administrative Shell, name the renewal.
+certificate_days=35
+# renew_due_certificates [stop]: with stop, services may be running. They read their certificate only when they start, so
+# they stop first; interrupted afterwards, the suite is stopped and a start continues.
+renew_due_certificates() {
+    ! no_certificate_due "$certificate_days" || return 0
+    say "Certificates have expired or expire within $certificate_days days. Renewing them" >&2
+    if [[ "${1:-}" == stop ]]; then quiesce; fi
+    certificates reissue "$certificate_days" && return
+    # Those that are left are still from the same authorities, so the suite works with them until the first one ends.
+    certificates check 0 >/dev/null ||
+        fail 'A certificate has expired and could not be renewed, so the services cannot start. Repair the cause named above, then run the same command again.'
+    echo 'Warning: the certificates could not be renewed. The suite starts with those it has.' >&2
+}
+# no_certificate_due DAYS: fails if one is due. Ends the command, before it stops anything, if they cannot be renewed.
+no_certificate_due() {
+    local status=0
+    certificates check "$1" >/dev/null || status=$?
+    ((status < 2)) || fail 'The certificates cannot be checked. Nothing was changed.'
+    return "$status"
+}
+# Tells the administrative Gateway when the certificates expire. A Gateway of an earlier release refuses a setting that it
+# does not know, so only this installer's own Gateway is told for the first time.
+announce_certificates() {
+    local first=()
+    [[ "$(installer_revision)" != "$FP_SUITE_TAG" ]] || first=(new)
+    certificates announce "${first[@]}"
+}
+certificate_warning() {
+    local listed
+    listed=$(certificates check "$certificate_days") ||
+        echo "Warning: a certificate expires within $certificate_days days. Run: bash tools/installer/suite.sh reissue-certificates" >&2
+    # Certificates that the operator put in place are only named.
+    awk -v days="$certificate_days" '/yours to renew$/ && ($1 == "?" || $1 + 0 < days) {
+        print "Warning: a certificate of your own needs attention:" $0 }' <<<"$listed" >&2
+}
 # The platform publisher reads standard input for install-index.
 publisher() {
     docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" \
@@ -300,6 +338,7 @@ refresh_controller() { dc up -d --wait --no-deps --force-recreate controller >/d
 # the controller rotated. The Compose controller loads
 # images itself and reads FP_HOME/runtime/sources and the application inputs directly.
 import_images() { :; }
+sync_secrets() { :; }
 prepare_image() { :; }
 secure_sources() { :; }
 archive_cluster() { :; }
@@ -581,6 +620,7 @@ upgrade_sign_in_policy() {
 }
 
 start_platform() {
+    renew_due_certificates stop
     upgrade_sign_in_policy
     # Installations created before Identity, fp_auth and the Registry wrote to Audit gain their writer keys here;
     # existing keys stay.
@@ -603,6 +643,7 @@ start_platform() {
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
     configure settings-gateway
+    announce_certificates
     if ! done_stage authorization-controller; then
         dc up -d --wait postgres >/dev/null
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
@@ -1739,6 +1780,7 @@ restore() {
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
+    renew_due_certificates
     import_images restore
     restore_objects "$source"
     restore_cluster "$source"
@@ -2043,11 +2085,26 @@ update() {
     rm -rf -- "$home"/backups/before-update-*.partial
     printf '%s %s %s\n' "$old" "$new" "$target" >"$home/update-in-progress"
     say 'Stopping FuzzyPeanut for the update'
-    quiesce
-    backup "$target"
-    say "Updating $old -> $new"
     # errexit is ignored inside a subshell used as a condition, so the status is taken afterwards instead.
     local status=0
+    set +e
+    ( set -e
+        quiesce
+        # Before anything asks the database, which may have refused, and before the backup: an earlier installer that a
+        # rollback uses may not renew them, so all of them get their full 90 days.
+        say 'Renewing the certificates'
+        certificates reissue 91
+        sync_secrets
+        backup "$target"
+    )
+    status=$?
+    set -e
+    if [[ $status != 0 ]]; then
+        echo 'The update could not begin; starting the installation from before it again.' >&2
+        rollback_update
+        fail "Update to $new did not begin, for the reason above. Nothing was lost."
+    fi
+    say "Updating $old -> $new"
     set +e
     ( set -e
         export FP_SUITE_TAG=$new
@@ -2135,8 +2192,10 @@ update() {
         exit 1
     fi
     mv -f "$home/update-in-progress" "$home/last-update"
-    echo "Updated to $new. The backup from before the update is $target; suite.sh rollback returns to it."
+    unstarted=0
+    finish "Updated to $new" ". The backup from before the update is $target; suite.sh rollback returns to it." || unstarted=$?
     administration_notice
+    return "$unstarted"
 }
 
 # Records the keys that a rollback keeps revoked (carried, set by rollback_update), as the last step before the teardown,
@@ -2175,13 +2234,23 @@ unapproved_notice() {
 # Applications that did not start afterwards set unstarted to finish's status.
 # --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
 # The same holds after an unfinished restore of another backup, whose database can lack the keys, the journal or both.
+# renewable_backup SUITE: whether the installer SUITE can bring back $target. One from before certificates were renewed at
+# a restore deletes the current data first and then cannot start with expired certificates.
+renewable_backup() {
+    [[ -d "$target" ]] && ! grep -q '^renew_due_certificates()' "$1" || return 0
+    docker run --rm --network none --tmpfs /owner -v "$target/installation.tar.gz:/installation.tar.gz:ro" \
+        -v "$checkout/$installer/certificates.py:/certificates.py:ro" --entrypoint sh "$python_image" -ec \
+        'tar xzf /installation.tar.gz -C /owner --strip-components=1 --exclude=runtime/packages --exclude=runtime/sources runtime
+         python -B /certificates.py check 0' >/dev/null
+}
 rollback_update() {
     local carried='' unfinished='' record old new target tooling signer named trusted requested=1 revoked='{}' status=0 revocations=$home/revoked-publishers.json
     local -a action
-    local start='bash tools/installer/suite.sh start'
+    local start='bash tools/installer/suite.sh start' expired_backup
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
+    expired_backup="The certificates in the backup from before the update have expired, and the installer of $old cannot renew them, so $old could not start. Nothing was changed."
     [[ ! -f "$home/update-in-progress" ]] || requested=0
     if [[ -d "$target" ]]; then
         check_backup "$target" "$old"
@@ -2234,6 +2303,8 @@ rollback_update() {
         fi
         carried=$revoked
     fi
+    # The earlier installer's start may not renew certificates.
+    [[ ${action[0]} != start ]] || renew_due_certificates stop
     if [[ "$(installer_revision)" == "$old" ]]; then
         if [[ ${action[0]} == restore ]]; then
             restore "${action[@]:1}"
@@ -2246,6 +2317,7 @@ rollback_update() {
         # unpacked and checked before anything is stopped.
         tooling=$(dirname "$checkout")/$old
         release_previous "$old"
+        renewable_backup "$tooling/$installer/suite.sh" || fail "$expired_backup"
         record_revocations
         teardown
         # An earlier installer's restore does not record that it deletes the data.
@@ -2265,6 +2337,11 @@ rollback_update() {
         git -C "$checkout" worktree add -q --detach "$tooling/checkout" "$old" || {
             rmdir "$tooling"
             fail "Rollback needs revision $old in this checkout. Fetch it, then run rollback again. Nothing was changed."
+        }
+        renewable_backup "$tooling/checkout/$installer/suite.sh" || {
+            git -C "$checkout" worktree remove --force "$tooling/checkout"
+            rmdir "$tooling"
+            fail "$expired_backup"
         }
         record_revocations
         teardown
@@ -2378,7 +2455,7 @@ case "${1:-}" in
   install | backup | restore | update | rollback | start | stop | remove | reissue-certificates) claim_installation ;;
 esac
 case "${1:-}" in
-  install | start | reissue-certificates | mail-servers | files-external-storage | contacts-migration | \
+  install | start | mail-servers | files-external-storage | contacts-migration | \
     contacts-migration-access) hold_repairs ;;
 esac
 case "${1:-}" in
@@ -2424,6 +2501,7 @@ case "${1:-}" in
     unpause_writers || fail 'Some services are paused and do not continue.'
     start_platform
     reconcile_applications
+    certificate_warning
     finish Started ". Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
     ;;
   stop)
@@ -2434,8 +2512,11 @@ case "${1:-}" in
   status)
     [[ ! -f "$state/directory" ]] || follow_workloads
     show_status
+    [[ ! -f "$state/directory" ]] || certificate_warning
     ;;
   health)
+    [[ ! -f "$state/initialized" ]] || certificates check 0 >/dev/null ||
+        fail 'A certificate has expired, so services refuse each other. Run: bash tools/installer/suite.sh reissue-certificates'
     check_shells
     # The Shells answer without asking the services behind them.
     platform_ready 15
@@ -2447,17 +2528,31 @@ case "${1:-}" in
     [[ -z "$stopped" ]] || fail "Installed but not running: $stopped. To start them: bash tools/installer/suite.sh start"
     [[ -z "$broken" ]] || fail "Installed but not running: $broken."
     if [[ -z "$waiting$unfinished" ]]; then echo 'Every installed application is running.'; else echo 'Every other installed application is running.'; fi
-    certificates check 14 >/dev/null ||
-        echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
+    certificate_warning
     ;;
   reissue-certificates)
-    [[ -f "$state/initialized" ]] || fail 'There is no installation to reissue certificates for.'
-    certificates reissue 30
-    platform_restart
-    platform_ready
-    stop_applications
+    [[ -z "${2:-}" || "${2:-}" == --if-due ]] || fail 'Usage: suite.sh reissue-certificates [--if-due]'
+    [[ -f "$state/directory" ]] || fail 'There is no installation to reissue certificates for.'
+    [[ ! -f "$home/update-in-progress" ]] ||
+        fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
+    refuse_unfinished_restore
+    [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
+        fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG, or run update with a newer installer, which renews the certificates too. Nothing was changed."
+    if [[ "${2:-}" == --if-due ]] && no_certificate_due "$certificate_days"; then
+        echo "No certificate expires within $certificate_days days. Nothing was changed."
+        exit 0
+    fi
+    no_certificate_due 0 || true
+    unpause_writers || fail 'Some services are paused and do not continue.'
+    # Stopped first, as in renew_due_certificates. 91 days is longer than any of them lasts, so all are renewed.
+    quiesce
+    # Whatever happens to the renewal, the suite starts again. The check below then reports the failure.
+    certificates reissue 91 || echo 'The certificates could not be renewed; starting again.' >&2
+    start_platform
     reconcile_applications
-    certificates check 30 >/dev/null && echo 'Every certificate is valid for at least 30 more days.'
+    certificates check 80 >/dev/null || fail 'A certificate was not renewed.'
+    echo 'Every certificate was renewed and is valid for 90 days.'
+    finish 'Restarted the services and applications' .
     ;;
   mail-servers)
     # Approve private IMAP/SMTP servers for Mail (INSTALL.md, "Connecting a private mail server"), replacing any earlier
@@ -2592,7 +2687,10 @@ case "${1:-}" in
     rollback_update "${2:-}"
     exit "$unstarted"
     ;;
-  backup) backup "${2:-}" ;;
+  backup)
+    backup "${2:-}"
+    certificate_warning
+    ;;
   restore)
     restore "${2:-}" "${3:-}" "${4:-}"
     # The rollback that runs this checks at its own end, and names the right installer.

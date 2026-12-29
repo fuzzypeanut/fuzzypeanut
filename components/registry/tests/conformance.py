@@ -224,19 +224,18 @@ with tempfile.TemporaryDirectory() as tmp:
     entry["namespace"] = manifest["publisher"]
     trust_path.write_text(json.dumps({key_id: entry}))
     run("verify-package", package, trust_path, blobs, "amd64")
-    run("verify-package", package, trust_path, blobs, "amd64", "--require-settings",
-        error="SETTINGS_DECLARATION_REQUIRED")
     strict = folder / "declared-package.json"
-    for fields in [[],json.loads((FIXTURES / "settings-declarations.json").read_text())]:
+    for fields in [None,[],json.loads((FIXTURES / "settings-declarations.json").read_text())]:
         declared = copy.deepcopy(manifest)
-        declared["settings"] = fields
+        del declared["settings"]
+        if fields is not None: declared["settings"] = fields
         del declared["integrity"]["signature"]
         declared["integrity"]["signature"] = encoded(key.sign(
             json.dumps(declared, separators=(",", ":"), sort_keys=True).encode("ascii")))
         strict.write_text(json.dumps(declared))
-        expected = run("verify-package", strict, trust_path, blobs, "amd64")
-        assert run("verify-package", strict, trust_path, blobs, "amd64", "--require-settings") == expected
-    print("PASS settings adoption preflight rejects an omission and accepts signed empty and populated declarations")
+        run("verify-package", strict, trust_path, blobs, "amd64",
+            error=None if fields is not None else "SETTINGS_DECLARATION_REQUIRED")
+    print("PASS admission refuses a signed package without a settings declaration and accepts empty and populated ones")
     if os.environ.get("FP_TEST_CATALOG") == "1":
         connections = {}
         for role in ("migration", "runtime"):

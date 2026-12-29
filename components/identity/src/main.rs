@@ -1,8 +1,10 @@
 mod audit;
+mod connections;
 mod membership;
 mod appearance;
 mod devices;
 mod operator;
+mod pool;
 mod trust;
 mod accounts;
 mod federation;
@@ -479,8 +481,11 @@ async fn workload_readiness(State(app): State<Arc<App>>, headers: HeaderMap,
         return unauthorized();
     }
 
+    // This proof alone does not wait until the disk has it: it lives for at most five seconds, and the Gateway accepts
+    // only the answer to its own fresh challenge, so a crash that forgets it lets nobody in.
     let result = sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at)
-        SELECT $1,$2,$3 WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
+        SELECT $1,$2,$3 FROM set_config('synchronous_commit','off',true)
+        WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
         .bind(&claims.iss).bind(&claims.jti).bind(expires).execute(&app.db).await;
     match result {
         Ok(_) if expires <= Utc::now() => unauthorized(),
@@ -506,6 +511,7 @@ async fn db_pool() -> Result<PgPool> {
         .ssl_mode(PgSslMode::VerifyFull)
         .options([("statement_timeout", "2500"), ("lock_timeout", "1500")]);
     PgPoolOptions::new().max_connections(8).acquire_timeout(Duration::from_secs(2))
+        .after_release(|connection, _| Box::pin(pool::tidy(connection)))
         .connect_with(options).await.map_err(|_| anyhow::anyhow!("database connection failed"))
 }
 
@@ -581,7 +587,7 @@ async fn main() -> Result<()> {
                 .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: capacity::Capacity::new(64, 56, 256),
                     enrollment_provider: env::var("FP_ENROLLMENT_PROVIDER_ID").ok().filter(|id| identifier(id)) }));
             let addr: SocketAddr = env::var("FP_IDENTITY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+            connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-identity [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|operator ACTOR COMMAND]"),
     }

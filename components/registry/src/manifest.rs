@@ -54,9 +54,9 @@ pub fn approved_routes(value: &Value, grants: &BTreeSet<String>) -> Vec<Value> {
         .collect()
 }
 
-/// PRD 0066 S-3: a package newly verified for admission does not use the withdrawn configuration contract, and as an
-/// infrastructure provider has no personal settings. `validate` accepts both so that packages
-/// admitted earlier keep running and can be upgraded or removed.
+/// PRD 0066 S-2 and S-3: a package newly verified for admission declares its settings, `[]` if it has none, does not
+/// use the withdrawn configuration contract, and as an infrastructure provider has no personal settings. `validate`
+/// accepts all three so that packages admitted earlier keep running and can be upgraded or removed.
 pub fn check_settings(value: &Value) -> Result<(), &'static str> {
     if items(&value["registrations"]["routes"])
         .any(|route| route["contract"]["path"] == "/contracts/plugin-configuration/v1.openapi.yaml")
@@ -68,7 +68,7 @@ pub fn check_settings(value: &Value) -> Result<(), &'static str> {
     {
         return Err("PROVIDER_PERSONAL_SETTING");
     }
-    Ok(())
+    if value["settings"].is_array() { Ok(()) } else { Err("SETTINGS_DECLARATION_REQUIRED") }
 }
 
 pub fn validate(value: &Value) -> Result<(), &'static str> {

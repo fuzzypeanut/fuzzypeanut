@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
+// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | open_document | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
 //   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
@@ -30,6 +30,8 @@
 //   external  after suite.sh files-external-storage, an external folder on the approved destination stores and reads
 //           back a file (PRD 0048)
 //   seed    synthetic records in all seven applications, recorded for later phases
+//   open_document  opens the seeded document, creates /state/document-open, types while the suite is away (after
+//           /state/document-away) and again after /state/document-back, and finds all of it saved
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
 //           re-enrolls with the recovery invitation in a browser holding nothing, and the same account remains
@@ -2031,18 +2033,50 @@ try {
     const contact = await api('POST', 'org.fuzzypeanut.contacts', '/contacts',
       {name, email: 'persistence@example.invalid', telephone: '+1 555 0100'}, [201])
     const folder = await api('POST', 'org.fuzzypeanut.files', '/folders', {parent: 'root', name}, [200, 201])
-    // A file exercises the object storage provider as well as the Files database.
-    const content = randomBytes(64 * 1024)
-    const digest = createHash('sha256').update(content).digest('hex')
-    const upload = await api('POST', 'org.fuzzypeanut.files', '/uploads', {parent: folder.id, name: 'persistence.bin', size: content.length}, [200, 201])
-    const stored = await context.request.fetch(`${origin}/api/v1/plugins/org.fuzzypeanut.files/upload?id=${upload.id}&offset=0&sha256=${digest}`,
-      {method: 'PUT', data: content, headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID(),
-        'Content-Type': 'application/octet-stream'}})
-    assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
-    const file = await api('POST', 'org.fuzzypeanut.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])
+    // upgrade.sh seeds while images are built, and a busy host can answer 503. The same key makes a repeated write the same write.
+    const share = async (plugin, path, data, extra) => {
+      const key = randomUUID()
+      for (let attempt = 1; ; attempt++) {
+        if (await api('POST', plugin, path, data, attempt < 5 ? [200, 503] : [200], {...extra, 'Idempotency-Key': key})) return
+        console.log(`the share in ${plugin} got a 503 (attempt ${attempt})`)
+        await new Promise(resolve => setTimeout(resolve, 2000 * attempt))
+      }
+    }
+    // Files exercise the object storage provider as well as the Files database.
+    const store = async target => {
+      const content = randomBytes(64 * 1024)
+      const digest = createHash('sha256').update(content).digest('hex')
+      const upload = await api('POST', 'org.fuzzypeanut.files', '/uploads', {parent: folder.id, size: content.length, ...target}, [200, 201])
+      const stored = await context.request.fetch(`${origin}/api/v1/plugins/org.fuzzypeanut.files/upload?id=${upload.id}&offset=0&sha256=${digest}`,
+        {method: 'PUT', data: content, headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID(),
+          'Content-Type': 'application/octet-stream'}})
+      assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
+      return {id: (await api('POST', 'org.fuzzypeanut.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])).id, digest}
+    }
+    const first = await store({name: 'persistence.bin'})
+    const file = await store({name: 'persistence.bin', replace: first.id})
+    assert.equal(file.id, first.id)
+    const trashed = await store({name: 'trashed.bin'})
+    await api('POST', 'org.fuzzypeanut.files', '/nodes/trash', {ids: [trashed.id]})
+    await share('org.fuzzypeanut.files', `/shares?id=${folder.id}`, {groupId: 'members', role: 'viewer'})
+    // A contact with a photo (128 by 128 pixels) in an address book that the members share.
+    const book = (await api('POST', 'org.fuzzypeanut.contacts', '/books', {name, access: 'private'}, [201])).id
+    await share('org.fuzzypeanut.contacts', '/books/shares', {revision: 0, grant: {bookId: book, groupId: 'members', role: 'view'}},
+      {'If-Match': '"0"'})
+    const photo = randomBytes(128 * 128 * 3).toString('base64')
+    const portrait = (await api('POST', 'org.fuzzypeanut.contacts', `/contacts?book=${book}`,
+      {name, email: '', telephone: '', profile: {photo}}, [201])).id
     const calendar = randomUUID()
     await api('POST', 'org.fuzzypeanut.calendar', '/calendars', {id: calendar, name, color: '#23716c'},
       [200, 201], {'Idempotency-Key': calendar})
+    // Three weekly occurrences of which the second is changed, in a calendar that the members share.
+    const details = (title, start, end) => ({title, description: '', location: '', calendarId: calendar, when: {kind: 'allDay', start, end}})
+    const event = (await api('POST', 'org.fuzzypeanut.calendar', '/events', {operation: 'create',
+      details: {...details(name, '2027-03-01', '2027-03-02'), repeat: {frequency: 'weekly', interval: 1, end: {kind: 'count', count: 3}}}})).id
+    await api('POST', 'org.fuzzypeanut.calendar', '/events', {operation: 'update', id: event, revision: 1, scope: 'occurrence',
+      occurrence: '2027-03-08', details: details(name + ' moved', '2027-03-10', '2027-03-11')}, [200], {'If-Match': '"1"'})
+    await share('org.fuzzypeanut.calendar', '/shares', {revision: 0, grant: {calendarId: calendar, groupId: 'members', access: 'limited'}},
+      {'If-Match': '"0"'})
     const office = {}
     for (const [, plugin] of officeLibraries) {
       const {reference} = await api('POST', plugin, '/resources', {title: name}, [200, 201])
@@ -2056,9 +2090,39 @@ try {
     const template = {id: randomUUID(), name, subject: name, html: '<p>' + name + '</p>'}
     await api('PUT', mail, '/preferences', {...value, templates: [...value.templates, template]},
       [200], {'If-Match': '"' + revision + '"'})
+    // upgrade.sh verifies the records of the earlier revision with this browser too. Those have format 2 without `more`,
+    // so `verify` accepts both.
     await writeFile('/state/seed.json', JSON.stringify({format: 2, name, contact: contact.id, folder: folder.id,
-      file: file.id, digest, calendar, office, template}), {mode: 0o600})
-    pass('created synthetic records in all seven applications, including a 64 KiB file in object storage')
+      file: file.id, digest: file.digest, calendar, office, template,
+      more: {earlier: first.digest, trashed: trashed.id, trashedDigest: trashed.digest, book, portrait, photo, event}}), {mode: 0o600})
+    pass('created synthetic records in all seven applications, including a 64 KiB file with two revisions in object storage, a file in the trash, a photo, a changed recurring event and shares with the members')
+  } else if (phase === 'open_document') {
+    const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
+    await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/org.fuzzypeanut.documents`)
+    await tab.getByRole('searchbox').fill(seed.name)
+    await tab.getByRole('link', {name: new RegExp(seed.name)}).first().click()
+    const editor = tab.locator('.fp-editor').first()
+    const saved = () => tab.getByRole('status').filter({hasText: /^\s*Saved/}).first().waitFor({timeout: 180000})
+    const words = ['before', 'during', 'after'].map(when => `${when} ${randomUUID().slice(0, 8)}`)
+    const type = async text => { await editor.click(); await tab.keyboard.press('Control+End'); await tab.keyboard.type(text + '. ') }
+    const file = async name => {
+      for (const deadline = Date.now() + 1800000; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 500))) {
+        if (await readFile('/state/' + name).then(() => true, () => false)) return
+      }
+      throw new Error(name + ' did not come')
+    }
+    await type(words[0])
+    await saved()
+    await writeFile('/state/document-open', '')
+    await file('document-away')
+    await type(words[1])
+    await file('document-back')
+    await type(words[2])
+    await saved()
+    const again = await context.newPage()
+    await again.goto(tab.url())
+    for (const text of words) await again.locator('.fp-editor').first().getByText(text).waitFor({timeout: 60000})
+    pass('a document that stayed open over the renewal kept what was typed before, during and after it, in the same session')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
     const contact = await api('GET', 'org.fuzzypeanut.contacts', `/contacts?id=${seed.contact}`)
@@ -2080,6 +2144,43 @@ try {
       const {value} = await api('GET', 'org.fuzzypeanut.mail', '/preferences')
       assert.deepEqual(value.templates.find(item => item.id === seed.template.id), seed.template)
       pass('the same calendar, document, workbook, presentation and personal Mail template are intact')
+    }
+    if (seed.more) {
+      const {earlier, trashed, trashedDigest, book, portrait, photo, event} = seed.more
+      const members = (grants, wanted) => assert.ok(grants.some(grant => grant.groupId === 'members'
+        && Object.entries(wanted).every(([key, value]) => grant[key] === value)), 'the share with the members is missing: ' + JSON.stringify(grants))
+
+      const calendar = 'org.fuzzypeanut.calendar'
+      const occurrences = await api('GET', calendar, '/events?start=2027-03-01T00:00:00Z&end=2027-04-01T00:00:00Z'
+        + `&startDate=2027-03-01&endDate=2027-04-01&calendarId=${seed.calendar}`)
+      assert.deepEqual(occurrences.map(item => [item.id, item.occurrence, item.details.title, item.details.when.start]).sort((a, b) => a[1].localeCompare(b[1])), [
+        [event, '2027-03-01', seed.name, '2027-03-01'], [event, '2027-03-08', seed.name + ' moved', '2027-03-10'], [event, '2027-03-15', seed.name, '2027-03-15']])
+      members((await api('GET', calendar, `/shares?calendarId=${seed.calendar}`)).grants, {access: 'limited'})
+
+      const contacts = 'org.fuzzypeanut.contacts'
+      const card = await api('GET', contacts, `/contacts?id=${portrait}&book=${book}`)
+      assert.equal(card.name, seed.name)
+      assert.ok(card.profile.photo === photo, 'the photo changed')
+      members((await api('GET', contacts, `/books/shares?book=${book}`)).grants, {role: 'view'})
+
+      const files = 'org.fuzzypeanut.files'
+      const {items} = await api('GET', files, `/revisions?id=${seed.file}`)
+      assert.deepEqual(items.map(item => [item.number, item.current]), [[2, true], [1, false]])
+      const old = await api('GET', files, `/content/chunk?id=${seed.file}&seq=0&revision=1`)
+      assert.equal(createHash('sha256').update(Buffer.from(old.data, 'base64')).digest('hex'), earlier, 'the earlier revision changed')
+      assert.ok((await api('GET', files, '/trash?limit=500')).items.some(item => item.id === trashed), 'the trashed file is missing')
+      members((await api('GET', files, `/shares?id=${seed.folder}`)).groups, {role: 'viewer'})
+      pass('the recurring event with its changed occurrence, the contact photo, both file revisions, the entry in the trash and the shares of calendar, address book and folder are intact')
+      // Only the last `verify` of a run asks for this, because the entry is then gone.
+      if (process.argv[3] === 'restore-trash') {
+        await api('POST', files, '/nodes/restore', {ids: [trashed]})
+        const back = await api('GET', files, `/content/chunk?id=${trashed}&seq=0`)
+        assert.equal(createHash('sha256').update(Buffer.from(back.data, 'base64')).digest('hex'), trashedDigest, 'the file from the trash changed')
+        pass('the file restored from the trash has its original content (SHA-256 verified)')
+      }
+    } else {
+      assert.notEqual(process.argv[3], 'restore-trash', 'these records have no file in the trash')
+      console.log('SKIP events, photo, revisions, trash and shares: these records were made by an earlier revision without them')
     }
   } else if (!fresh) {
     throw new Error('Unknown phase ' + phase)
