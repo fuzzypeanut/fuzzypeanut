@@ -25,8 +25,8 @@ files for `registry`, `identity` and `authorization`, `registryKey` and
 map indexed by the Registry-bound workload identity. Each destination names
 its exact candidate and OCI image digest, HTTPS origin, CA file and gateway
 client identity PEM. Keep plugin and caller input out of this file. The
-gateway validates both the current Registry binding and a fresh workload
-readiness proof before releasing traffic. The configuration is read at
+gateway validates both the current Registry binding and a workload
+readiness proof that is at most one second old before releasing traffic. The configuration is read at
 startup and new endpoints currently require an operator update and restart.
 
 Enable installation account administration on the administrative origin with

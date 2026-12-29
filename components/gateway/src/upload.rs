@@ -110,6 +110,11 @@ pub(crate) mod tests {
         served: AtomicU64,
         /// Audit has as many exports as it allows.
         full: AtomicBool,
+        /// Readiness proofs that Identity was asked about, whether it has withdrawn the workload's key, and whether it
+        /// has stopped answering.
+        readiness: AtomicU64,
+        key_withdrawn: AtomicBool,
+        silent: AtomicBool,
     }
 
     const EXPORT: usize = 8 * 1024 * 1024;
@@ -130,10 +135,11 @@ pub(crate) mod tests {
 
     async fn services(world: Arc<World>) -> SocketAddr {
         let (delegating, looking, admitting) = (world.clone(), world.clone(), world.clone());
-        let (checking, exporting, serving) = (world.clone(), world.clone(), world);
+        let (checking, exporting, proving, serving) = (world.clone(), world.clone(), world.clone(), world);
         let router = Router::new()
             .route("/internal/v1/registry/routes/resolve", post(|| async { Json(binding()) }))
             .route("/internal/v1/identity/delegations", post(move |Json(input): Json<Value>| async move {
+                if delegating.silent.load(Ordering::Acquire) { std::future::pending::<()>().await; }
                 let account = delegating.accounts.lock().unwrap().get(input["handle"].as_str().unwrap()).copied();
                 let account = account.ok_or(StatusCode::UNAUTHORIZED)?;
                 let number = delegating.proofs.fetch_add(1, Ordering::AcqRel) + 1;
@@ -171,7 +177,11 @@ pub(crate) mod tests {
                 if exporting.full.load(Ordering::Acquire) { return StatusCode::TOO_MANY_REQUESTS.into_response(); }
                 vec![b'\n'; EXPORT].into_response()
             }))
-            .route("/internal/v1/identity/workloads/readiness-proof", post(|Json(input): Json<Value>| async { Json(input) }))
+            .route("/internal/v1/identity/workloads/readiness-proof", post(move |Json(input): Json<Value>| async move {
+                proving.readiness.fetch_add(1, Ordering::AcqRel);
+                if proving.silent.load(Ordering::Acquire) { std::future::pending::<()>().await; }
+                if proving.key_withdrawn.load(Ordering::Acquire) { Err(StatusCode::UNAUTHORIZED) } else { Ok(Json(input)) }
+            }))
             // The application answers with what it received, and the number of the proof it came with.
             .fallback(move |request: Request| async move {
                 let proof = unique_header(request.headers(), "authorization").unwrap().rsplit('.').nth(1).unwrap().to_owned();
@@ -210,7 +220,7 @@ pub(crate) mod tests {
             places: places::Places::new(),
             streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
             exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages: held::Pages::default(),
-            modules: held::Modules::default(), pace: TEST, local_auth: None, local_provider_id: None,
+            modules: held::Modules::default(), readiness: readiness::Checks::default(), pace: TEST, local_auth: None, local_provider_id: None,
             federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
             federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
             session_revocation_key: Some(signer()), membership_key: None, account_administration_key: None, local_enrollment: false,
@@ -270,6 +280,59 @@ pub(crate) mod tests {
         assert_eq!((before, &reply["proof"]), (1, &json!(2)));
         tokio::time::sleep(TICK).await;
         assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all));
+    }
+
+    fn access(app: &Arc<App>, seed: u8) -> Access {
+        Access { app: app.clone(), org: "one".into(), method: axum::http::Method::GET, handle: handle(seed), capability: None,
+            path: "/api/v1/plugins/org.example.files/x".into() }
+    }
+
+    #[tokio::test]
+    async fn members_share_the_readiness_check_and_nothing_else() {
+        let (world, app) = members(3).await;
+        let checks = (0..30).map(|number| { let app = app.clone(); async move { access(&app, number % 3).check(&binding()).await.map(|_| ()) } });
+        assert!(futures_util::future::join_all(checks).await.iter().all(Result::is_ok));
+        assert_eq!((world.readiness.load(Ordering::Acquire), world.proofs.load(Ordering::Acquire)), (1, 30));
+        // Neither a member without a session nor a withdrawn permission profits from it.
+        assert_eq!(access(&app, 99).check(&binding()).await.err(), Some(DENIED));
+        world.withdrawn.store(true, Ordering::Release);
+        assert_eq!(access(&app, 0).check(&binding()).await.err(), Some(DENIED));
+        world.withdrawn.store(false, Ordering::Release);
+        // The connection test of an administrator makes its own check.
+        assert_eq!(world.readiness.load(Ordering::Acquire), 1);
+        assert_eq!(access(&app, 0).ready(&binding()).await, Ok(()));
+        world.key_withdrawn.store(true, Ordering::Release);
+        assert_eq!((access(&app, 0).ready(&binding()).await, world.readiness.load(Ordering::Acquire)), (Err(DENIED), 3));
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_readiness_key_is_noticed_after_a_second() {
+        let (world, app) = members(1).await;
+        let start = Instant::now();
+        assert!(access(&app, 0).check(&binding()).await.is_ok());
+        world.key_withdrawn.store(true, Ordering::Release);
+        tokio::time::sleep_until(start + Duration::from_millis(1100)).await;
+        for _ in 0..2 { assert_eq!(access(&app, 0).check(&binding()).await.err(), Some(DENIED)); }
+        world.key_withdrawn.store(false, Ordering::Release);
+        assert!(access(&app, 0).check(&binding()).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_transfer_ends_in_five_seconds_when_the_key_is_withdrawn_and_identity_stops() {
+        let (world, app) = members(1).await;
+        assert!(access(&app, 0).check(&binding()).await.is_ok());
+        let withdrawn = Instant::now();
+        world.key_withdrawn.store(true, Ordering::Release);
+        // The transfer's last successful check uses the readiness from before the withdrawal, as late as it can.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let (_, last) = access(&app, 0).check(&binding()).await.unwrap();
+        assert!(last.since <= withdrawn && last.due > withdrawn + CHECK_INTERVAL);
+        world.silent.store(true, Ordering::Release);
+        tokio::time::sleep_until(last.due).await;
+        let (access, binding) = (access(&app, 0), binding());
+        assert_eq!(recheck(last, || access.check(&binding)).await.err(), Some(UNAVAILABLE));
+        assert!(withdrawn.elapsed() < Duration::from_secs(5), "{:?}", withdrawn.elapsed());
+        assert!(withdrawn.elapsed() > Duration::from_secs(4), "{:?}", withdrawn.elapsed());
     }
 
     #[tokio::test]

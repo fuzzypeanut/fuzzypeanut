@@ -29,13 +29,13 @@ Measure revocation from the authoritative transaction commit to the last allowed
 
 The five seconds promise the following, counted from the commit of the withdrawal:
 
-- **New requests** are checked one by one, so each request that begins after the commit is refused.
+- **New requests** are checked one by one, so each request that begins after the commit is refused. One part is shared: whether the application's workload still proves its own identity. The Gateway uses such an answer for all requests to the same workload for up to one second from the beginning of that check. When a workload's readiness key is withdrawn while its route stays active, a new request can therefore pass for up to one second more, and an open transfer for about one second more than below. Sessions, permissions and routes are never shared, so signing out, removing a permission, and disabling, removing or replacing an application work without this second.
 - **Open downloads, WebDAV uploads and streams** are checked again every second. The Gateway passes on nothing while a check is due or running. A check that had begun before the commit can still allow data for up to about two seconds after it.
 - **Uploads from an application in the browser** are kept in the Gateway until the last byte has arrived, for at most five minutes. Access is checked after that, and the application gets nothing of a refused upload. Only a signed-in member with access can send more than 256 KiB or take longer than a moment. The same holds for contacts and events from connected devices and for settings that an administrator saves.
 - **Answers for calendar and contacts devices** are checked again every second too, whatever their size. They end after ten minutes at the latest.
 - **Lists, settings and other answers of the platform itself, and the modules of applications**, are not checked again while they are sent. An answer ends after two minutes at the latest and a module after ten, so a slow client can receive one for that long after the withdrawal. An audit export is checked every second.
 - **The end of an answer** that is in the Gateway's buffers is sent without another check, up to about 150 KiB. For a small file that can be the whole file.
-- **The end.** A refusal ends the transfer at once. When the checks get no answer, the transfer ends 4.5 seconds after the last successful check began.
+- **The end.** A refusal ends the transfer at once. When the checks get no answer, the transfer ends 4.5 seconds after the last successful check began, or after the shared check of the workload that it used, whichever is older.
 - **Data that waits in the Gateway** at that moment is dropped. Over HTTP/1.1 the connection is reset. Over HTTP/2, which shares a connection between responses, the kernel's queue of at most 128 KiB and small buffers in the Gateway can still be sent. A slow client can receive the last of them after the five seconds.
 - **Not covered:** data that has left the Gateway, in the network or on the person's device. A slow client can still read it later. No withdrawal takes back what a person has already received.
 
