@@ -120,7 +120,7 @@ Before you start:
   ```
 
 - [ ] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Once Pages serves a release, the option is refused. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
-- [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within a day, before the run's Pages artifact expires: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
+- [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within seven days of the publish job, while the signed release that they install is still kept: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
 - [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
 
@@ -178,7 +178,7 @@ Only after a development release has been published with the steps above. Run th
 
 ## Every stable release (PRD 0095)
 
-- [ ] Choose the candidate: a published development release, at most 30 days old. For 1.0.0 it must be one made after the stable public key was committed.
+- [ ] Choose the candidate: a published development release, at most 30 days old. For 1.0.0 it must be one made after the stable public key was committed. An installation that should move to 1.0.0 must stay on this candidate until 1.0.0 is out: a newer development release is refused and waits for the next stable release ([INSTALL.md](../INSTALL.md)).
 - [ ] Merge `docs/releases/X.Y.Z.json` ([format](releases/README.md)) with every gate passed on that candidate. You enter G-9 yourself: it is your approval for production.
 - [ ] Start the workflow: `gh workflow run stable.yml --ref main -f version=X.Y.Z --repo fuzzypeanut/fuzzypeanut`. It first checks everything without a key. Then open the run in Actions, choose **Review deployments** and approve `stable`. No package is public until the signed release has been installed on fresh hosts.
 - [ ] If a job fails after `sign`, use **Re-run failed jobs** within 7 days. The same signed files are used again. If `source:X.Y.Z` is already published, do not start a new run for that version.
