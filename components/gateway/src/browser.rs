@@ -1,4 +1,5 @@
 pub(crate) mod settings;
+use crate::upload::Upload;
 use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
@@ -15,8 +16,14 @@ async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<O
     let upstream = authority.client.post(authority.url("/internal/v1/identity/sessions/lookup", None))
         .bearer_auth(proof).json(&json!({"handle":handle,"organization":organization}));
     match super::json_reply(upstream).await {
-        Ok(session) => Ok(Some(session)),
-        Err(DENIED) => Ok(None),
+        Ok(session) => {
+            app.places.note(handle, session["actorId"].as_str().and_then(|id| Uuid::parse_str(id).ok()));
+            Ok(Some(session))
+        }
+        Err(DENIED) => {
+            app.places.note(handle, None);
+            Ok(None)
+        }
         Err(error) => Err(error),
     }
 }
@@ -77,6 +84,16 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(result)).into_response())
 }
 
+/// The provider reads and writes its database, hashes the password and creates the session at Identity. That can take
+/// longer than an access check on a busy host, and a sign-in that is given up may have spent a single-use code.
+const SIGN_IN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Requests that sign in at the credential provider. Identity checks the provider's policy again for each session.
+fn signs_in(path: &str) -> bool {
+    matches!(path, "/api/v1/auth/local/login" | "/api/v1/auth/local/recover"
+        | "/api/v1/auth/local/passkeys/begin" | "/api/v1/auth/local/passkeys/finish")
+}
+
 pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     // PRD 0041: without a native provider every native-credential route is absent.
     if app.local_auth.is_none() { return Err(StatusCode::NOT_FOUND); }
@@ -102,8 +119,7 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
     // Do not send a password or consume a recovery code at a disabled provider.
     // Identity independently checks the current policy before issuing a session.
     if let Some(id) = &app.local_provider_id
-        && matches!(parts.uri.path(), "/api/v1/auth/local/login" | "/api/v1/auth/local/recover"
-            | "/api/v1/auth/local/passkeys/begin" | "/api/v1/auth/local/passkeys/finish")
+        && signs_in(parts.uri.path())
         && !enabled_providers(&app).await.contains(id) {
         return Err(DENIED);
     }
@@ -145,7 +161,14 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
             outbound = outbound.header(header::COOKIE, format!("__Host-fp_passkey={cookie}"));
         }
     }
-    timeout(CHECK_TIMEOUT, async {
+    let limit = if signs_in(parts.uri.path()) { SIGN_IN_TIMEOUT } else { CHECK_TIMEOUT };
+    let reply = provider_reply(outbound, limit).await?;
+    if parts.uri.path().ends_with("/logout") && let Some(handle) = session(&parts.headers) { app.places.note(&handle, None); }
+    Ok(reply)
+}
+
+async fn provider_reply(outbound: reqwest::RequestBuilder, limit: std::time::Duration) -> Result<Response> {
+    timeout(limit, async {
         let mut upstream = outbound.send().await.map_err(|_| UNAVAILABLE)?;
         if upstream.status().is_redirection() { return Err(UNAVAILABLE); }
         let mut response = Response::builder().status(upstream.status())
@@ -928,6 +951,7 @@ pub async fn logout(State(app): State<Arc<App>>, request: Request) -> Result<Res
             .post(authority.url("/internal/v1/identity/sessions/revoke", None)).bearer_auth(proof)
             .json(&json!({"handle":handle})).send()).await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
         if response.status() != StatusCode::NO_CONTENT { return Err(UNAVAILABLE); }
+        app.places.note(&handle, None);
     } else if request.headers().get_all(header::COOKIE).iter().any(|value| {
         value.to_str().is_ok_and(|value| value.split(';').any(|cookie|
             cookie.trim_start().starts_with("__Host-fp_session=")))
@@ -1382,6 +1406,30 @@ fn provider_route<'a, T>(federation: &std::collections::BTreeMap<String, T>, pat
     Ok((route, Some(id)))
 }
 
+/// Reads the body of an administrator's request. One that is large or slow needs a current session of a member of the
+/// organization, and has a slot for uploads until the request ends. What the member may do is checked after that.
+pub(crate) async fn member_body(app: &App, handle: &str, organization: &str, body: Body, limit: usize)
+    -> Result<(Vec<u8>, Vec<tokio::sync::OwnedSemaphorePermit>)>
+{
+    let mut upload = Upload::new(body, app.pace, limit).uncounted();
+    let mut slots = Vec::new();
+    let read = async {
+        if !upload.small().await? {
+            let member = timeout(CHECK_TIMEOUT, lookup(app, handle, Some(organization))).await.map_err(|_| UNAVAILABLE)??
+                .ok_or(DENIED)?;
+            let account = member["actorId"].as_str().and_then(|id| Uuid::parse_str(id).ok()).ok_or(UNAVAILABLE)?;
+            slots = app.uploads.open(None, account, organization)?;
+            upload.rest().await?;
+        }
+        Ok(())
+    }.await;
+    match read {
+        Err(StatusCode::PAYLOAD_TOO_LARGE) => Err(INVALID),
+        Err(error) => Err(error),
+        Ok(()) => Ok((upload.into_data(), slots)),
+    }
+}
+
 pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
     let (parts, body) = request.into_parts();
@@ -1487,13 +1535,12 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
     let release = if available || route == APPLICATION_ACTIONS { None } else { release_operation(action) };
     let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() || available { std::time::Duration::from_secs(30) }
         else if discovery || test_sign_in || matches!(route, PROVIDERS | CAPABILITY_PROVIDERS) { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
+    let limit = if discovery || test_sign_in { 0 } else if action==ADMIT_PLUGIN { 256*1024 } else if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
+    let (input, _slots) = if writing { member_body(&app, &handle, organization, body, limit).await? } else { Default::default() };
     timeout(peer_timeout, async {
         let mutation = if discovery || test_sign_in {
-            if !to_bytes(body, 0).await.map_err(|_| INVALID)?.is_empty() { return Err(INVALID); }
             None
         } else if action==ADMIT_PLUGIN {
-            let input = timeout(CHECK_TIMEOUT,to_bytes(body,256*1024)).await.map_err(|_| INVALID)?
-                .map_err(|_| INVALID)?;
             Some(json!(std::str::from_utf8(&input).map_err(|_| INVALID)?))
         } else if writing {
             let revision = unique_header(&parts.headers, "if-match")
@@ -1502,8 +1549,6 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 .and_then(|value| value.parse::<i64>().ok()).ok_or(INVALID)?;
             let request_id = unique_header(&parts.headers, "idempotency-key")
                 .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
-            let limit = if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
-            let input = timeout(CHECK_TIMEOUT,to_bytes(body,limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
             if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
                 if !input.is_empty() { return Err(INVALID); }
                 let operation = if action==STAGE_PROVIDER { "stage-oidc-provider" } else { "activate-oidc-provider" };
@@ -1983,6 +2028,41 @@ mod available_tests {
         assert_eq!(available_change(input(review), false, "o", "r", 1, Some(&key)).err(), Some(INVALID));
         let refresh = available_change(input(json!({"operation":"refresh"})), false, "o", "r", 3, None).unwrap();
         assert_eq!(refresh, json!({"operation":"refresh","revision":3,"requestId":"r"}));
+    }
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    #[test]
+    fn only_sign_in_requests_get_the_longer_limit() {
+        for path in ["login", "recover", "passkeys/begin", "passkeys/finish"] {
+            assert!(signs_in(&format!("/api/v1/auth/local/{path}")), "{path}");
+        }
+        for path in ["logout", "devices", "password/change", "recovery-codes/rotate", "authenticator/replace",
+            "authenticator/replace/confirm", "passkeys/list", "passkeys/remove", "passkeys/enroll", "login/", "enrollment/finish"] {
+            assert!(!signs_in(&format!("/api/v1/auth/local/{path}")), "{path}");
+        }
+        assert!(!signs_in("/api/v1/admin/accounts/administrators"));
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_slower_than_a_check_still_gets_its_session() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let router = axum::Router::new().fallback(|| async {
+            tokio::time::sleep(CHECK_TIMEOUT + std::time::Duration::from_millis(500)).await;
+            ([(header::SET_COOKIE, "__Host-fp_session=fixture")], "{}")
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (slow, given_up) = tokio::join!(provider_reply(client.post(&url), SIGN_IN_TIMEOUT),
+            provider_reply(client.post(&url), CHECK_TIMEOUT));
+        let slow = slow.unwrap();
+        assert_eq!(slow.status(), StatusCode::OK);
+        assert_eq!(slow.headers()[header::SET_COOKIE], "__Host-fp_session=fixture");
+        assert_eq!(given_up.err(), Some(UNAVAILABLE));
     }
 }
 

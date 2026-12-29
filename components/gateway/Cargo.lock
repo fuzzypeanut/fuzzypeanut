@@ -334,6 +334,8 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "hpke",
+ "http-body",
+ "hyper-util",
  "reqwest",
  "ring",
  "rustls",

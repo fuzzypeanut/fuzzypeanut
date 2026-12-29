@@ -1,0 +1,443 @@
+//! Request bodies that the Gateway keeps until it has all of them. The proof that goes with one lives for seconds and is
+//! made after the last byte. So a slow upload holds memory for minutes.
+use super::{IDLE_LIMIT, INVALID, Result};
+use axum::{body::{Body, BodyDataStream, HttpBody}, http::StatusCode};
+use futures_util::StreamExt;
+use std::time::Duration;
+use tokio::time::{Instant, timeout_at};
+
+/// What a client can send before the Gateway asks who it is. Anything larger or slower needs access first, and then has
+/// one of the slots for uploads, which are limited for each member.
+const UNKNOWN_SIZE: usize = 256 * 1024;
+/// The same for a request that has no slot at that time, so that their number is not limited.
+pub(crate) const UNCOUNTED_SIZE: usize = 16 * 1024;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Pace {
+    /// What came with the head of the request may still be on its way through the server. Anything later is slow.
+    unknown: Duration,
+    /// How long a client with access may send nothing.
+    idle: Duration,
+    /// How long a body can take in all. Five minutes are enough for the largest one at 14 KB each second.
+    total: Duration,
+}
+
+pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(20), idle: IDLE_LIMIT, total: Duration::from_secs(300) };
+
+pub(crate) struct Upload {
+    pace: Pace,
+    limit: usize,
+    /// What arrives before the Gateway asks.
+    unknown: usize,
+    stream: BodyDataStream,
+    /// What the client announced, as far as it is allowed.
+    size: usize,
+    data: Vec<u8>,
+    started: Instant,
+}
+
+impl Upload {
+    pub(crate) fn new(body: Body, pace: Pace, limit: usize) -> Self {
+        let size = body.size_hint().lower().min(limit as u64) as usize;
+        Self { pace, limit, unknown: UNKNOWN_SIZE, stream: body.into_data_stream(), size, data: Vec::new(), started: Instant::now() }
+    }
+
+    /// For a request without a slot.
+    pub(crate) fn uncounted(self) -> Self {
+        Self { unknown: UNCOUNTED_SIZE, ..self }
+    }
+
+    /// Takes the next part of the body. `false`: that was the end.
+    async fn part(&mut self, until: Instant) -> Result<bool> {
+        match timeout_at(until, self.stream.next()).await.map_err(|_| StatusCode::REQUEST_TIMEOUT)? {
+            Some(Ok(part)) if self.data.len() + part.len() > self.limit => Err(StatusCode::PAYLOAD_TOO_LARGE),
+            Some(Ok(part)) => {
+                self.data.extend_from_slice(&part);
+                Ok(true)
+            }
+            Some(Err(_)) => Err(INVALID),
+            None => Ok(false),
+        }
+    }
+
+    /// Reads a body that is small and arrives at once, like almost every request. `false`: there is more to come.
+    pub(crate) async fn small(&mut self) -> Result<bool> {
+        while self.data.len() <= self.unknown {
+            match self.part(self.started + self.pace.unknown).await {
+                Ok(true) => {}
+                Ok(false) => return Ok(true),
+                Err(StatusCode::REQUEST_TIMEOUT) => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Reads the rest, for a client that has access.
+    pub(crate) async fn rest(&mut self) -> Result<()> {
+        self.data.reserve_exact(self.size.saturating_sub(self.data.len()));
+        while self.part((Instant::now() + self.pace.idle).min(self.started + self.pace.total)).await? {}
+        Ok(())
+    }
+
+    pub(crate) fn into_data(self) -> Vec<u8> {
+        self.data
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PACE, Pace};
+    use crate::{*, places::STRANGERS};
+    use axum::{Json, body::to_bytes, routing::post};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    const ORIGIN: &str = "https://fuzzypeanut.example";
+
+    /// Every service that the Gateway asks, in one server: which sessions exist, whether policy still allows them, and how many proofs Identity has issued.
+    #[derive(Default)]
+    struct World {
+        accounts: Mutex<BTreeMap<String, Uuid>>,
+        withdrawn: AtomicBool,
+        proofs: AtomicU64,
+        /// Requests that reached the application.
+        served: AtomicU64,
+    }
+
+    fn handle(seed: u8) -> String { URL_SAFE_NO_PAD.encode([seed; 32]) }
+
+    fn signer() -> Signer {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        Signer { issuer: "fp.gateway".into(), key_id: "test".into(), key }
+    }
+
+    fn binding() -> Value {
+        let hash = "a".repeat(64);
+        json!({"route":{"pluginId":"org.example.files","routeId":"personal","permission":"org.example.files.personal",
+            "prefix":"/api/v1/plugins/org.example.files"},"destination":{"workloadIdentity":format!("fp.workload.{hash}"),
+            "candidate":format!("sha256:{hash}"),"image":format!("files@sha256:{hash}")}})
+    }
+
+    async fn services(world: Arc<World>) -> SocketAddr {
+        let (delegating, looking, admitting) = (world.clone(), world.clone(), world.clone());
+        let (checking, serving) = (world.clone(), world);
+        let router = Router::new()
+            .route("/internal/v1/registry/routes/resolve", post(|| async { Json(binding()) }))
+            .route("/internal/v1/identity/delegations", post(move |Json(input): Json<Value>| async move {
+                let account = delegating.accounts.lock().unwrap().get(input["handle"].as_str().unwrap()).copied();
+                let account = account.ok_or(StatusCode::UNAUTHORIZED)?;
+                let number = delegating.proofs.fetch_add(1, Ordering::AcqRel) + 1;
+                let claims = json!({"sub":account.to_string(),"number":number});
+                Ok::<_, StatusCode>(Json(json!({"proof":format!("e30.{}.c2ln", URL_SAFE_NO_PAD.encode(claims.to_string()))})))
+            }))
+            .route("/internal/v1/identity/sessions/revoke", post(|| async { StatusCode::NO_CONTENT }))
+            .route("/internal/v1/identity/sessions/lookup", post(move |Json(input): Json<Value>| async move {
+                let account = looking.accounts.lock().unwrap().get(input["handle"].as_str().unwrap()).copied();
+                account.map(|account| Json(json!({"actorId":account.to_string()}))).ok_or(StatusCode::UNAUTHORIZED)
+            }))
+            .route("/internal/v1/registry/capabilities/provider", post(|| async {
+                let binding = binding();
+                Json(json!({"pluginId":binding["route"]["pluginId"],"path":binding["route"]["prefix"],
+                    "candidate":binding["destination"]["candidate"]}))
+            }))
+            // A device's password is the handle of its member here. Each check is one of the proofs.
+            .route("/internal/v1/identity/devices/access", post(move |Json(input): Json<Value>| async move {
+                let account = admitting.accounts.lock().unwrap().get(input["password"].as_str().unwrap()).copied();
+                let account = account.ok_or(StatusCode::UNAUTHORIZED)?;
+                if input["route"].is_null() { return Ok(Json(json!({"organization":"one"}))); }
+                let number = admitting.proofs.fetch_add(1, Ordering::AcqRel) + 1;
+                let claims = json!({"sub":account.to_string(),"number":number});
+                Ok::<_, StatusCode>(Json(json!({"organization":"one",
+                    "proof":format!("e30.{}.c2ln", URL_SAFE_NO_PAD.encode(claims.to_string()))})))
+            }))
+            // No application here has settings that a member may change.
+            .route("/internal/v1/registry/applications", post(|| async { Json(json!({"routes":[]})) }))
+            .route("/api/v1/authorization/check", post(move || async move {
+                Json(json!({"decision":if checking.withdrawn.load(Ordering::Acquire) { "deny" } else { "allow" }}))
+            }))
+            .route("/.well-known/fp/readiness", post(|| async { Json(json!({"proof":"ready"})) }))
+            .route("/internal/v1/identity/workloads/readiness-proof", post(|Json(input): Json<Value>| async { Json(input) }))
+            // The application answers with what it received, and the number of the proof it came with.
+            .fallback(move |request: Request| async move {
+                let proof = unique_header(request.headers(), "authorization").unwrap().rsplit('.').nth(1).unwrap().to_owned();
+                let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof).unwrap()).unwrap();
+                serving.served.fetch_add(1, Ordering::AcqRel);
+                let body = to_bytes(request.into_body(), REQUEST_LIMIT).await.unwrap();
+                Json(json!({"size":body.len(),"proof":claims["number"]}))
+            })
+            .layer(axum::extract::DefaultBodyLimit::disable());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        address
+    }
+
+    async fn app(world: Arc<World>) -> App {
+        let origin: Url = format!("http://{}/", services(world).await).parse().unwrap();
+        let peer = || Peer { origin: origin.clone(), client: Client::builder().no_proxy().build().unwrap() };
+        let destination = &binding()["destination"];
+        let text = |name: &str| destination[name].as_str().unwrap().to_owned();
+        let workload = Workload { peer: peer(), candidate: text("candidate"), image: text("image") };
+        App { public_origin: ORIGIN.into(), application_origin: None, administration_only: false, registry: peer(),
+            identity: peer(), authorization: peer(), registry_key: signer(), identity_key: signer(),
+            workloads: BTreeMap::from([(text("workloadIdentity"), Arc::new(workload))]), dynamic: None,
+            places: places::Places::new(),
+            streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: TEST, local_auth: None, local_provider_id: None,
+            federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
+            federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
+            session_revocation_key: Some(signer()), membership_key: None, account_administration_key: None, local_enrollment: false,
+            account_role_administration: false, authentication_policy_administration: false, registry_catalog_key: None,
+            registry_uninstall_target: None, registry_package_admission: false, controller_input_key: None }
+    }
+
+    fn request(handle: &str, body: Body) -> Request {
+        Request::builder().method("PUT").uri("/api/v1/plugins/org.example.files/upload").header("origin", ORIGIN)
+            .header("x-fp-organization", "one").header("cookie", format!("__Host-fp_session={handle}")).body(body).unwrap()
+    }
+
+    /// A world with one member for each seed below COUNT, and the Gateway in front of it.
+    async fn members(count: u8) -> (Arc<World>, Arc<App>) {
+        let world = Arc::new(World::default());
+        for seed in 0..count { world.accounts.lock().unwrap().insert(handle(seed), Uuid::new_v4()); }
+        let app = Arc::new(app(world.clone()).await);
+        (world, app)
+    }
+
+    /// COUNT parts of SIZE bytes, one after each PAUSE, and then the end or, with STALL, silence.
+    fn parts(count: usize, size: usize, pause: Duration, stall: bool) -> Body {
+        Body::from_stream(stream::unfold(0, move |sent| async move {
+            if sent == count {
+                if stall { std::future::pending::<()>().await; }
+                return None;
+            }
+            tokio::time::sleep(pause).await;
+            Some((Ok::<_, io::Error>(Bytes::from(vec![7; size])), sent + 1))
+        }))
+    }
+
+    async fn answer(app: &Arc<App>, seed: u8, body: Body) -> (StatusCode, Value) {
+        let response = proxy(State(app.clone()), request(&handle(seed), body)).await;
+        let status = response.status();
+        (status, serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap())
+    }
+
+    /// Real sockets need real time, so the limits are shorter here.
+    const TEST: Pace = Pace { unknown: PACE.unknown, idle: Duration::from_secs(1), total: Duration::from_secs(4) };
+    const TICK: Duration = Duration::from_millis(100);
+    /// What Files sends for one part of a file.
+    const PART: usize = 4_128_768;
+
+    #[tokio::test]
+    async fn a_slow_but_steady_upload_arrives_with_a_proof_made_after_its_last_byte() {
+        let (world, app) = members(1).await;
+        let start = Instant::now();
+        // Longer than the limit for silence, in 28 parts.
+        let sending = tokio::spawn({ let app = app.clone(); async move { answer(&app, 0, parts(28, PART / 28, TICK, false)).await } });
+        tokio::time::sleep(TICK * 20).await;
+        let before = world.proofs.load(Ordering::Acquire);
+        let (status, reply) = sending.await.unwrap();
+        assert_eq!((status, &reply["size"]), (StatusCode::OK, &json!(PART)));
+        assert!(start.elapsed() > TEST.idle * 2);
+        assert_eq!((before, &reply["proof"]), (1, &json!(2)));
+        tokio::time::sleep(TICK).await;
+        assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all));
+    }
+
+    #[tokio::test]
+    async fn a_silent_upload_and_an_endless_one_are_stopped() {
+        let (world, app) = members(1).await;
+        // Silence after five parts, and a part of one byte each time just before the limit for silence.
+        for (body, limit) in [(parts(5, 1000, TICK, true), TICK * 5 + TEST.idle), (parts(1000, 1, TEST.idle / 2, false), TEST.total)] {
+            let start = Instant::now();
+            assert_eq!(answer(&app, 0, body).await, (StatusCode::REQUEST_TIMEOUT, json!({"code":"OPERATION_NOT_DISPATCHED"})));
+            assert!((limit..limit + TICK * 8).contains(&start.elapsed()), "{:?} for {limit:?}", start.elapsed());
+        }
+        assert_eq!((world.served.load(Ordering::Acquire), app.uploads.all.available_permits()), (0, UPLOADS.all));
+        assert_eq!((PACE.idle.as_secs(), PACE.total.as_secs()), (30, 300));
+    }
+
+    #[tokio::test]
+    async fn one_member_cannot_take_the_slots_of_others() {
+        let (_, app) = members(2).await;
+        let slow = |seed: u8| { let app = app.clone(); tokio::spawn(async move { answer(&app, seed, parts(25, 1000, TICK, false)).await }) };
+        let held: Vec<_> = (0..UPLOADS.account).map(|_| slow(0)).collect();
+        tokio::time::sleep(TICK * 6).await;
+        assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all - UPLOADS.account));
+        assert_eq!(slow(0).await.unwrap(), (StatusCode::SERVICE_UNAVAILABLE, json!({"code":"OPERATION_NOT_DISPATCHED"})));
+        // The same member can still work, and another one can upload.
+        assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
+        assert_eq!(slow(1).await.unwrap().0, StatusCode::OK);
+        for upload in held { assert_eq!(upload.await.unwrap().0, StatusCode::OK); }
+    }
+
+    #[tokio::test]
+    async fn an_upload_during_which_access_was_withdrawn_never_reaches_the_application() {
+        let (world, app) = members(1).await;
+        let sending = tokio::spawn({ let app = app.clone(); async move { answer(&app, 0, parts(20, 1000, TICK, false)).await } });
+        tokio::time::sleep(TICK * 10).await;
+        assert_eq!(app.uploads.all.available_permits(), UPLOADS.all - 1);
+        world.withdrawn.store(true, Ordering::Release);
+        assert_eq!(sending.await.unwrap(), (StatusCode::FORBIDDEN, json!({"code":"OPERATION_DENIED"})));
+        assert_eq!(world.served.load(Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
+    async fn a_client_without_a_session_holds_a_slot_only_for_a_moment() {
+        let (world, app) = members(1).await;
+        // A slow one, and one that sends a lot at once.
+        for body in [parts(1000, 1, TICK, false), parts(1, PART, Duration::ZERO, true)] {
+            let start = Instant::now();
+            assert_eq!(answer(&app, 99, body).await, (StatusCode::FORBIDDEN, json!({"code":"OPERATION_DENIED"})));
+            assert!(start.elapsed() < TEST.idle, "{:?}", start.elapsed());
+        }
+        assert_eq!((world.served.load(Ordering::Acquire), app.places.free(), app.uploads.all.available_permits()), (0, (64, STRANGERS), UPLOADS.all));
+    }
+
+    #[tokio::test]
+    async fn a_large_or_slow_request_to_the_administration_needs_access_first() {
+        let (world, _) = members(1).await;
+        let mut app = app(world).await;
+        app.administration_only = true;
+        let app = Arc::new(app);
+        let settings = |seed: u8, body: Body| {
+            let request = Request::builder().method("PUT").uri("/api/v1/admin/application-settings/organization/org.example.files")
+                .header("host", "fuzzypeanut.example").header("origin", ORIGIN).header("content-type", "application/json")
+                .header("x-fp-organization", "one").header("cookie", format!("__Host-fp_session={}", handle(seed))).body(body).unwrap();
+            crate::browser::settings::manage(State(app.clone()),
+                axum::extract::Path(("organization".into(), "org.example.files".into())), request)
+        };
+        let admission = |seed: u8, body: Body| {
+            let app = app.clone();
+            async move { crate::browser::member_body(&app, &handle(seed), "one", body, 256 * 1024).await }
+        };
+        for body in [|| parts(1000, 1, TICK, false), || parts(1, 200 * 1024, Duration::ZERO, true)] {
+            let start = Instant::now();
+            assert_eq!(admission(99, body()).await.unwrap_err(), DENIED);
+            assert!(start.elapsed() < TEST.idle, "{:?}", start.elapsed());
+        }
+        for body in [|| parts(1000, 1, TICK, false), || parts(1, PART, Duration::ZERO, true)] {
+            let start = Instant::now();
+            // Without a session, and with one that may not change settings.
+            assert_eq!(settings(99, body()).await.status(), StatusCode::UNAUTHORIZED);
+            assert_eq!(settings(0, body()).await.status(), DENIED);
+            assert!(start.elapsed() < TEST.idle, "{:?}", start.elapsed());
+        }
+        assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all));
+        // A member's slow request arrives, and holds a slot for uploads until it ends.
+        let (data, slots) = admission(0, parts(20, 1000, TICK, false)).await.unwrap();
+        assert_eq!((data.len(), app.uploads.all.available_permits()), (20_000, UPLOADS.all - 1));
+        drop(slots);
+        assert_eq!(admission(0, parts(1, 256 * 1024 + 1, Duration::ZERO, false)).await.unwrap_err(), INVALID);
+        assert!(admission(99, Body::from("small")).await.unwrap().1.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_contact_or_an_event_on_a_slow_line_arrives() {
+        use crate::carddav::{Dav, serve};
+        let (world, app) = members(1).await;
+        let put = |dav: Dav, path: &str, seed: u8, body: Body| {
+            let login = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", Uuid::new_v4(), handle(seed)));
+            serve(app.clone(), dav, Request::builder().method("PUT").uri(path).header("authorization", format!("Basic {login}"))
+                .body(body).unwrap())
+        };
+        let (contact, event) = ((Dav::Contacts, "/dav/carddav/books/personal/a.vcf"), (Dav::Calendar, "/dav/caldav/calendars/personal/a.ics"));
+        for (dav, path) in [contact, event] {
+            // As large as a contact with a photo may be, for longer than the services have for an answer.
+            let first = world.proofs.load(Ordering::Acquire);
+            let response = put(dav, path, 0, parts(25, 8192, TICK, false)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let reply: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(reply, json!({"size":25 * 8192,"proof":first + 2}));
+            // One that arrives at once needs one proof.
+            assert_eq!(put(dav, path, 0, Body::from(vec![7; 200_000])).await.unwrap().status(), StatusCode::OK);
+            assert_eq!(world.proofs.load(Ordering::Acquire), first + 3);
+            assert_eq!(put(dav, path, 0, Body::from(vec![7; 256 * 1024 + 1])).await.unwrap_err(), StatusCode::PAYLOAD_TOO_LARGE);
+            assert_eq!(put(dav, path, 0, parts(1, 1, TICK, true)).await.unwrap_err(), StatusCode::REQUEST_TIMEOUT);
+            // Without a valid password nothing of the body is waited for.
+            let start = Instant::now();
+            assert_eq!(put(dav, path, 99, parts(1, 1, TICK, true)).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+            assert!(start.elapsed() < TICK * 2, "{:?}", start.elapsed());
+        }
+        let served = world.served.load(Ordering::Acquire);
+        let sending = tokio::spawn(put(contact.0, contact.1, 0, parts(20, 1000, TICK, false)));
+        tokio::time::sleep(TICK * 10).await;
+        assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all - 1));
+        world.withdrawn.store(true, Ordering::Release);
+        assert_eq!(sending.await.unwrap().unwrap_err(), DENIED);
+        assert_eq!((world.served.load(Ordering::Acquire), app.uploads.all.available_permits()), (served, UPLOADS.all));
+    }
+
+    #[tokio::test]
+    async fn one_member_cannot_hold_every_answer() {
+        let (world, app) = members(2).await;
+        let mut open = Vec::new();
+        for _ in 0..ANSWERS.account {
+            let response = proxy(State(app.clone()), request(&handle(0), Body::from("small"))).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            // Nobody reads it yet.
+            open.push(response);
+        }
+        assert_eq!((app.places.free(), app.answers.all.available_permits()), ((64, STRANGERS), ANSWERS.all - ANSWERS.account));
+        // Refused before the application gets the request.
+        assert_eq!(answer(&app, 0, Body::from("small")).await, (StatusCode::SERVICE_UNAVAILABLE, json!({"code":"OPERATION_NOT_DISPATCHED"})));
+        assert_eq!(answer(&app, 1, Body::from("small")).await.0, StatusCode::OK);
+        // One that ends soon makes room for the next.
+        let waiting = tokio::spawn({ let app = app.clone(); async move { answer(&app, 0, Body::from("small")).await } });
+        tokio::time::sleep(TICK * 2).await;
+        let before = world.proofs.load(Ordering::Acquire);
+        open.pop();
+        // The application gets a proof that was made after the wait.
+        let (status, reply) = waiting.await.unwrap();
+        assert_eq!((status, reply["proof"].as_u64()), (StatusCode::OK, Some(before as u64 + 1)));
+        open.clear();
+        tokio::time::sleep(TICK).await;
+        assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn clients_without_a_session_do_not_take_the_places_of_members() {
+        let (world, app) = members(2).await;
+        assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
+        assert_eq!(app.places.account(&handle(0)), world.accounts.lock().unwrap().get(&handle(0)).copied());
+        // Each of them comes back at once, with a body that never ends.
+        let flood: Vec<_> = (0..300).map(|_| tokio::spawn({ let app = app.clone(); async move {
+            loop { answer(&app, 99, parts(1, 1, Duration::ZERO, true)).await; }
+        } })).collect();
+        tokio::time::sleep(TICK * 5).await;
+        assert_eq!(app.places.free(), (64, 0));
+        for _ in 0..20 { assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK); }
+        // One whom the Gateway does not know yet waits for a turn.
+        assert_eq!(answer(&app, 1, Body::from("small")).await.0, StatusCode::OK);
+        for client in flood { client.abort(); }
+        // A session that ended is a stranger's again.
+        let mut leaving = request(&handle(1), Body::empty());
+        leaving.headers_mut().remove("x-fp-organization");
+        assert!(app.places.account(&handle(1)).is_some());
+        assert_eq!(crate::browser::logout(State(app.clone()), leaving).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(app.places.account(&handle(1)), None);
+        // So is one that was refused.
+        world.withdrawn.store(true, Ordering::Release);
+        assert_eq!(answer(&app, 0, Body::from("small")).await.0, DENIED);
+        assert_eq!(app.places.account(&handle(0)), None);
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_request_needs_one_proof_and_the_size_limit_holds() {
+        let (_, app) = members(1).await;
+        assert_eq!(answer(&app, 0, Body::from("small")).await, (StatusCode::OK, json!({"size":5,"proof":1})));
+        assert_eq!(answer(&app, 0, parts(1, REQUEST_LIMIT, Duration::ZERO, false)).await.0, StatusCode::OK);
+        assert_eq!(answer(&app, 0, parts(1, REQUEST_LIMIT + 1, Duration::ZERO, false)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn a_member_an_organization_and_everybody_have_their_limits() {
+        let (uploads, member) = (Streams::new(UPLOADS), Uuid::new_v4());
+        let mut held = Vec::new();
+        for (organization, limit) in [("one", UPLOADS.organization), ("two", UPLOADS.all)] {
+            while let Ok(slots) = uploads.open(None, member, "one") { held.push(slots); }
+            assert!(held.len() >= UPLOADS.account);
+            while let Ok(slots) = uploads.open(None, Uuid::new_v4(), organization) { held.push(slots); }
+            assert_eq!(held.len(), limit);
+        }
+    }
+}

@@ -2,11 +2,13 @@ mod carddav;
 mod browser;
 mod capability;
 mod connection;
+mod places;
 mod sealed;
+mod upload;
 
 use axum::{
     Router,
-    body::{Body, Bytes, to_bytes},
+    body::{Body, Bytes},
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
@@ -27,6 +29,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch}, time::{Instant, timeout, timeout_at}};
+use upload::{PACE, Pace, Upload};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, StatusCode>;
@@ -280,8 +283,11 @@ struct App {
     identity_key: Signer,
     workloads: BTreeMap<String, Arc<Workload>>,
     dynamic: Option<DynamicWorkloads>,
-    slots: Arc<Semaphore>,
+    places: places::Places,
     streams: Streams,
+    uploads: Streams,
+    answers: Streams,
+    pace: Pace,
     local_auth: Option<Peer>,
     local_provider_id: Option<String>,
     /// Configured OIDC adapters by provider ID, each with its approved authorization origin.
@@ -394,16 +400,7 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, slots: Arc::new(Semaphore::new(64)), streams: Streams::new() })
-    }
-
-    /// A place among the requests this Gateway serves at once. The answer to a refused one is the same 503 as for a
-    /// failed service, so the log tells them apart.
-    fn slot(&self) -> Result<OwnedSemaphorePermit> {
-        self.slots.clone().try_acquire_owned().map_err(|_| {
-            eprintln!("Gateway refused a request: all of its places are taken");
-            UNAVAILABLE
-        })
+            workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: PACE })
     }
 }
 
@@ -600,7 +597,13 @@ impl Access {
 
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
-        let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
+        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?;
+        match &checked {
+            Ok(proof) => self.app.places.note(&self.handle, account(proof)),
+            Err(DENIED) => self.app.places.note(&self.handle, None),
+            Err(_) => {}
+        }
+        let proof = checked?;
         Ok((proof, Confirmation::new(started)))
     }
 }
@@ -631,9 +634,11 @@ async fn recheck<F: Future<Output = Result<(String, Confirmation)>>>(last: Confi
     }
 }
 
-/// Open WebDAV requests have their own slots, so slow devices leave those of the Shells and other requests free. One
-/// device, one account with several devices, and one organization with several accounts can each take only a part.
+/// Open WebDAV requests, uploads that are large or slow, and answers of applications have their own slots, so slow
+/// clients leave those of the Shells and other requests free. One device, one account with several devices, and one
+/// organization with several accounts can each take only a part.
 struct Streams {
+    limits: Limits,
     all: Arc<Semaphore>,
     shares: Mutex<BTreeMap<Share, Weak<Semaphore>>>,
 }
@@ -645,40 +650,64 @@ enum Share {
     Organization(String),
 }
 
-const STREAMS: usize = 64;
-const ORGANIZATION_STREAMS: usize = 48;
-const ACCOUNT_STREAMS: usize = 32;
-const DEVICE_STREAMS: usize = 16;
+#[derive(Clone, Copy)]
+struct Limits {
+    all: usize,
+    organization: usize,
+    account: usize,
+    device: usize,
+}
 
-impl Share {
-    fn limit(&self) -> usize {
-        match self {
-            Self::Device(_) => DEVICE_STREAMS,
-            Self::Account(_) => ACCOUNT_STREAMS,
-            Self::Organization(_) => ORGANIZATION_STREAMS,
+const WEBDAV: Limits = Limits { all: 64, organization: 48, account: 32, device: 16 };
+/// Each of them can hold REQUEST_LIMIT of memory for minutes. The memory limit of the container allows for that. Files
+/// sends two parts at a time from one page.
+const UPLOADS: Limits = Limits { all: 24, organization: 16, account: 6, device: 0 };
+
+/// Answers of applications that are open or awaited. A slow download holds one as long as the client takes data.
+const ANSWERS: Limits = Limits { all: 128, organization: 96, account: 32, device: 0 };
+
+impl Limits {
+    fn of(&self, share: &Share) -> usize {
+        match share {
+            Share::Device(_) => self.device,
+            Share::Account(_) => self.account,
+            Share::Organization(_) => self.organization,
         }
     }
 }
 
 impl Streams {
-    fn new() -> Self {
-        Self { all: Arc::new(Semaphore::new(STREAMS)), shares: Mutex::new(BTreeMap::new()) }
+    fn new(limits: Limits) -> Self {
+        Self { limits, all: Arc::new(Semaphore::new(limits.all)), shares: Mutex::new(BTreeMap::new()) }
     }
 
-    fn open(&self, device: Uuid, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+    /// What a request needs a slot of. DEVICE is none for a member's session.
+    fn shares(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<Arc<Semaphore>>> {
         let mut shares = self.shares.lock().map_err(|_| UNAVAILABLE)?;
         shares.retain(|_, slots| slots.strong_count() > 0);
-        let mut permits = Vec::with_capacity(4);
-        for share in [Share::Device(device), Share::Account(account), Share::Organization(organization.into())] {
-            let slots = shares.get(&share).and_then(Weak::upgrade).unwrap_or_else(|| {
-                let slots = Arc::new(Semaphore::new(share.limit()));
+        let wanted = device.map(Share::Device).into_iter().chain([Share::Account(account), Share::Organization(organization.to_owned())]);
+        Ok(wanted.map(|share| {
+            shares.get(&share).and_then(Weak::upgrade).unwrap_or_else(|| {
+                let slots = Arc::new(Semaphore::new(self.limits.of(&share)));
                 shares.insert(share, Arc::downgrade(&slots));
                 slots
-            });
-            permits.push(slots.try_acquire_owned().map_err(|_| UNAVAILABLE)?);
-        }
-        permits.push(self.all.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?);
-        Ok(permits)
+            })
+        }).chain([self.all.clone()]).collect())
+    }
+
+    fn open(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+        self.shares(device, account, organization)?.into_iter()
+            .map(|slots| slots.try_acquire_owned().map_err(|_| { places::refused(); UNAVAILABLE })).collect()
+    }
+
+    /// For requests that are over soon, such as many small ones of one page.
+    async fn wait(&self, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+        let shares = self.shares(None, account, organization)?;
+        timeout(Duration::from_secs(1), async {
+            let mut permits = Vec::with_capacity(shares.len());
+            for slots in shares { permits.push(slots.acquire_owned().await.map_err(|_| UNAVAILABLE)?); }
+            Ok(permits)
+        }).await.map_err(|_| { places::refused(); UNAVAILABLE })?
     }
 }
 
@@ -715,6 +744,12 @@ impl Authority {
             }
         }
     }
+}
+
+/// The account of a delegated proof that Identity has just issued over its authenticated connection.
+fn account(proof: &str) -> Option<Uuid> {
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof.split('.').nth(1)?).ok()?).ok()?;
+    Uuid::parse_str(claims["sub"].as_str()?).ok()
 }
 
 struct Transfer {
@@ -911,7 +946,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     }
     let org = unique_header(&parts.headers, "x-fp-organization").filter(|v| identifier(v)).ok_or(INVALID)?;
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let slot = app.slot()?;
+    let mut slots = app.places.open(&handle).await?;
     let (path, capability) = match addressed {
         Some((capability, suffix)) => {
             let bound = timeout(CHECK_TIMEOUT, capability.resolve(&app, org)).await.map_err(|_| UNAVAILABLE)??;
@@ -924,14 +959,29 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let refusal = refusal(&parts);
     let access = Access { app, org: org.into(), method: parts.method, path, handle, capability };
     let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
-    let request_body = timeout(Duration::from_secs(30), to_bytes(body, REQUEST_LIMIT))
-        .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?
-        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-    let (proof, mut confirmed) = access.check(&binding).await?;
+    let mut upload = Upload::new(body, access.app.pace, REQUEST_LIMIT);
+    let small = upload.small().await?;
+    if !small {
+        // Until now anybody can have sent this. Only a member with access may go on, in slots of their own. This proof
+        // is not used for the request.
+        let (proof, _) = access.check(&binding).await?;
+        slots = access.app.uploads.open(None, account(&proof).ok_or(UNAVAILABLE)?, org)?;
+        access.app.places.recognize(&access.handle, parts.extensions.get());
+        upload.rest().await?;
+    }
+    // The access that counts is that after the last byte.
+    let (mut proof, mut confirmed) = access.check(&binding).await?;
+    // The answer's slot is taken before the application gets the request, so no answer is lost for want of one.
+    let waiting = Instant::now();
+    let answer = access.app.answers.wait(account(&proof).ok_or(UNAVAILABLE)?, org).await?;
+    // The application needs most of the proof's few seconds, so a request that had to wait gets a new one.
+    if waiting.elapsed() > Duration::from_millis(100) { (proof, confirmed) = access.check(&binding).await?; }
+    if small { slots.clear(); }
+    slots.extend(answer);
     let (workload, _) = access.peer(&binding)?;
     let peer = &workload.peer;
     let mut upstream = peer.client.request(access.method.clone(), peer.url(&access.path, parts.uri.query()))
-        .bearer_auth(proof).body(request_body);
+        .bearer_auth(proof).body(upload.into_data());
     for name in [header::ACCEPT, header::CONTENT_TYPE, header::RANGE, header::IF_NONE_MATCH, header::IF_MATCH,
         header::HeaderName::from_static("idempotency-key")] {
         let mut values = parts.headers.get_all(&name).iter();
@@ -964,7 +1014,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         }
     }
     let body = stream_body(Transfer { authority: Authority::Session(access), binding, upstream,
-        confirmed, buffered: Bytes::new(), refusal, _slots: vec![slot] });
+        confirmed, buffered: Bytes::new(), refusal, _slots: slots });
     response.body(body).map_err(|_| ForwardFailure::after_dispatch(UNAVAILABLE))
 }
 
@@ -992,7 +1042,7 @@ async fn serve() -> Result<()> {
     rustls::crypto::ring::default_provider().install_default().map_err(|_| UNAVAILABLE)?;
     let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
     let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
-    let app = App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?;
+    let app = Arc::new(App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?);
     let addr = listener(env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))
         .map_err(|reason| {
             eprintln!("FP_GATEWAY_LISTEN {reason}");
@@ -1095,8 +1145,11 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/finish", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
-        .fallback(proxy).with_state(Arc::new(app));
-    axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections)).serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
+        .fallback(proxy).layer(axum::middleware::from_fn(connection::bounded))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app);
+    let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::default()));
+    connection::limit(server.http_builder(), connection::HEAD_TIME);
+    server.serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
 }
 
 #[tokio::main]
@@ -1253,7 +1306,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections).serve(router.into_make_service()));
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections::default()).serve(router.into_make_service()));
         let withdraw = move || {
             // The check that is in flight at the withdrawal has read the old authority, and answers late.
             delay.store(1800, Ordering::Release);
@@ -1330,7 +1383,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections).serve(router.into_make_service()));
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections::default()).serve(router.into_make_service()));
         let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
         let mut received = Vec::new();
         for (path, end) in [("/first", "0\r\n\r\n"), ("/second", "answered")] {
@@ -1352,22 +1405,22 @@ mod tests {
 
     #[test]
     fn no_device_account_or_organization_can_take_every_stream() {
-        let (streams, slow, member) = (Streams::new(), Uuid::new_v4(), Uuid::new_v4());
-        let mut held: Vec<_> = (0..DEVICE_STREAMS).map(|_| streams.open(slow, member, "one").unwrap()).collect();
+        let (streams, slow, member) = (Streams::new(WEBDAV), Some(Uuid::new_v4()), Uuid::new_v4());
+        let mut held: Vec<_> = (0..WEBDAV.device).map(|_| streams.open(slow, member, "one").unwrap()).collect();
         assert_eq!(streams.open(slow, member, "one").err(), Some(UNAVAILABLE));
         held.pop();
         held.push(streams.open(slow, member, "one").unwrap());
         // More devices of the same account.
-        while let Ok(slots) = streams.open(Uuid::new_v4(), member, "one") { held.push(slots); }
-        assert_eq!(held.len(), ACCOUNT_STREAMS);
+        while let Ok(slots) = streams.open(Some(Uuid::new_v4()), member, "one") { held.push(slots); }
+        assert_eq!(held.len(), WEBDAV.account);
         // More accounts of the same organization.
-        while let Ok(slots) = streams.open(Uuid::new_v4(), Uuid::new_v4(), "one") { held.push(slots); }
-        assert_eq!(held.len(), ORGANIZATION_STREAMS);
+        while let Ok(slots) = streams.open(Some(Uuid::new_v4()), Uuid::new_v4(), "one") { held.push(slots); }
+        assert_eq!(held.len(), WEBDAV.organization);
         // A refused request keeps no slot, and another organization is still served, within the total.
-        while let Ok(slots) = streams.open(Uuid::new_v4(), Uuid::new_v4(), "two") { held.push(slots); }
-        assert_eq!(held.len(), STREAMS);
+        while let Ok(slots) = streams.open(Some(Uuid::new_v4()), Uuid::new_v4(), "two") { held.push(slots); }
+        assert_eq!(held.len(), WEBDAV.all);
         held.clear();
-        assert_eq!(streams.all.available_permits(), STREAMS);
+        assert_eq!(streams.all.available_permits(), WEBDAV.all);
         assert!(streams.open(slow, member, "one").is_ok());
     }
 }

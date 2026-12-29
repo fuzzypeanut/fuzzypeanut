@@ -91,6 +91,19 @@ impl Scope {
         }
         Err(DENIED)
     }
+
+    /// Reads the body of a request, and returns the slots it has. One that is large or slow needs an administrator who
+    /// may read these settings, and leaves the shared slot for one of the uploads.
+    async fn body(&self, plugin: &str, body: Body, limit: usize) -> Result<(Vec<u8>, Vec<tokio::sync::OwnedSemaphorePermit>)> {
+        let mut slots = self.app.places.open(&self.handle).await?;
+        let mut upload = Upload::new(body, self.app.pace, limit);
+        if !upload.small().await? {
+            let (_, _, proof) = self.open(plugin).await?;
+            slots = self.app.uploads.open(None, crate::account(&proof).ok_or(UNAVAILABLE)?, &self.organization)?;
+            upload.rest().await?;
+        }
+        Ok((upload.into_data(), slots))
+    }
 }
 
 struct Target {
@@ -136,7 +149,7 @@ async fn diagnostic_list(app: Arc<App>, member: String, request: Request) -> Res
 }
 
 async fn available(scope: Scope, plugin: Option<&str>) -> Result<Response> {
-    let _slot = scope.app.slot()?;
+    let _place = scope.app.places.open(&scope.handle).await?;
     let routes = scope.routes().await?.into_iter().filter(|r| plugin.is_none_or(|id| id == r.plugin_id));
     let checks = futures_util::stream::iter(routes).map(|route| {
         let scope = &scope;
@@ -438,8 +451,8 @@ pub(crate) struct Cursor { before:Option<i64> }
 pub(crate) async fn history(State(app):State<Arc<App>>, axum::extract::Query(page):axum::extract::Query<Cursor>,
     request:Request) -> Result<Response> {
     if page.before.is_some_and(|n| !(1..=9_007_199_254_740_991).contains(&n)) { return Err(INVALID); }
-    let _slot = app.slot()?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let _place = app.places.open(&handle).await?;
     let org = unique_header(request.headers(),"x-fp-organization").filter(|s| identifier(s)).ok_or(INVALID)?;
     let (audit,signer) = app.audit.as_ref().ok_or(UNAVAILABLE)?;
     timeout(CHECK_TIMEOUT, async {
@@ -463,7 +476,7 @@ pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin))
 async fn diagnosis(app: Arc<App>, member: String, plugin: String, request: Request) -> Result<Response> {
     let scope = Scope::diagnosis(app, &member, &request)?;
     if request.uri().query().is_some() { return Err(INVALID); }
-    let _slot = scope.app.slot()?;
+    let _place = scope.app.places.open(&scope.handle).await?;
     let (_, target, proof) = scope.open(&plugin).await?;
     let (workload, _) = target.access.peer(&target.binding)?;
     let peer = &workload.peer;
@@ -529,11 +542,9 @@ async fn run_test(app: Arc<App>, member: String, plugin: String, setting: String
     if unique_header(request.headers(), "content-type")
         .is_none_or(|t| !t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
     { return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE); }
-    let _slot = scope.app.slot()?;
-    let bytes = timeout(std::time::Duration::from_secs(10), to_bytes(request.into_body(), TEST_LIMIT))
-        .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-    let input: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    let (bytes, _slots) = scope.body(&plugin, request.into_body(), TEST_LIMIT).await?;
     let (route, read, _) = scope.open(&plugin).await?;
+    let input: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     let field = read.settings.iter().find(|s| s["id"] == setting.as_str()
         && s["test"].is_object() && s["private"] != true).ok_or(DENIED)?;
     if !test_inputs(&field["test"], &input) { return Err(INVALID); }
@@ -582,19 +593,19 @@ async fn manage_request(app: Arc<App>, level: String, plugin: String, request: R
 {
     let scope = Scope::new(app, level, None, &request)?;
     if !identifier(&plugin) { return Err(INVALID.into()); }
-    let _slot = scope.app.slot()?;
     let write = request.method() == Method::PUT;
-    let input = if write {
+    let (bytes, _slots) = if write {
         if unique_header(request.headers(),"content-type")
             .is_none_or(|t| !t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
         { return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into()); }
-        let bytes = timeout(std::time::Duration::from_secs(30), to_bytes(request.into_body(), REQUEST_LIMIT))
-            .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-        Some(serde_json::from_slice::<Value>(&bytes).map_err(|_| INVALID)?)
-    } else { None };
+        scope.body(&plugin, request.into_body(), REQUEST_LIMIT).await?
+    } else { (Vec::new(), scope.app.places.open(&scope.handle).await?) };
     // Both operations return a full snapshot. A write needs the separate
     // read route permission too, even when the plugin splits GET and PUT.
     let (route, read, read_proof) = scope.open(&plugin).await?;
+    // JSON takes many times its size once it is parsed, so only for an administrator.
+    let input = if write { Some(serde_json::from_slice::<Value>(&bytes).map_err(|_| INVALID)?) } else { None };
+    drop(bytes);
     let change = if write { Some(scope.target(&route, Method::PUT).await?) } else { None };
     let (target, proof) = match &change {
         Some(target) => (target, target.permission(&scope).await?),

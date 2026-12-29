@@ -30,11 +30,19 @@ Measure revocation from the authoritative transaction commit to the last allowed
 The five seconds promise the following, counted from the commit of the withdrawal:
 
 - **New requests** are checked one by one, so each request that begins after the commit is refused.
-- **Open downloads, uploads and streams** are checked again every second. The Gateway passes on nothing while a check is due or running. A check that had begun before the commit can still allow data for up to about two seconds after it.
+- **Open downloads, WebDAV uploads and streams** are checked again every second. The Gateway passes on nothing while a check is due or running. A check that had begun before the commit can still allow data for up to about two seconds after it.
+- **Uploads from an application in the browser** are kept in the Gateway until the last byte has arrived, for at most five minutes. Access is checked after that, and the application gets nothing of a refused upload. Only a signed-in member with access can send more than 256 KiB or take longer than a moment. The same holds for contacts and events from connected devices and for settings that an administrator saves.
 - **Short replies**, such as those for calendar and contacts devices, are collected within two seconds (at most 4 MiB) and then sent whole, without another check. The same holds for the end of a longer answer once it is in the Gateway's buffers, up to a few hundred KiB. For a small file that can be the whole file.
 - **The end.** A refusal ends the transfer at once. When the checks get no answer, the transfer ends 4.5 seconds after the last successful check began.
 - **Data that waits in the Gateway** at that moment is dropped. Over HTTP/1.1 the connection is reset. Over HTTP/2, which shares a connection between responses, the kernel's queue of at most 128 KiB and small buffers in the Gateway can still be sent. A slow client can receive the last of them after the five seconds.
 - **Not covered:** data that has left the Gateway, in the network or on the person's device. A slow client can still read it later. No withdrawal takes back what a person has already received.
+
+Clients that have not signed in have a small number of requests and connections of their own, so they do not take those of members. The numbers are in the [Gateway's README](../components/gateway/README.md). Four limits remain:
+
+- Clients behind one address, such as an office or a proxy, share the connections of that address until they have signed in. When it is crowded, a sign-in there can fail.
+- The limits for each address do not stop a client that has many addresses. It can stay below each of them and still take most of the places for clients that have not signed in. Members who are signed in keep theirs.
+- Four signed-in members with many slow downloads can take all places for answers. Other members then get an error until one of the downloads ends.
+- The Gateway does not limit how often an address connects. A firewall or a service in front of it has to do that.
 
 Identity provider discovery and assertion exchange use operator-authorized egress, constrained redirects and replay protection. Verify issuer, audience, expiry, signature and protocol claims with reviewed libraries. Linking requires ownership proof or authorized migration. Never fall back to weaker authentication after a provider outage. Kubernetes labels restrict network paths only. Workload authentication must separately verify scoped credentials, issuer, principal and target audience.
 

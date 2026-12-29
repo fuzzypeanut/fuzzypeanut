@@ -24,6 +24,8 @@ x-auth: &auth
 x-gateway: &gateway
   <<: *runtime
   image: fuzzypeanut-shell:owner-dev
+  # As in shell.compose.yaml.
+  mem_limit: 512m
   environment:
     FP_GATEWAY_CONFIG_FILE: /run/fp/gateway.json
 x-controller-env: &controller-env
