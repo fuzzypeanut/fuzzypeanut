@@ -78,10 +78,13 @@ const ROUTE: &str = "SELECT p.route, r.target, i.snapshot, r.request_id, f.nonce
        )
      ORDER BY char_length(p.route->>'prefix') DESC
      LIMIT 2";
-const APPLICATIONS: &str = "SELECT a.plugin,a.label,a.path,a.candidate,a.frontend,a.configuration,a.navigation,
+const APPLICATIONS: &str = "SELECT a.plugin,a.label,a.path,a.candidate,a.frontend,a.withdrawn,a.navigation,a.provider,
         EXISTS (SELECT FROM registry_browser_settings s
             WHERE s.organization=a.organization AND s.plugin=a.plugin AND s.candidate=a.candidate)
-     FROM registry_browser_applications a
+     FROM (SELECT organization,plugin,label,path,candidate,frontend,configuration AS withdrawn,navigation,
+               false AS provider FROM registry_browser_applications
+           UNION ALL SELECT organization,plugin,label,path,candidate,NULL,false,NULL,true
+               FROM registry_provider_settings_routes) a
      JOIN registry_controller_key k ON k.organization=a.organization AND k.issuer=$2
         AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
      WHERE a.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5
@@ -234,16 +237,17 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
     let result = tokio::time::timeout(LIST_TIMEOUT, async {
         let Some(key) = authenticate(&db, &headers, &request, "registry:list-applications").await?
             else { return Ok::<_, sqlx::Error>(None) };
-        let routes = sqlx::query_as::<_, (String,String,String,String,Option<Value>,bool,Option<Value>,bool)>(APPLICATIONS)
+        let routes = sqlx::query_as::<_, (String,String,String,String,Option<Value>,bool,Option<Value>,bool,bool)>(APPLICATIONS)
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
         let version = semver::Version::new(1, 0, 0);
         // One entry per application: a route nested beneath another of the same plugin (such as an administrative
-        // route) is not a second application.
+        // route) is not a second application. Nor is the route of the withdrawn configuration contract, which only a
+        // package admitted before its removal can still have.
         let outer: Vec<(String,String)> = routes.iter().map(|row| (row.0.clone(), row.2.clone())).collect();
-        let routes: Vec<_> = routes.into_iter().filter(|row| !outer.iter().any(|(plugin, path)|
-            *plugin == row.0 && beneath(&row.2, path))).map(|(plugin,label,path,candidate,frontend,configuration,navigation,has_settings)| {
-            let digest = frontend.as_ref().filter(|_| !configuration).and_then(|bundle| {
+        let routes: Vec<_> = routes.into_iter().filter(|row| !row.5 && !outer.iter().any(|(plugin, path)|
+            *plugin == row.0 && beneath(&row.2, path))).map(|(plugin,label,path,candidate,frontend,_,navigation,provider,has_settings)| {
+            let digest = frontend.as_ref().and_then(|bundle| {
                 let range = bundle["mountApi"].as_str()?;
                 if !crate::version::matches(range, &version).ok()? { return None; }
                 let entry = bundle["entrypoint"].as_str()?;
@@ -251,9 +255,9 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
                     .find(|asset| asset["path"] == entry)?["digest"].as_str()
             });
             let mut summary = json!({"pluginId":plugin,"label":label,"path":path,"candidate":candidate,
-                "entryDigest":digest,"configuration":configuration,"navigation":navigation});
-            if has_settings && !configuration { summary["hasSettings"] = json!(true); }
-            summary
+                "entryDigest":digest,"navigation":navigation});
+            if has_settings { summary["hasSettings"] = json!(true); }
+            (provider, summary)
         }).collect();
         let rows = sqlx::query_as::<_, OptionalRoute>(OPTIONAL_ROUTES)
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
@@ -263,11 +267,14 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
         let actions = tokio::task::block_in_place(|| crate::actions::resolve(offers, crate::actions::stored_profile));
-        Ok(Some((routes,optional,actions)))
+        // Apart from the applications, so that only a reader who asks for them can take a provider for one.
+        let (providers, routes): (Vec<_>, Vec<_>) = routes.into_iter().partition(|(provider, _)| *provider);
+        let summaries = |rows: Vec<(bool, Value)>| rows.into_iter().map(|(_, summary)| summary).collect::<Vec<_>>();
+        Ok(Some((summaries(routes),summaries(providers),optional,actions)))
     }).await;
     match result {
-        Ok(Ok(Some((routes,optional,actions)))) if routes.len() <= 100 =>
-            reply(StatusCode::OK, json!({"routes":routes,"optional":optional,
+        Ok(Ok(Some((routes,providers,optional,actions)))) if routes.len() + providers.len() <= 100 =>
+            reply(StatusCode::OK, json!({"routes":routes,"providers":providers,"optional":optional,
                 "actions":actions.actions,"points":actions.points})),
         Ok(Ok(None)) => reply(StatusCode::FORBIDDEN,json!({"code":"CATALOG_ACCESS_DENIED"})),
         _ => reply(StatusCode::SERVICE_UNAVAILABLE,json!({"code":"CATALOG_UNAVAILABLE"})),

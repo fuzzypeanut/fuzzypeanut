@@ -219,11 +219,7 @@ struct CandidateRoute {
     entry_digest: Option<String>,
     navigation: Option<Navigation>,
     #[serde(default)]
-    configuration: bool,
-    #[serde(default)]
     has_settings: bool,
-    #[serde(skip)]
-    configuration_path: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -392,20 +388,9 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
     let degraded: std::collections::BTreeSet<String> = checked.iter()
         .filter(|(_, check)| *check == RouteCheck::Unavailable)
         .map(|(route, _)| route.plugin_id.clone()).collect();
-    let mut visible_applications = Applications::new();
-    let mut configurations = std::collections::BTreeMap::new();
-    for (route, check) in checked {
-        if check != RouteCheck::Visible || degraded.contains(&route.plugin_id) { continue; }
-        if route.configuration {
-            configurations.entry(route.plugin_id.clone()).or_insert(route);
-        } else {
-            visible_applications.insert(route.plugin_id.clone(), route);
-        }
-    }
-    for (plugin, route) in configurations {
-        let path = route.path.clone();
-        visible_applications.entry(plugin).or_insert(route).configuration_path = Some(path);
-    }
+    let visible_applications: Applications = checked.into_iter()
+        .filter(|(route, check)| *check == RouteCheck::Visible && !degraded.contains(&route.plugin_id))
+        .map(|(route, _)| (route.plugin_id.clone(), route)).collect();
     if !degraded.is_empty() && (only_plugin.is_some() || visible_applications.is_empty()) {
         return Err(UNAVAILABLE);
     }
@@ -446,14 +431,6 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                     return Err(DENIED);
                 }
                 access.authorize(&binding).await?;
-                if route.configuration {
-                    let write = super::Access { app:access.app.clone(),org:access.org.clone(),
-                        handle:access.handle.clone(),path:access.path.clone(),method:axum::http::Method::PUT,capability:None };
-                    let binding = write.route().await?;
-                    if binding["route"]["pluginId"] != route.plugin_id ||
-                        binding["destination"]["candidate"] != route.candidate { return Err(DENIED); }
-                    write.authorize(&binding).await?;
-                }
                 Ok(())
             }).await.ok();
             (route, RouteCheck::of(checked))
@@ -527,8 +504,8 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
         let capabilities = optional.remove(&route.plugin_id).unwrap_or_default();
         let parent = parents.remove(&route.plugin_id);
         let mut item = json!({"pluginId":route.plugin_id,"label":route.label,"entryDigest":entry,
-            "optionalCapabilities":capabilities,"configurationPath":route.configuration_path});
-        if route.has_settings && !route.configuration { item["hasSettings"] = json!(true); }
+            "optionalCapabilities":capabilities});
+        if route.has_settings { item["hasSettings"] = json!(true); }
         if let Some(parent) = parent { item["navigationParent"] = json!(parent); }
         item
     }).collect();
@@ -564,7 +541,7 @@ pub async fn application_settings(State(app): State<Arc<App>>,
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let mut catalog = authorized_catalog(app.clone(), &handle, organization, Some(&plugin)).await?;
-    let route = catalog.visible.remove(&plugin).filter(|r| r.has_settings && !r.configuration).ok_or(DENIED)?;
+    let route = catalog.visible.remove(&plugin).filter(|r| r.has_settings).ok_or(DENIED)?;
     let path = format!("{}/settings",route.path);
     // A nested effective route can have a different permission from the application root.
     let access = super::Access { app:app.clone(), org:organization.to_owned(), handle,
@@ -1990,10 +1967,10 @@ mod available_tests {
 mod catalog_tests {
     use super::*;
 
-    fn route(plugin: &str, configuration: bool) -> CandidateRoute {
-        let path = if configuration { format!("/api/v1/plugins/{plugin}/configuration") } else { format!("/apps/{plugin}/") };
+    fn route(plugin: &str, second: bool) -> CandidateRoute {
+        let path = format!("/api/v1/plugins/{plugin}/{}", if second { "other" } else { "main" });
         CandidateRoute { plugin_id: plugin.into(), label: plugin.into(), path, candidate: format!("sha256:{plugin}"),
-            entry_digest: None, navigation: None, configuration, has_settings: false, configuration_path: None }
+            entry_digest: None, navigation: None, has_settings: false }
     }
 
     fn plugins(applications: &Applications) -> Vec<&str> { applications.keys().map(String::as_str).collect() }
@@ -2075,7 +2052,6 @@ mod catalog_tests {
             (route("files", true), RouteCheck::Visible),
         ], None).unwrap();
         assert_eq!(plugins(&visible), ["calendar", "files"]);
-        assert_eq!(visible["files"].configuration_path.as_deref(), Some("/api/v1/plugins/files/configuration"));
         assert_eq!(degraded.into_iter().collect::<Vec<_>>(), ["mail"]);
     }
 
@@ -2102,7 +2078,7 @@ mod catalog_tests {
             (route("contacts", false), RouteCheck::Unavailable),
         ], None).unwrap();
         assert_eq!(plugins(&visible), ["calendar", "files"]);
-        assert_eq!(visible["files"].configuration_path, None);
+        assert_eq!(visible["files"].path, "/api/v1/plugins/files/main");
         assert_eq!(degraded.into_iter().collect::<Vec<_>>(), ["contacts"]);
         let (visible, degraded) = assemble_catalog(vec![(route("mail", false), RouteCheck::Denied)], None).unwrap();
         assert!(visible.is_empty() && degraded.is_empty());

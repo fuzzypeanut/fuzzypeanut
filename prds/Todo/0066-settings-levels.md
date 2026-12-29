@@ -23,7 +23,7 @@ Secrets, network access and approved providers stay in the operator's configurat
 ## State when proposed (2026-12-22)
 
 - **Appearance** already has two of the levels: an organization theme, a personal choice, and `allowOverrides` ([contract](../../contracts/shell/appearance-v1.openapi.yaml)). It is the model for this PRD.
-- **[Application configuration v1](../../contracts/plugin-configuration/v1.openapi.yaml)** covers workspace-managed settings only. It has flat text, number and boolean fields, so it can't hold a block list. The Shell, the Registry and the SDK support it; no first-party application uses it.
+- **Application configuration v1**, since removed (S-3), covers workspace-managed settings only. It has flat text, number and boolean fields, so it can't hold a block list. The Shell, the Registry and the SDK support it; no first-party application uses it.
 - **Applications** each do it their own way. Files has a separately permissioned administration screen. Mail and Calendar have personal preferences only. Documents, Spreadsheets and Presentations keep some preferences only in the browser. Contacts has none.
 
 ## Combining levels
@@ -131,7 +131,7 @@ State of the main branches on 2026-12-28, with Files 0068 ([Files #26](https://g
 | --- | --- | --- |
 | S-1 | Schema, conformance fixtures and Registry tests. All seven applications declare their settings | None |
 | S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default. It follows in its own change, after the suite pins to seven releases that declare their settings |
-| S-3 | Contract, fixtures and generated SDK types. Calendar, Contacts, Files and the three Office editors check their answers against the contract | Mail. Removal of application configuration v1, in its own change |
+| S-3 | Contract, fixtures and generated SDK types. Calendar, Contacts, Files and the three Office editors check their answers against the contract. Application configuration v1 is removed: a new package that uses it is refused with `CONFIGURATION_CONTRACT_WITHDRAWN`, and one admitted earlier keeps running without that route in the Shell. Infrastructure providers use settings v1 at the server and organization levels | Mail |
 | S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Contacts, Documents and Files store and enforce all their levels, Spreadsheets and Presentations their personal settings. Calendar serves one organization for each deployment and shares the server values through its database | Mail |
 | S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | Mail |
 | S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Contacts, Files and the Office editors read and write the same stored values as those pages. An open page finds an application that starts serving later, and asks again when an answer is missing | Mail |

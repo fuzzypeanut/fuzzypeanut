@@ -10,11 +10,9 @@ export {ApiError, capabilityPath, isCanonicalApiPath, OUTCOME_UNKNOWN, PAGE_LIMI
 import {ApiError} from './transport.js'
 import * as shell from './shell.js'
 import * as appearance from './appearance.js'
-import * as configuration from './plugin-configuration.js'
 export {shell, appearance}
 export * as settings from './settings.js'
 export * as pluginSettings from './plugin-settings.js'
-export {configuration as pluginConfigurationContract}
 
 export interface AuthenticationMethods {
   local: boolean
@@ -79,7 +77,7 @@ export const localSession = {
   logout: () => shell.localLogout()
 }
 
-export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; hasSettings?: boolean; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
+export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; hasSettings?: boolean; optionalCapabilities?: Record<string, string> }
 /** A contextual action this member may use (contracts/contextual-actions-v1.md). */
 export interface ContextualAction { id: string; host: string; point: string; pointVersion: string; provider: string; label: string; order: number; handler: string; context: string[] }
 /** Field constraints of a served point, from its signed version 1 contract. */
@@ -90,30 +88,6 @@ export const discovery = {
   organizations: (signal?: AbortSignal) => shell.listOrganizations({signal}),
   applications: (organization: string, signal?: AbortSignal): Promise<ApplicationCatalog> =>
     shell.listApplications({organization}, {signal})
-}
-
-export type ConfigurationScalar = string | number | boolean
-export interface ConfigurationField {
-  type: 'string' | 'integer' | 'number' | 'boolean'
-  title: string
-  description?: string
-  minimum?: number
-  maximum?: number
-  minLength?: number
-  maxLength?: number
-  'x-secret-reference'?: boolean
-}
-export interface PluginConfiguration {
-  revision: number
-  schema: {type:'object'; additionalProperties:false; required?:string[]; properties:Record<string, ConfigurationField>}
-  values: Record<string, ConfigurationScalar>
-}
-export const pluginConfiguration = {
-  read: (organization:string, path:string, signal?:AbortSignal) =>
-    configuration.readPluginConfiguration({path}, {headers: {'X-FP-Organization': organization}, signal}) as Promise<PluginConfiguration>,
-  write: (organization:string, path:string, change:{revision:number; requestId:string; values:PluginConfiguration['values']},
-    signal?:AbortSignal) => configuration.writePluginConfiguration({path, body: change},
-      {headers: {'X-FP-Organization': organization}, signal})
 }
 
 export interface MountContext {

@@ -305,9 +305,6 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         admin("identity","first","operator","fixture","disable-user",disabled)
         ordinary["disabled"] = disabled
     actions = ["org.fuzzypeanut.calendar.read","platform.audit.read","platform.groups.create"]
-    test_configuration = os.environ.get("FP_TEST_PLUGIN_CONFIGURATION") == "1"
-    if test_configuration:
-        actions.append("org.fuzzypeanut.calendar.configure")
     if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_OPTIONAL_BINDINGS", "FP_TEST_APP_NAVIGATION", "FP_TEST_CONTEXTUAL_ACTIONS")):
         actions.append("org.fuzzypeanut.provider.read")
     if test_removal:
@@ -335,8 +332,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.extend(install_actions)
     if test_switch:
         actions.extend([manage_providers, *(f"{owner}.{action}" for owner, action, _ in provider_routes)])
-    if test_server_settings or test_provider_policy:
+    if test_server_settings or test_provider_policy or test_switch:
         actions.append(manage_server)
+    if test_switch:
+        actions.append(manage_organization)
     if test_server_settings:
         actions.extend([manage_organization, diagnose, "org.fuzzypeanut.calendar.write"])
     if test_profile or test_server_settings:
@@ -364,11 +363,6 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.calendar.write",
                     "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
                                 "id":"settings-write","capabilityVersion":"1.0.0"}})
-            if test_configuration:
-                scopes.append("org.fuzzypeanut.calendar.configure")
-                entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.calendar.configure",
-                    "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
-                                "id":"settings","capabilityVersion":"1.0.0"}})
             if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_OPTIONAL_BINDINGS", "FP_TEST_APP_NAVIGATION", "FP_TEST_CONTEXTUAL_ACTIONS")):
                 scopes.append("org.fuzzypeanut.provider.read")
                 entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.provider.read",
@@ -420,7 +414,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
         if test_switch and organization == "org-household":
-            for name, owner, kind, target in ((manage_providers,"fp.authorization","platform.organization",organization),
+            for name, owner, kind, target in (*((name,"fp.authorization","platform.organization",organization)
+                    for name in (manage_providers, manage_server, manage_organization)),
                     *((f"{owner}.{action}",owner,"platform.route",route) for owner, action, route in provider_routes)):
                 scopes.append(name)
                 entitlements.append({"actorId":actor,"effect":"allow","action":name,
@@ -586,7 +581,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         FP_WORKLOAD_TRUST_FILE=str(auth_trust), FP_INSTALLATION_CEILING_FILE=str(ceiling),
         FP_DELEGATION_ISSUER="fixture-delegate",
         **({"FP_SETTINGS_ADMIN_ORGANIZATION":"org-household", "FP_SETTINGS_GATEWAY_ISSUER":"fixture-shell-session"}
-           if test_server_settings or test_provider_policy else {}))))
+           if test_server_settings or test_provider_policy or test_switch else {}))))
     stack.callback(authorization.terminate)
     def resume_authorization():
         if authorization.poll() is None:
@@ -930,14 +925,6 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                         WHERE action IN ('stage-oidc-provider','activate-oidc-provider') ORDER BY created_at""").fetchall() == [
                         ("stage-oidc-provider",actor,"fixture-oidc"),("activate-oidc-provider",actor,"fixture-oidc")]
                 print("PASS staged and activated provider each recorded one attributed administrative receipt",flush=True)
-            if test_configuration:
-                from sqlite3 import connect as open_settings
-                with open_settings(folder/"settings.sqlite") as db:
-                    assert db.execute("SELECT organization,request,actor,revision FROM journal").fetchall() == [
-                        ("org-household",(state/"settings-saved").read_text(),actor,1)]
-                    revision, document = db.execute("SELECT revision,document FROM settings WHERE organization='org-household'").fetchone()
-                    assert revision == 1 and json.loads(document) == {"limit":21,"credential":"secret:fixture-calendar"}
-                print("PASS application-owned settings and one actor-attributed audit record committed together",flush=True)
             if test_plugin_disable:
                 from hashlib import sha256
                 from cryptography.hazmat.primitives.serialization import load_der_private_key

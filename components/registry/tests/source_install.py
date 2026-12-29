@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 sys.argv = [sys.argv[0], "install"]
@@ -38,6 +39,7 @@ ADMIN = Ed25519PrivateKey.generate()
 ACTIVATOR = Ed25519PrivateKey.generate()
 GATEWAY = Ed25519PrivateKey.generate()
 CONTROLLER = Ed25519PrivateKey.generate()
+WITHDRAWN_CONTRACT = "/contracts/plugin-configuration/v1.openapi.yaml"
 WORK = s.WORK / "install"
 WORK.mkdir(exist_ok=True)
 
@@ -54,8 +56,21 @@ def pem(key, path):
 
 
 def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False,
-            key_id=KEY_ID):
+            key_id=KEY_ID, settings=(), configuration=False):
     def mutate(manifest):
+        if settings is None:
+            del manifest["settings"]
+        else:
+            manifest["settings"] = [{"id": f"{plugin}.note", "title": "Note", "description": "A fixture setting.",
+                                     "levels": list(levels), "type": "text", "rule": "override"}
+                                    for levels in settings]
+        if configuration:
+            # As a package used the withdrawn application configuration v1: a second route beside the application's.
+            routes = manifest["registrations"]["routes"]
+            prefix = routes[0]["prefix"]
+            routes[0]["prefix"] = prefix + "/summary"
+            routes.append({**routes[0], "id": "settings", "prefix": prefix + "/settings", "methods": ["GET", "PUT"],
+                           "contract": {**routes[0]["contract"], "path": WITHDRAWN_CONTRACT}})
         manifest["integrity"]["keyId"] = key_id
         manifest["dependencies"] = list(dependencies)
         if provider:
@@ -123,9 +138,23 @@ def post(path, command, kind, organization):
         return failure.code, json.load(failure)
 
 
-def route_status(plugin):
+def applications():
+    """The applications and the providers with settings, as the Gateway lists them."""
+    now = int(time.time())
+    claims = {"iss": "fixture-route-reader", "sub": "fixture-route-reader", "aud": "fp.registry",
+              "scope": "registry:list-applications", "org": ORG, "request": "applications", "fence": "v1",
+              "iat": now, "exp": now + 4}
+    content = ".".join(s.encoded(json.dumps(part).encode()) for part in ({"alg": "EdDSA", "kid": "default"}, claims))
+    request = urllib.request.Request(f"{ORIGIN}/internal/v1/registry/applications",
+        json.dumps({"organization": ORG}).encode(), {"Content-Type": "application/json",
+        "Authorization": "Bearer " + content + "." + s.encoded(GATEWAY.sign(content.encode()))})
+    with urllib.request.urlopen(request, context=client, timeout=5) as response:
+        return json.load(response)
+
+
+def route_status(plugin, route=""):
     """Use the Gateway's signed route lookup and its two-second CHECK_TIMEOUT."""
-    path = f"/api/v1/plugins/{plugin}"
+    path = f"/api/v1/plugins/{plugin}{route}"
     now = int(time.time())
     claims = {"iss": "fixture-route-reader", "sub": "fixture-route-reader", "aud": "fp.registry",
               "scope": "registry:resolve-route", "org": ORG, "request": "GET",
@@ -288,22 +317,29 @@ withdrawn = package("org.example.withdrawn", "1.0.0")
 write_index([notes, heavy, forged, withdrawn], serial=1, revoked={("org.example.withdrawn", "1.0.0")})
 s.catalog("source", "add", SOURCE, f"file://{s.SOURCES}/{SOURCE}/", s.FINGERPRINT)
 
-registry = subprocess.Popen([s.REGISTRY, "serve-handoff"], env=dict(s.ENVIRONMENT["runtime"],
-    FP_REGISTRY_LISTEN="127.0.0.1:8448", FP_REGISTRY_NATIVE_INSTALL_TARGET="compose"),
-    stdout=open(WORK / "registry.log", "a"), stderr=subprocess.STDOUT)
+def serve():
+    return subprocess.Popen([s.REGISTRY, "serve-handoff"], env=dict(s.ENVIRONMENT["runtime"],
+        FP_REGISTRY_LISTEN="127.0.0.1:8448", FP_REGISTRY_NATIVE_INSTALL_TARGET="compose", FP_REGISTRY_PACKAGE_ARCH="amd64"),
+        stdout=open(WORK / "registry.log", "a"), stderr=subprocess.STDOUT)
+
+
+def ready():
+    for _ in range(100):
+        try:
+            if call()[0] == 200:
+                return
+        except urllib.error.URLError:
+            assert registry.poll() is None
+            time.sleep(.1)
+    raise AssertionError("Registry did not become ready")
+
+
+registry = serve()
 fetcher = s.Fetcher()
 fetcher.start()
 client = s.ssl.create_default_context(cafile="/fixture/ca.crt")
 
-for _ in range(100):
-    try:
-        if call()[0] == 200:
-            break
-    except urllib.error.URLError:
-        assert registry.poll() is None
-        time.sleep(.1)
-else:
-    raise AssertionError("Registry did not become ready")
+ready()
 
 try:
     # Only the admitted administrative key, for this exact command and request kind.
@@ -511,7 +547,8 @@ try:
     alpha = package("org.example.alpha", "1.0.0")
     dependency = {"id": alpha.manifest["id"], "range": ">=1.0.0 <2.0.0"}
     beta = package("org.example.beta", "1.0.0", dependencies=[dict(dependency, optional=True)])
-    reader = package("org.example.reader", "1.0.0", dependencies=[dict(dependency, optional=False)])
+    reader = package("org.example.reader", "1.0.0", dependencies=[dict(dependency, optional=False)],
+                     settings=[("server", "organization", "personal")])
     report = package("org.example.report", "1.0.0", dependencies=[
         {"id": reader.manifest["id"], "range": ">=1.0.0 <2.0.0", "optional": False}])
     # Ten mandatory consumers including the two-hop Report. Optional Beta must retain its route.
@@ -709,8 +746,12 @@ try:
         return {row[0] for row in db.execute("SELECT plugin FROM registry_browser_applications WHERE organization=%s",
                                              (ORG,))}
 
+    def declaring_settings(db):
+        return {row[0] for row in db.execute("SELECT plugin FROM registry_browser_settings WHERE organization=%s", (ORG,))}
+
     with connect(s.urls["migration"]) as db:
         assert chain | {optional} <= visible(db)
+        assert declaring_settings(db) == {dependent}
         # Simulate a quarantined provider inside a rolled-back fixture transaction.
         db.execute("UPDATE registry_execution_observation SET state='quarantined' "
                    "WHERE organization=%s AND request_id=%s", (ORG, pair[0]["requestId"]))
@@ -743,13 +784,15 @@ try:
     generation = s.catalog("revoke-approval", ORG, target, generation)["generation"]
     with connect(s.urls["runtime"]) as db:
         assert not chain.intersection(visible(db)) and optional in visible(db)
+        assert not declaring_settings(db)
         assert not db.execute("SELECT 1 FROM registry_serving_activation WHERE organization=%s AND plugin=%s",
                               (ORG, dependent)).fetchall()
     assert route_status(dependent) == route_status(indirect) == 404
     assert route_status(optional) == 200
     print("PASS signed route lookup with ten mandatory consumers stays within the Gateway deadline")
     assert sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, dependent))
-    print("PASS provider loss withdraws direct and transitive dependents without removing approvals or optional users")
+    print("PASS provider loss withdraws direct and transitive dependents and their settings without removing approvals "
+          "or optional users")
     removal = {"plugin": target, "requestId": str(uuid.uuid4()), "generation": generation}
     assert post("catalog/administration", {"uninstall": {"target": "compose", "change": removal}},
                 "catalog-admin", ORG) == (409, {"code": "DEPENDENCY_IN_USE"})
@@ -1007,6 +1050,127 @@ try:
                 assert "permission denied" in str(failure), failure
                 db.rollback()
     print("PASS the runtime role cannot read source installations, sealed inputs, reviews or refreshes directly")
+    # PRD 0066 S-3: a package admitted with a route on the withdrawn configuration contract keeps its whole life cycle,
+    # while no route admits another one with it. Only the third key is still trusted here.
+    legacy = package("org.example.legacy", "1.0.0", settings=None, configuration=True, **third)
+    declaring = package("org.example.legacy", "1.1.0", **third)
+    configured = package("org.example.legacy", "1.3.0", configuration=True, **third)
+    personal = package("org.example.legacy", "1.4.0", provider=True, settings=[("organization", "personal")], **third)
+    for item in (legacy, declaring, configured, personal):
+        for hex_ in item.needed():
+            if not (s.STORE / hex_).exists():
+                (s.STORE / hex_).write_bytes(item.blobs[hex_])
+
+    def admit(item):
+        return post("catalog/admission", {"manifest": item.manifest_bytes.decode()}, "catalog-admission", ORG)
+
+    def admitted():
+        return {row[0] for row in sql("SELECT digest FROM registry_candidate UNION SELECT candidate FROM registry_admission")}
+    held = admitted()
+    for serial, item, code in ((6, configured, "CONFIGURATION_CONTRACT_WITHDRAWN"),
+                               (7, personal, "PROVIDER_PERSONAL_SETTING")):
+        assert admit(item) == (409, {"code": code})
+        (WORK / "refused.json").write_bytes(item.manifest_bytes)
+        s.catalog("stage", WORK / "refused.json", s.STORE, "amd64", error=code)
+        write_index([vault, vault_reader, vault2, vault_reader2, vault_early, vault3, vault_reader3, item], serial=serial)
+        sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+        assert refresh()
+        until(lambda: (offer("org.example.legacy") or {}).get("version") == item.version, f"index {serial}", timeout=240)
+        assert review(item) == (409, {"code": code})
+        fetched = str(uuid.uuid4())
+        s.catalog("source-fetch", SOURCE, "org.example.legacy", item.version, "amd64", fetched)
+        job = s.wait_job(SOURCE, "org.example.legacy", item.version, fetched)
+        assert (job["state"], job["code"]) == ("refused", code), job
+        assert admitted() == held
+    print("PASS a package with the withdrawn configuration contract, or of a provider with a personal setting, is "
+          "refused by upload, command line, review and source fetch, and nothing is stored")
+
+    # The database as it was before settings v1 replaced configuration v1.
+    migrations = Path("/migrations")
+    before = (migrations / "0042_provider_administration.sql").read_text()
+    start = before.index("CREATE FUNCTION registry_browser_providers(")
+    serving = (migrations / "0039_required_plugin_serving.sql").read_text()
+    view = serving.index("CREATE OR REPLACE VIEW registry_browser_settings AS")
+    sql(serving[view:serving.index(";", view) + 1])
+    sql(before[start:before.index("$$;", start) + 3].replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1))
+    sql("DROP VIEW registry_provider_settings_routes")
+    assert sql("DELETE FROM _sqlx_migrations WHERE description='one settings contract' RETURNING success") == [(True,)]
+
+    # Store the candidate with the function an earlier Registry admitted it with. The verified workloads come from a
+    # probe that declares settings and names the same images.
+    probe = copy.deepcopy(legacy.manifest)
+    probe.update(version="0.9.0", settings=[])
+    del probe["registrations"]["routes"][1:]
+    del probe["integrity"]["signature"]
+    probe["integrity"]["signature"] = s.encoded(third_key.sign(s.canonical(probe)))
+    (WORK / "probe.json").write_text(json.dumps(probe))
+    verified = s.catalog("stage", WORK / "probe.json", s.STORE, "amd64")["candidate"]
+    assert sql("SELECT registry_stage_browser_package(%s,%s::uuid,k.issuer,k.key_id,k.public_key,a.generation,%s,'amd64',"
+               "'org.example.legacy','1.0.0',%s::jsonb,p.workloads) FROM registry_controller_key k, registry_authority a, "
+               "registry_candidate p WHERE k.issuer='fixture-install-admin' AND k.organization=%s AND p.digest=%s",
+               (ORG, ACTOR, legacy.candidate, json.dumps(legacy.manifest), ORG, verified)) == [("STAGED",)]
+
+    def run_change(operation, item, previous=None):
+        """Confirm OPERATION as the Shell does and activate it once the previous release's workload is removed."""
+        named = {} if operation == "install" else {"operation": operation}
+        status, view = post("catalog/install", named, "catalog-install", ORG)
+        assert status == 200, view
+        offered = next(entry for entry in view["packages"] if entry["candidate"] == item.candidate)
+        command = {"requestId": str(uuid.uuid4()), "candidate": item.candidate, "architecture": "amd64",
+                   "generation": view["generation"], "frontend": True,
+                   "grants": [permission["id"] for permission in offered["permissions"] if not permission["optional"]]}
+        reply = post("catalog/install", {**named, "change": command}, "catalog-install", ORG)
+        assert reply == (200, {"requestId": command["requestId"], "accepted": True}), (operation, reply)
+        if previous:
+            # TEST ADAPTER (not the deployment controller): the previous release's workload was removed.
+            sql("UPDATE registry_execution_observation SET state='cleaned' WHERE organization=%s AND request_id=%s",
+                (ORG, previous))
+        activate(command["requestId"])
+        assert sql("SELECT candidate FROM registry_eligible_activation WHERE organization=%s "
+                   "AND plugin='org.example.legacy'", (ORG,)) == [(item.candidate,)]
+        return command["requestId"]
+
+    def disable_legacy():
+        generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+        disabling = {"plugin": "org.example.legacy", "requestId": str(uuid.uuid4()), "generation": generation}
+        status, reply = post("catalog/administration", {"disable": disabling}, "catalog-admin", ORG)
+        assert status == 200, reply
+        assert not sql("SELECT 1 FROM registry_eligible_activation WHERE organization=%s "
+                       "AND plugin='org.example.legacy'", (ORG,))
+
+    def unaffected():
+        """The application is listed once, without the withdrawn route, and both of its routes still resolve."""
+        view = applications()
+        ours_ = [route for route in view["routes"] if route["pluginId"] == "org.example.legacy"]
+        assert [route["path"] for route in ours_] == ["/api/v1/plugins/org.example.legacy/summary"], view
+        assert ours_[0]["entryDigest"] and "hasSettings" not in ours_[0] and "configuration" not in ours_[0], view
+        assert all(provider["pluginId"] != "org.example.legacy" for provider in view["providers"]), view
+        assert [route_status("org.example.legacy", route) for route in ("/summary", "/settings")] == [200, 200]
+        # What a Registry from before the migration reads, so that the platform can be rolled back.
+        assert sql("SELECT path,configuration FROM registry_browser_applications WHERE organization=%s "
+                   "AND plugin='org.example.legacy' ORDER BY path", (ORG,)) == [
+            ("/api/v1/plugins/org.example.legacy/settings", True), ("/api/v1/plugins/org.example.legacy/summary", False)]
+
+    running = run_change("install", legacy)
+    # The platform update: the migration runs beside the serving Registry, which then restarts.
+    s.catalog("migrate")
+    registry.terminate()
+    registry.wait()
+    registry = serve()
+    ready()
+    unaffected()
+    disable_legacy()
+    running = run_change("enable", legacy, running)
+    status, reply = admit(declaring)
+    assert status == 200 and reply["candidate"] == declaring.candidate, reply
+    running = run_change("upgrade", declaring, running)
+    running = run_change("rollback", legacy, running)
+    unaffected()
+    disable_legacy()
+    run_change("enable", legacy, running)
+    unaffected()
+    print("PASS a package admitted before configuration v1 was withdrawn keeps running over the migration "
+          "and a restart, and is disabled, enabled, upgraded and rolled back")
 finally:
     fetcher.stop()
     registry.terminate()
