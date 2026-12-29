@@ -9,6 +9,7 @@ mod federation;
 mod sharing;
 mod workload_keys;
 mod capacity;
+mod proofs;
 
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -532,6 +533,7 @@ async fn main() -> Result<()> {
                 Some(delivery) => { tokio::spawn(delivery.run(db.clone())); }
                 None => eprintln!("Audit delivery is not configured; account security events stay in the outbox."),
             }
+            tokio::spawn(proofs::run(db.clone()));
             let app = Router::new()
                 .route("/health/live", get(|| async { response(StatusCode::OK, json!({"status":"live"})) }))
                 .route("/health/ready", get(ready))

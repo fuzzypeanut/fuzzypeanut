@@ -155,7 +155,7 @@ pub async fn run(db: &PgPool, arguments: &[&str]) -> Result<()> {
             provider_id = Some(provider);
         }
         ("prune-expired", []) => {
-            sqlx::query("DELETE FROM consumed_proof WHERE expires_at < now()").execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM consumed_proof WHERE expires_at < now() - interval '1 minute'").execute(&mut *tx).await?;
             sqlx::query("DELETE FROM platform_session WHERE expires_at < now()").execute(&mut *tx).await?;
         }
         _ => bail!("invalid operator command"),
