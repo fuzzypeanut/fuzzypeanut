@@ -191,7 +191,8 @@ def main():
                     raise AssertionError("readiness timeout")
 
                 assert allowed([second, stranger, member, no_mail]) == [second, member]
-                assert Identity.asked[-1] == [second, member], "Identity is asked only about entitled members"
+                assert Identity.asked[-1] == [second, stranger, member, no_mail], "Identity is asked about every member"
+                assert allowed([stranger]) == [] and Identity.asked[-1] == [stranger], "a stranger is answered without Identity"
                 print("PASS entitled members in the order asked; a stranger and a member without the application are only absent")
 
                 assert ask([member], signed=b"other")[0] == 401
@@ -203,7 +204,7 @@ def main():
                 assert ask([member], claims={"iat": int(time.time()) - 9, "nbf": int(time.time()) - 9, "exp": int(time.time()) - 5})[0] == 401
                 print("PASS an unbound, foreign, wrongly scoped, delegated, long or expired proof is refused")
 
-                for body in ([], [member, member], many + [member], ["not-an-id"]):
+                for body in ([], [member, member], many + [member], ["not-an-id"], [member, "00000000-0000-0000-0000-000000000000"]):
                     assert ask(body[:101])[0] == 400, body[:2]
                 assert ask([member], pluginId=CALENDAR)[0] == 400
                 assert len(allowed(many[:100])) == 100
@@ -255,11 +256,24 @@ def main():
                         {"organizationId": ORG, "action": ACTION, "resource": route(PLUGIN, ROUTE)}).encode())
                     assert (status, reply["decision"]) == (200, "allow"), (status, reply)
                     assert {item.result()[0] for item in waiting} == {503}
+                    # Whoever is asked about: an outage must not tell a disabled account from a stranger.
+                    for nobody in (stranger, no_mail):
+                        assert ask([nobody])[0] == 503, nobody
+                    Identity.delay = 1
+                    waiting = [pool.submit(ask, [member]) for _ in range(40)]
+                    time.sleep(.5)
+                    assert allowed([member], name=calendar, key=calendar_key, action=CALENDAR_ACTION, routeId=CALENDAR_ROUTE) == [member]
+                    answers = [item.result()[0] for item in waiting]
+                    assert set(answers) == {200, 503}, answers
+                print("PASS one application's slow questions leave room for another's")
                 Identity.delay, Identity.status = 0, 500
+                for anybody in (member, stranger, no_mail):
+                    assert ask([anybody])[0] == 503, anybody
+                Identity.disabled = {member}
                 assert ask([member])[0] == 503
-                Identity.status = 200
+                Identity.disabled, Identity.status = set(), 200
                 assert allowed([member]) == [member]
-                print("PASS a slow or failing Identity gives no answer, and does not take members' own requests with it")
+                print("PASS a slow or failing Identity gives no answer about anybody, stranger or not, and does not take members' own requests with it")
 
                 with psycopg.connect(database("migration"), autocommit=True) as db:
                     db.execute("ALTER TABLE organization_policy RENAME TO organization_policy_away")

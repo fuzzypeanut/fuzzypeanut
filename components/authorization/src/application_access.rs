@@ -15,6 +15,12 @@ use super::*;
 use crate::trust::APPLICATION_ACCESS_SCOPE;
 
 const MAX_MEMBERS: usize = 100;
+/// Questions at once: of all workloads, and of one, so that a busy application leaves room for the others.
+pub(super) const QUESTIONS: usize = 16;
+const QUESTIONS_PER_WORKLOAD: usize = 8;
+
+/// By workload. Only a verified workload gets an entry, so the admitted keys bound its size.
+pub(super) type Workloads = std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Semaphore>>>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -39,12 +45,18 @@ pub(super) async fn check(State(app): State<Arc<App>>, headers: HeaderMap, bytes
         Ok(_) => return unauthenticated(),
         Err(_) => return unavailable(),
     };
+    let own = {
+        let Ok(mut workloads) = app.application_access_workloads.lock() else { return unavailable() };
+        workloads.entry(claims.iss.clone()).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(QUESTIONS_PER_WORKLOAD))).clone()
+    };
+    let Ok(_own) = own.try_acquire() else { return unavailable() };
     if claims.command_digest.as_deref() != Some(URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes)).as_str()) {
         return unauthenticated();
     }
     let Ok(request) = serde_json::from_slice::<Request>(&bytes) else { return invalid() };
     let distinct: HashSet<Uuid> = request.member_ids.iter().copied().collect();
-    if distinct.is_empty() || distinct.len() > MAX_MEMBERS || distinct.len() != request.member_ids.len() {
+    // Identity refuses the nil ID, which would then look like an outage.
+    if distinct.is_empty() || distinct.len() > MAX_MEMBERS || distinct.len() != request.member_ids.len() || distinct.contains(&Uuid::nil()) {
         return invalid();
     }
     let owner = match enrolled {
@@ -71,10 +83,11 @@ pub(super) async fn check(State(app): State<Arc<App>>, headers: HeaderMap, bytes
     // An enrolled organization always has a policy, so a missing one is a fault and not a withdrawal.
     let Ok(Some((revision, DbJson(policy), false))) = snapshot else { return unavailable() };
     if !policy.valid(&check.organization_id) { return unavailable(); }
-    let entitled: Vec<Uuid> = request.member_ids.iter().copied()
-        .filter(|&member| policy.permits(member, &check, &app.ceiling)).collect();
-    let Ok(enabled) = broker.enabled(&entitled).await else { return unavailable() };
+    // Identity is asked about every member, entitled or not. Otherwise the time of the answer, or a 503 during an outage of
+    // Identity, would tell a disabled account from an unknown or removed one.
+    let Ok(enabled) = broker.enabled(&request.member_ids).await else { return unavailable() };
     if Utc::now().timestamp() >= claims.exp { return unauthenticated(); }
-    let allowed: Vec<Uuid> = entitled.into_iter().filter(|member| enabled.contains(member)).collect();
+    let allowed: Vec<Uuid> = request.member_ids.into_iter()
+        .filter(|member| policy.permits(*member, &check, &app.ceiling) && enabled.contains(member)).collect();
     response(StatusCode::OK, json!({"allowedMemberIds":allowed,"policyRevision":revision}))
 }

@@ -59,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
         elif organization == "foreign":
             self.emit(200, {"allowedMemberIds": ["00000000-0000-4000-8000-00000000ffff"], "policyRevision": 1})
         else:
-            self.emit(200, {"allowedMemberIds": [item for item in body["memberIds"] if item[-1] != "0"], "policyRevision": 3})
+            self.emit(200, {"allowedMemberIds": [item.lower() for item in body["memberIds"] if item[-1] != "0"], "policyRevision": 3})
 
     def idempotent(self, path, body):
         """Exact retries replay the stored outcome; a reused key with another request conflicts."""

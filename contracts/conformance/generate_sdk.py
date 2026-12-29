@@ -433,11 +433,14 @@ impl Client {
         let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
         let decision: ApplicationAccessDecision = self.request(Method::POST, PATH_APPLICATION_ACCESS, proof, Some(&payload), None).await?;
         if !(1..=9_007_199_254_740_991).contains(&decision.policy_revision)
-            || !decision.allowed_member_ids.iter().all(|id| check.member_ids.contains(id))
+            || !decision.allowed_member_ids.iter().all(|id| check.member_ids.iter().any(|asked| asked.eq_ignore_ascii_case(id)))
         {
             return Err(Error::InvalidDecision);
         }
-        Ok(decision)
+        // The service answers in lowercase; the caller gets its own spelling back.
+        let allowed_member_ids = check.member_ids.iter()
+            .filter(|asked| decision.allowed_member_ids.iter().any(|id| asked.eq_ignore_ascii_case(id))).cloned().collect();
+        Ok(ApplicationAccessDecision { allowed_member_ids, ..decision })
     }
 
     pub async fn check_current_group_membership(&self, check: &GroupMembershipCheck, proof: &str)
@@ -480,9 +483,11 @@ def check_application_access(send, check: ApplicationAccessCheck) -> Application
         decision = ApplicationAccessDecision.from_wire(result)
     except ValueError:
         raise ValueError("Invalid authorization decision") from None
-    if not set(decision.allowedMemberIds) <= set(check.memberIds):
+    # The service answers in lowercase; the caller gets its own spelling back.
+    allowed = {item.lower() for item in decision.allowedMemberIds}
+    if not allowed <= {item.lower() for item in check.memberIds}:
         raise ValueError("Invalid authorization decision")
-    return decision
+    return ApplicationAccessDecision([item for item in check.memberIds if item.lower() in allowed], decision.policyRevision)
 
 
 def _decision(result) -> AuthorizationDecision:

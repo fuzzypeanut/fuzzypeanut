@@ -76,6 +76,8 @@ access = client.check_application_access(ApplicationAccessCheck(
     "plain", "org.example.use", "main", "1.0.0",
     ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000010"]))
 assert (access.allowedMemberIds, access.policyRevision) == (["00000000-0000-4000-8000-000000000001"], 3)
+capitals = ["AD15E5CE-660E-46D2-904B-2CC520ACBDE3"]
+assert client.check_application_access(ApplicationAccessCheck("plain", "org.example.use", "main", "1.0.0", capitals)).allowedMemberIds == capitals
 try:
     client.check_application_access(ApplicationAccessCheck("foreign", "org.example.use", "main", "1.0.0",
                                                            ["00000000-0000-4000-8000-000000000001"]))

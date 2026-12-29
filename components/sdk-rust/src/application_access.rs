@@ -75,15 +75,17 @@ impl ApplicationAccess {
     }
 
     /// The access of every member asked for. Callers share the answers and wait for each other, so that many workers
-    /// ask once. After a failure nobody asks again before a growing, random wait has passed.
+    /// ask once. The result has the caller's spelling of each ID; one that is not a UUID is `Unknown`. After a failure nobody asks again before a growing, random wait has passed.
     pub async fn check(&self, client: &Client, organization: &str, members: &[&str]) -> HashMap<String, Access> {
         let mut organizations = self.organizations.lock().await;
         let state = organizations.entry(organization.to_owned()).or_default();
         let now = Instant::now();
         state.answers.retain(|_, (sent, _)| now.duration_since(*sent) < ANSWER_VALID);
-        let mut missing: Vec<String> = members.iter()
-            .filter(|id| state.answers.get(**id).is_none_or(|(sent, _)| now.duration_since(*sent) >= REFRESH))
-            .map(|id| (*id).to_owned()).collect();
+        // One spelling per member. What is not a member ID is not asked for: it would spoil the question for the others.
+        let asked: Vec<Option<String>> = members.iter().map(|id| canonical(id)).collect();
+        let mut missing: Vec<String> = asked.iter().flatten()
+            .filter(|id| state.answers.get(*id).is_none_or(|(sent, _)| now.duration_since(*sent) >= REFRESH))
+            .cloned().collect();
         missing.sort_unstable();
         missing.dedup();
         for batch in missing.chunks(MEMBERS_PER_CHECK) {
@@ -104,7 +106,7 @@ impl ApplicationAccess {
         }
         // An answer that took too long, or that waited for the batches after it, is no longer one.
         let now = Instant::now();
-        members.iter().map(|id| ((*id).to_owned(), match state.answers.get(*id) {
+        members.iter().zip(&asked).map(|(id, asked)| ((*id).to_owned(), match asked.as_ref().and_then(|asked| state.answers.get(asked)) {
             Some((sent, allowed)) if now.duration_since(*sent) < ANSWER_VALID => if *allowed { Access::Allowed } else { Access::Denied },
             _ => Access::Unknown,
         })).collect()
@@ -143,6 +145,15 @@ impl ApplicationAccess {
     }
 }
 
+/// The lowercase form in which the platform answers; None for the nil UUID, which it refuses, and for anything else.
+fn canonical(id: &str) -> Option<String> {
+    let valid = id.len() == 36 && id.bytes().enumerate().all(|(at, byte)| match at {
+        8 | 13 | 18 | 23 => byte == b'-',
+        _ => byte.is_ascii_hexdigit(),
+    }) && id.bytes().any(|byte| !matches!(byte, b'0' | b'-'));
+    valid.then(|| id.to_ascii_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +161,15 @@ mod tests {
     fn access() -> ApplicationAccess {
         ApplicationAccess::new("fp.workload.x", Route { action: "org.example.use".into(), route_id: "main".into(),
             capability_version: "1.0.0".into() }, |_| vec![0; 64])
+    }
+
+    #[test]
+    fn member_ids_have_one_spelling() {
+        assert_eq!(canonical("AD15E5CE-660E-46D2-904B-2CC520ACBDE3").as_deref(), Some("ad15e5ce-660e-46d2-904b-2cc520acbde3"));
+        for other in ["", "alice", "00000000-0000-0000-0000-000000000000", "ad15e5ce660e46d2904b2cc520acbde3",
+            "ad15e5ce-660e-46d2-904b-2cc520acbdeg", "ad15e5ce-660e-46d2-904b2-cc520acbde3"] {
+            assert_eq!(canonical(other), None, "{other}");
+        }
     }
 
     #[test]

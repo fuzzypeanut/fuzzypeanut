@@ -303,9 +303,11 @@ def check_application_access(send, check: ApplicationAccessCheck) -> Application
         decision = ApplicationAccessDecision.from_wire(result)
     except ValueError:
         raise ValueError("Invalid authorization decision") from None
-    if not set(decision.allowedMemberIds) <= set(check.memberIds):
+    # The service answers in lowercase; the caller gets its own spelling back.
+    allowed = {item.lower() for item in decision.allowedMemberIds}
+    if not allowed <= {item.lower() for item in check.memberIds}:
         raise ValueError("Invalid authorization decision")
-    return decision
+    return ApplicationAccessDecision([item for item in check.memberIds if item.lower() in allowed], decision.policyRevision)
 
 
 def _decision(result) -> AuthorizationDecision:

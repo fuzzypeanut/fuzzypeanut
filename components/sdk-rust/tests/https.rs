@@ -43,6 +43,14 @@ fn application_access_is_shared_bounded_and_never_guessed() {
         assert_eq!(access.check(&client, "failing", &ids[..1]).await[ids[0]], Access::Unknown);
         assert!((2..=6).contains(&asked("failing").await));
 
+        // One capital letter or one ID that is none must not spoil the answer for the others.
+        let mixed = ["AD15E5CE-660E-46D2-904B-2CC520ACBDE3", "alice", ids[0]];
+        let answers = access.check(&client, "mixed", &mixed).await;
+        assert_eq!(mixed.map(|id| answers[id]), [Access::Allowed, Access::Unknown, Access::Allowed]);
+        let capitals = fuzzypeanut_sdk::ApplicationAccessCheck { organization_id: "plain".into(), action: "org.example.use".into(),
+            route_id: "main".into(), capability_version: "1.0.0".into(), member_ids: vec![mixed[0].into()] };
+        assert_eq!(client.check_application_access(&capitals, "fixture-proof").await.unwrap().allowed_member_ids, [mixed[0]]);
+
         // The generated operation, with a proof that the caller made.
         let check = fuzzypeanut_sdk::ApplicationAccessCheck { organization_id: "plain".into(), action: "org.example.use".into(),
             route_id: "main".into(), capability_version: "1.0.0".into(), member_ids: everyone[..10].to_vec() };

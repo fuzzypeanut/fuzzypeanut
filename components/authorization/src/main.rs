@@ -35,6 +35,7 @@ struct App {
     group_check_policy: Option<std::path::PathBuf>,
     capacity: tokio::sync::Semaphore,
     application_access: tokio::sync::Semaphore,
+    application_access_workloads: application_access::Workloads,
     sharing_broker: Option<sharing::Broker>,
 }
 
@@ -247,7 +248,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/organizations", get(organizations))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(16), sharing_broker: sharing::Broker::configured()? }));
+                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
         }
