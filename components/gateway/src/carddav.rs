@@ -279,19 +279,18 @@ impl Admission {
     pub(crate) async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
         if self.until.is_some_and(|until| started >= until) { return Err(StatusCode::REQUEST_TIMEOUT); }
-        let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
-        Ok((proof, Confirmation::new(started)))
+        let (proof, ready) = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
+        Ok((proof, Confirmation::new(started).resting_on(ready)))
     }
 
-    async fn authorize(&self, binding: &Value) -> Result<String> {
+    async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> {
         // Identity records its own refusal of the credential.
         let credential = device(&self.access.app, &self.command).await?.ok_or(DENIED)?;
         if credential["organization"] != self.access.org.as_str() { return Err(DENIED) }
         let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?;
-        let checked = self.access.check_delegation(binding, proof).await;
+        let checked = self.access.check_delegation(binding, proof).await.map_err(plain);
         if checked == Err(DENIED) { self.record_refusal(); }
-        checked?;
-        Ok(proof.to_owned())
+        Ok((proof.to_owned(), checked?))
     }
 
     /// Policy or the route ended the transfer while the credential is still valid, so Identity cannot know. The
@@ -354,6 +353,8 @@ struct Admitted {
     namespace: String,
     admission: Admission,
     binding: Value,
+    /// When the readiness check of the workload began.
+    ready: Instant,
 }
 
 /// Identity's check of the device credential, the provider the Registry resolves in the credential's organization,
@@ -373,12 +374,12 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     if credential["organization"] != org { return Err(UNAVAILABLE) }
     let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?.to_owned();
     app.places.note(&crate::places::device(id, password), account(&proof));
-    access.check_delegation(&binding, &proof).await?;
+    let ready = access.check_delegation(&binding, &proof).await.map_err(plain)?;
     let (workload, _) = access.peer(&binding)?;
     let namespace = provider.dav();
     // From here on Identity records only a refusal, not another use of the credential.
     command["recheck"] = json!(true);
-    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command, until: None }, binding }))
+    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command, until: None }, binding, ready }))
 }
 
 /// The request to the provider with the protocol's forwarded headers. A repeated header is refused.
@@ -443,7 +444,8 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
         // either body is open the device's authority is checked again every interval. An admitted request leaves the
         // shared slot for one of the streams, whose number is limited for each device, account and organization.
         let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
-        let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+        let Some(Admitted { proof, workload, namespace, admission, binding, ready }) = admitted else { return Ok(authenticate(dav)) };
+        confirmed = confirmed.resting_on(ready);
         let slots = app.streams.open(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
         drop(place);
         app.places.recognize(&secret, parts.extensions.get());
@@ -456,7 +458,8 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
             buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE);
     }
     let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
-    let Some(Admitted { mut proof, workload, namespace, mut admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+    let Some(Admitted { mut proof, workload, namespace, mut admission, binding, ready }) = admitted else { return Ok(authenticate(dav)) };
+    confirmed = confirmed.resting_on(ready);
     let mut slots = place;
     let mut upload = Upload::new(body, app.pace, BODY_LIMIT);
     let small = upload.small().await?;
@@ -546,7 +549,7 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
             capability: None,
         };
         let binding = provider.route(&access).await?;
-        let proof = access.authorize(&binding).await?;
+        let (proof, _) = access.authorize(&binding).await.map_err(plain)?;
         let (workload, _) = access.peer(&binding)?;
         let peer = &workload.peer;
         let available = json_reply(

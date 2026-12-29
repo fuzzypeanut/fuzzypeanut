@@ -305,7 +305,9 @@
   }
 
 
-  const refreshInterval = 2000
+  // Random, so that pages which were opened or reloaded together do not keep asking in the same moment. Never more than
+  // two seconds: a withdrawal has to show in time.
+  const refreshInterval = () => 1500 + Math.random() * 500
   function refreshSignal(parent: AbortSignal) {
     return AbortSignal.any([parent, AbortSignal.timeout(1800)])
   }
@@ -483,7 +485,7 @@
         if (failure instanceof ApiError && failure.status === 401) session = undefined
         membershipStatus = 'unavailable'
       }
-      if (!controller.signal.aborted) timer = setTimeout(refreshMembership, refreshInterval)
+      if (!controller.signal.aborted) timer = setTimeout(refreshMembership, refreshInterval())
     }
     membershipStatus = 'loading'
     void refreshMembership()
@@ -515,7 +517,7 @@
         if (refresh.failure instanceof ApiError && refresh.failure.status === 401) session = undefined
         catalogStatus = 'unavailable'
       }
-      if (!controller.signal.aborted) timer = setTimeout(refreshApplications, refreshInterval)
+      if (!controller.signal.aborted) timer = setTimeout(refreshApplications, refreshInterval())
     }
     void refreshApplications()
     return () => { controller.abort(); clearTimeout(timer) }
@@ -549,7 +551,7 @@
         audit = undefined
         auditError = active
       }
-      timer = setTimeout(refreshAudit, refreshInterval)
+      timer = setTimeout(refreshAudit, refreshInterval())
     }
     void refreshAudit()
     return () => { controller.abort(); clearTimeout(timer) }

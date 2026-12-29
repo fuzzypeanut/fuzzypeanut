@@ -53,7 +53,8 @@ pub async fn change(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes
     let Some(expires) = DateTime::from_timestamp(claims.exp, 0) else {
         return unauthorized();
     };
-    match sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
+    match sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at)
+        SELECT $1,$2,$3 WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
         .bind(&claims.iss).bind(&claims.jti).bind(expires).execute(&app.db).await
     {
         Ok(result) if result.rows_affected() == 1 => {}

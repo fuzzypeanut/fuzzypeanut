@@ -4,6 +4,7 @@ mod capability;
 mod connection;
 mod held;
 mod places;
+mod readiness;
 mod sealed;
 mod upload;
 
@@ -308,6 +309,7 @@ struct App {
     held: Streams,
     pages: held::Pages,
     modules: held::Modules,
+    readiness: readiness::Checks,
     pace: Pace,
     local_auth: Option<Peer>,
     local_provider_id: Option<String>,
@@ -429,7 +431,8 @@ impl App {
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
             workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
-            exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages, modules: held::Modules::default(), pace: PACE })
+            exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages, modules: held::Modules::default(),
+            readiness: readiness::Checks::default(), pace: PACE })
     }
 }
 
@@ -473,6 +476,22 @@ async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
 }
 
 async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
+    distinct_reply(request, limit).await.map_err(plain)
+}
+
+/// Identity's answer to a check. Its refusal for want of a place is BUSY, which a catalog check does not repeat.
+/// Every caller turns BUSY into UNAVAILABLE with `plain` before anything else sees it.
+async fn identity_reply(request: reqwest::RequestBuilder) -> Result<Value> {
+    distinct_reply(request, PROOF_REPLY_LIMIT).await
+}
+
+const BUSY: StatusCode = StatusCode::TOO_MANY_REQUESTS;
+
+fn plain(error: StatusCode) -> StatusCode {
+    if error == BUSY { UNAVAILABLE } else { error }
+}
+
+async fn distinct_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
     let (client, request) = request.build_split();
     let request = request.map_err(|_| UNAVAILABLE)?;
     let mut call = UpstreamCall::new(request.url());
@@ -481,6 +500,7 @@ async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> R
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
             401 | 403 | 404 | 409 => { call.answered = true; DENIED }
+            503 if response.headers().contains_key(header::RETRY_AFTER) => { call.failed("had no free place"); BUSY }
             status => call.failed(&format!("answered {status}")),
         });
     }
@@ -567,7 +587,8 @@ impl Access {
         Ok((dynamic.peer(identity, destination)?, identity.to_owned()))
     }
 
-    async fn authorize(&self, binding: &Value) -> Result<String> {
+    /// The delegated proof, and when the readiness check that it rests on began.
+    async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> {
         let identity = &self.app.identity;
         let route = &binding["route"];
         let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
@@ -575,13 +596,13 @@ impl Access {
         let action = route["permission"].as_str().ok_or(UNAVAILABLE)?;
         let delegate = self.app.identity_key.proof("fp.identity", "identity:delegate",
             json!({"jti":Uuid::new_v4().to_string()}))?;
-        let delegated = json_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
+        let delegated = identity_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
             .bearer_auth(delegate).json(&json!({"handle":self.handle, "organizationId":self.org,
                 "action":action,"resourceOwner":owner,"resourceType":"platform.route",
                 "resourceId":id,"capabilityVersion":"1.0.0"}))).await?;
         let delegated = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
-        self.check_delegation(binding,delegated).await?;
-        Ok(delegated.to_owned())
+        let ready = self.check_delegation(binding,delegated).await?;
+        Ok((delegated.to_owned(), ready))
     }
 
     fn route_check(&self, binding: &Value) -> Result<Value> {
@@ -594,50 +615,59 @@ impl Access {
                     "id":id,"capabilityVersion":"1.0.0"}}))
     }
 
-    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<()> {
+    /// Permission, then the workload's readiness, then the route again. Returns when the readiness check began.
+    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<Instant> {
         let authority = &self.app.authorization;
         let decision = json_reply(authority.client.post(authority.url("/api/v1/authorization/check", None))
             .bearer_auth(delegated).json(&self.route_check(binding)?)).await?;
         if decision["decision"] != "allow" {
             return Err(DENIED);
         }
-        self.ready(binding).await?;
+        let (workload, principal) = self.peer(binding)?;
+        let app = self.app.clone();
+        let subject = readiness::Subject::new(&principal, &workload);
+        let ready = self.app.readiness.ready(subject, move || async move { proven(&app, &workload, &principal).await }).await?;
         if self.route().await? != *binding {
             return Err(DENIED);
         }
-        Ok(())
+        Ok(ready)
     }
 
-    /// Whether the bound workload answers a new challenge with its own identity.
+    /// Whether the bound workload answers a new challenge with its own identity. This never uses a shared check.
     async fn ready(&self, binding: &Value) -> Result<()> {
         let (workload,principal) = self.peer(binding)?;
-        let identity = &self.app.identity;
-        let challenge = Uuid::new_v4().to_string();
-        let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
-            .json(&json!({"challenge":challenge}))).await?;
-        let proof = readiness["proof"].as_str().ok_or(UNAVAILABLE)?;
-        let ready = json_reply(identity.client.post(identity.url("/internal/v1/identity/workloads/readiness-proof", None))
-            .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;
-        if ready["workload"] != principal || ready["challenge"] != challenge {
-            return Err(UNAVAILABLE);
-        }
-        Ok(())
+        proven(&self.app, &workload, &principal).await.map_err(plain)
     }
 
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
-        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?;
+        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?.map_err(plain);
         match &checked {
-            Ok(proof) => self.app.places.note(&self.handle, account(proof)),
+            Ok((proof, _)) => self.app.places.note(&self.handle, account(proof)),
             Err(DENIED) => self.app.places.note(&self.handle, None),
             Err(_) => {}
         }
-        let proof = checked?;
-        Ok((proof, Confirmation::new(started)))
+        let (proof, ready) = checked?;
+        Ok((proof, Confirmation::new(started).resting_on(ready)))
     }
 }
 
-/// When the last successful check began, and when the next one is due.
+/// Whether WORKLOAD answers a new challenge with a proof of its own identity that Identity accepts.
+async fn proven(app: &App, workload: &Workload, principal: &str) -> Result<()> {
+    let identity = &app.identity;
+    let challenge = Uuid::new_v4().to_string();
+    let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
+        .json(&json!({"challenge":challenge}))).await?;
+    let proof = readiness["proof"].as_str().ok_or(UNAVAILABLE)?;
+    let ready = identity_reply(identity.client.post(identity.url("/internal/v1/identity/workloads/readiness-proof", None))
+        .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;
+    if ready["workload"] != principal || ready["challenge"] != challenge {
+        return Err(UNAVAILABLE);
+    }
+    Ok(())
+}
+
+/// When the last successful check, or the shared readiness check it rests on, began, and when the next one is due.
 #[derive(Clone, Copy)]
 struct Confirmation {
     since: Instant,
@@ -648,6 +678,11 @@ impl Confirmation {
     fn new(since: Instant) -> Self {
         // A check slower than the interval still leaves a moment to move data before the next one.
         Self { since, due: (since + CHECK_INTERVAL).max(Instant::now() + Duration::from_millis(50)) }
+    }
+
+    /// CONFIRMATION_LIMIT counts from the older of the two; the next check is due as before.
+    fn resting_on(self, ready: Instant) -> Self {
+        Self { since: self.since.min(ready), ..self }
     }
 }
 
