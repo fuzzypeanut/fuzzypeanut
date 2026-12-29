@@ -154,6 +154,9 @@ async fn plan_reads(connection: &mut sqlx::PgConnection) -> Result<(), sqlx::Err
         sqlx::query(read).bind("").bind("").bind("").bind("").bind("").bind("").bind(0_i64)
             .execute(&mut *connection).await?;
     }
+    // For operators and tests: pg_stat_activity shows which connections have their plans. Their latest statement does not
+    // tell, because the pool sends one of its own when a connection comes back.
+    sqlx::query("SELECT set_config('application_name','serving reads planned',false)").execute(connection).await?;
     Ok(())
 }
 
