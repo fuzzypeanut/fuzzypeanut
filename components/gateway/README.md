@@ -176,7 +176,9 @@ proxy's address, see [the installation guide](../../INSTALL.md#clients-that-shar
 When a check cannot be completed, the client gets the status 503 without
 the reason. The gateway's log has one line that names the service, its path
 and the time: `Gateway upstream registry/internal/v1/registry/applications
-answered 503 after 1802 ms`. It never contains an answer's body, a proof or a
+answered 503 after 1802 ms`. When each service was quick enough and all of them
+together were not, the line is `Gateway gave up a request: its checks together
+took longer than 2000 ms`. It never contains an answer's body, a proof or a
 header. Reads of settings on the Administration origin also carry
 `{"code": "SETTINGS_UNAVAILABLE"}`.
 
