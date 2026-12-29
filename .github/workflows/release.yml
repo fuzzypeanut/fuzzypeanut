@@ -253,6 +253,7 @@ jobs:
             done
             openssl pkeyutl -verify -rawin -pubin -inkey ../publisher.pem -sigfile suite.sig -in suite.json'
           grep -q 'development release, not for production' "$site/install.sh"
+          grep -qF 'in tools/installer/official-release.json.' "$site/install.sh"
           jq -e '.channel == "development" and (.installer | length == 2)' "$site/suite.json"
       - name: Check the notices inside every Helm package from the signed installer
         run: |
