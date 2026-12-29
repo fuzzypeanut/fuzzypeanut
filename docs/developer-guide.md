@@ -94,6 +94,8 @@ bash tools/distribution/qualify-ci.sh service files
 RUNNER_TEMP="$(mktemp -d)" bash tools/distribution/qualify-ci.sh files-browser
 ```
 
+When a pull request moves an application's pin in `compat/suite.json` to a commit with accessibility fixes, remove the fixed entries from `tools/installer/tests/accessibility-known.json` in the same pull request. The accessibility phase of the installer test fails on an entry that no longer occurs and on every finding that is not listed.
+
 Other entry points include:
 
 - [Mail service tests](https://github.com/fuzzypeanut/mail/blob/main/tests/run.sh)

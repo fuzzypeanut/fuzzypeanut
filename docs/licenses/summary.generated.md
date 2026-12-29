@@ -40,4 +40,4 @@
 
 | Package | License | Scope | Components |
 | --- | --- | --- | --- |
-
+| axe-core 4.14.1 | MPL-2.0 | dev-only | shell |
