@@ -92,7 +92,8 @@ async fn change_trust(db: &PgPool, expected: i64, replacement: Value, resume_ini
 }
 
 /// The rules for new packages only (PRD 0066 S-2 and S-3). A package that was admitted before with the same digest may
-/// be admitted again, for example when it is reinstalled from its source. `digest` is that of the verified signature.
+/// be admitted again, for example when it is reinstalled from its source. "Before" means anywhere in this installation,
+/// for every organization and architecture. `digest` is that of the verified signature.
 pub(crate) async fn check_new(db: &PgPool, manifest: &Value, digest: &str) -> Result<()> {
     let Err(code) = crate::manifest::check_settings(manifest) else { return Ok(()) };
     // A release has one digest: it is taken, and not by another one.
