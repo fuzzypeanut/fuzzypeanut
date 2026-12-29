@@ -345,12 +345,12 @@ try:
     # Only the admitted administrative key, for this exact command and request kind.
     assert call(kind="source-admin")[0] == 403
     assert call(organization="org-admin") == (403, {"code": "ACCESS_DENIED"}), "admitted only in its organization"
-    # Every connection of the serving pool plans the reads a Shell waits for before a request needs one. The last of
-    # them stays visible as the connection's latest query.
+    # Every connection of the serving pool plans the reads a Shell waits for before a request needs one. A connection
+    # gets this name only after all of them ran on it.
     def planned():
         with connect(s.urls["runtime"]) as db:
             return db.execute("""SELECT count(*) FROM pg_stat_activity WHERE usename=current_user AND state='idle'
-                AND query LIKE 'SELECT s.declarations FROM registry_browser_settings%'""").fetchone()[0] == 4
+                AND application_name='serving reads planned'""").fetchone()[0] == 4
     until(planned, "the plans of all four serving connections", timeout=60)
     print("PASS the serving reads are planned on all four database connections before a request needs them")
     # The Available view lists only what the fetcher verified: nothing before the first refresh.
