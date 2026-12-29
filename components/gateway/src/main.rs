@@ -715,7 +715,7 @@ impl Streams {
         Self { limits, all: Arc::new(Semaphore::new(limits.all)), shares: Mutex::new(BTreeMap::new()) }
     }
 
-    /// What a request needs a slot of. DEVICE is none for a member's session.
+    /// What a request needs a slot of. DEVICE is a connected device or a member's session, where those have a limit.
     fn shares(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<Arc<Semaphore>>> {
         let mut shares = self.shares.lock().map_err(|_| UNAVAILABLE)?;
         shares.retain(|_, slots| slots.strong_count() > 0);
@@ -907,7 +907,7 @@ impl Transfer {
 /// A part of an answer on its way through the connection, which may queue it. WAITING ends when the last one is gone.
 struct Piece {
     data: Bytes,
-    _waiting: mpsc::Sender<()>,
+    _waiting: Option<mpsc::Sender<()>>,
 }
 
 impl AsRef<[u8]> for Piece {
@@ -917,6 +917,8 @@ impl AsRef<[u8]> for Piece {
 fn stream_body(mut transfer: Transfer) -> Body {
     let (sender, receiver) = mpsc::channel(1);
     let (waiting, mut sent) = mpsc::channel(1);
+    // Only the parts count, so a client that stopped asking for them does not keep the slots after a refusal.
+    let queue = waiting.downgrade();
     let (confirmed, authority) = watch::channel(Some(transfer.confirmed.due));
     tokio::spawn(async move {
         // On an error the upstream is dropped even when the client has stopped polling the body.
@@ -924,24 +926,23 @@ fn stream_body(mut transfer: Transfer) -> Body {
         let mut sender = Some(sender);
         if transfer.run(&mut sender, &confirmed).await.is_err() {
             confirmed.send_replace(None);
-            return;
         }
         // The answer has ended for the server, but its last parts can wait in the queue of the connection.
         let slots = std::mem::take(&mut transfer.slots);
-        drop(transfer);
+        drop((sender, transfer, waiting));
         let _ = timeout(IDLE_LIMIT, sent.recv()).await;
         drop(slots);
     });
-    Body::from_stream(stream::unfold(Some((receiver, authority, waiting)), |state| async move {
-        let (mut receiver, mut authority, waiting) = state?;
+    Body::from_stream(stream::unfold(Some((receiver, authority, queue)), |state| async move {
+        let (mut receiver, mut authority, queue) = state?;
         let chunk = receiver.recv().await;
         loop {
             let until = *authority.borrow_and_update();
             match until {
                 None => break,
                 Some(until) if chunk.is_none() || Instant::now() < until => {
-                    return chunk.map(|data| (Ok(Bytes::from_owner(Piece { data, _waiting: waiting.clone() })),
-                        Some((receiver, authority, waiting))));
+                    return chunk.map(|data| (Ok(Bytes::from_owner(Piece { data, _waiting: queue.upgrade() })),
+                        Some((receiver, authority, queue))));
                 }
                 // The chunk is ready but its check is due: hold it until the authority is confirmed again.
                 Some(_) => if authority.changed().await.is_err() { break },
@@ -1359,6 +1360,21 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert_eq!(slots.available_permits(), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn a_refused_answer_keeps_its_slot_while_the_connection_queues_it() {
+        let (valid, slots) = (Arc::new(AtomicBool::new(true)), Arc::new(Semaphore::new(1)));
+        let mut body = transfer(&valid, &slots);
+        let queued = body.next().await.unwrap().unwrap();
+        valid.store(false, Ordering::Release);
+        tokio::time::sleep(CHECK_INTERVAL * 3 / 2).await;
+        assert_eq!(slots.available_permits(), 0);
+        // The client learns of it at once.
+        assert!(body.next().await.unwrap().is_err());
+        drop(queued);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(slots.available_permits(), 1);
     }
 
     #[tokio::test(start_paused = true)]
