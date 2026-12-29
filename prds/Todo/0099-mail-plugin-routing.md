@@ -1,6 +1,6 @@
 # PRD 0099 — Mail as the FuzzyPeanut application messaging gateway
 
-Status: **Proposed; not started.** For after 1.0.0. It waits for [0098](0098-background-access.md), for the platform contracts under [section 5](#5-platform-application-delivery-contract), and for the [owner's answers](#12-questions-for-the-owner). Engine B is on hold by the owner since 2026-12-27, so ROUTE-10 can not be met now.
+Status: **Proposed; not started.** For after 1.0.0. It waits for [0098](0098-background-access.md), for [0100](0100-application-services.md), which lets plugins provide services to each other, and for the [owner's answers](#12-questions-for-the-owner). Engine B is on hold by the owner since 2026-12-27, so ROUTE-10 can not be met now.
 
 **Repositories:** this is the canonical text. The platform repository owns the contracts between applications. Mail owns the routes, the delivery, the sending and the pages, and links here from [its index](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md).
 
@@ -34,6 +34,7 @@ These names illustrate a generic contract. No named third-party application is a
 
 Read `AGENTS.md` in both repositories and the current text of these before coding:
 
+- [0100](0100-application-services.md), plugins provide to other plugins through one registry: how Mail finds receivers and how applications call each other. This PRD is its first use.
 - [0098](0098-background-access.md), background work follows a member's current access: the first check that a workload makes without a member's request. Must be finished first.
 - [0054](../Done/0054-capability-provider-administration.md) (done), one provider for each capability and organization, and [0042](../Done/0042-cross-app-contextual-actions.md) (done), contextual actions.
 - [0066](0066-settings-levels.md) and Mail [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md): settings levels, organization records and blocked senders. Both are in progress.
@@ -48,8 +49,8 @@ What the code does today, and what follows from it:
 
 | Today | Consequence |
 | --- | --- |
-| An application calls another one from the member's browser, with the member's session, through the Gateway. The Gateway accepts a session or a connected device's credential, not a workload. On Kubernetes a workload reaches only DNS, PostgreSQL, Authorization and Audit, and only the Gateway and the activator reach it (`platform_egress` in `components/deployment-controller/src/executor.rs`). | Mail can not call a receiver without a member, and a receiver can not call Mail. This needs a platform contract ([5.2](#52-scoped-background-authority-route-02)). |
-| A capability has one provider for each organization. | It fits sending through Mail. It does not fit a list of receivers ([5.1](#51-discovery-and-admission-route-01)). |
+| An application calls another one from the member's browser, with the member's session, through the Gateway. The Gateway accepts a session or a connected device's credential, not a workload. On Kubernetes a workload reaches only DNS, PostgreSQL, Authorization and Audit, and only the Gateway and the activator reach it (`platform_egress` in `components/deployment-controller/src/executor.rs`). | Mail can not call a receiver without a member, and a receiver can not call Mail. This needs [0100](0100-application-services.md#calls-between-servers-as-03). |
+| A capability has one provider for each organization. | It fits sending through Mail. It does not fit a list of receivers, which needs many providers ([0100](0100-application-services.md#finding-providers-as-02)). |
 | The manifest can declare events, but no component publishes or consumes one. There is no shared job service. | Mail keeps its own durable work in its PostgreSQL database, as it does for sending. |
 | Every Mail account, hosted mailbox, submission and audit record belongs to a member. Synchronization and sending stop when the owner may no longer use Mail, and after 30 days without a request of theirs (15 minutes for a hosted mailbox). | A route on a member's mailbox stops with that member. See [question 1](#12-questions-for-the-owner). |
 | Mail's Calendar integration acts only on a member's deliberate action. | It is no precedent for a worker that acts as a member. |
@@ -141,46 +142,24 @@ No engine-specific field belongs in the receiving plugin's contract.
 
 ### 5.1 Discovery and admission [ROUTE-01]
 
-A plugin opts in with a signed, versioned declaration of a receiver interface that the platform owns. Mail lists the eligible plugins of the organization and asks each for its destinations.
+A receiver implements the platform's interface `fp.mail.receiver` *(proposed name)*. Mail uses it with **many** providers. Declaration, checks, the list of providers and their destinations are in [0100](0100-application-services.md#design). Special to mail:
 
-**What fits.** Each receiver provides a capability in its own namespace with one common local name, proposed `<plugin ID>.mail-receiver`, on its own route. The platform publishes the one OpenAPI contract, as it does for [Office resources](../../contracts/capabilities/office-resources.openapi.json). The manifest allows this today.
-
-**What is missing.** Mail can not list the receivers. A consumer must name each capability ID in its signed manifest, so a new receiver would need a new Mail release. The Registry already finds a provider by local name for CardDAV and CalDAV ([handoff 1.14](../../contracts/registry/handoff-v1.md)), but answers `CAPABILITY_AMBIGUOUS` when there is more than one. Needed: a new handoff version with an operation that returns every eligible provider of a local name, and a Gateway operation that gives Mail this list for the current organization.
-
-**Why not an extension point.** [Contextual actions](../../contracts/contextual-actions-v1.md) do allow several contributors. But the list exists only in a member's browser, follows that member's access, carries only text fields to a frontend handler and grants no call. A worker can not use it.
-
-- The Registry checks namespace, route, permission, contract version, artifacts and activation, as for every capability. A declaration grants nothing.
-- Mail stores the plugin ID, the contract's major version and the opaque destination ID. The release that serves is resolved for each delivery. An upgrade or rollback to an incompatible contract pauses the route and never retargets it.
-- The administrator's browser reads the destinations from the receiver's own route, with the administrator's session. So the receiver lists only what this administrator may grant. A destination has a stable ID, a label, its availability and its limits.
+- Mail stores the plugin ID, the interface's major version and the opaque destination ID in the route. The release that serves is resolved for each delivery. An incompatible one pauses the route and never retargets it.
+- The administrator's browser reads the destinations from the receiver with the administrator's session. So the receiver lists only what this administrator may grant. A destination also states its limits for messages and attachments.
 - Disabled, uninstalled, unauthorized and incompatible receivers can not be selected. An existing route shows the reason and keeps its held work.
-- A new receiver needs no change in Mail. The SDKs get an example, and the test receiver comes from the plugin template.
+- A new receiver needs no change in Mail. The test receiver comes from the plugin template.
 
 Names and paths marked *proposed* are settled in the versioned contract.
 
 ### 5.2 Scoped background authority [ROUTE-02]
 
-Delivery needs authority that belongs to a workload and a route, not to a member.
+Delivery needs authority that belongs to a route, not to a member. The grant, the call through the Gateway, withdrawal and the change of a plugin are in 0100 ([calls](0100-application-services.md#calls-between-servers-as-03), [grants](0100-application-services.md#grants-and-changes-as-04)). Special to mail:
 
-**What 0098 gives.** An application's workload can ask Authorization which **members** may use **its own** route now. The platform takes the organization and the plugin from the admission of the workload's key. An answer holds for 4 seconds, and without an answer the work stops. Mail uses this for the member who owns a source, if there is one.
-
-**What the platform still lacks**, for calls in both directions (Mail to the receiver, and the receiver to Mail for content and sending):
-
-| Need | Contract to change |
-| --- | --- |
-| A grant whose holder is an application, not a member: source application, target application and route, destination, direction. An administrator creates and withdraws it. | [Authorization v1](../../contracts/authorization/v1.openapi.json), a new scope and a migration. The specification asks for service accounts; none exist. |
-| A call from one workload to another. Proposed: a private Gateway endpoint that takes a workload proof, resolves the target through the Registry and checks the grant. The Registry already refuses the route of a disabled application. | A private Gateway contract, and network access from workloads to it: `platform_egress` and `kubernetes/connected-admission.yaml` in the deployment controller, and the Compose equivalent |
-| A delegation that names the calling application and the grant instead of a member, which the receiver can verify | [Identity v1](../../contracts/identity/v1.md) and Authorization v1 |
-| Helpers for both sides | A new version of the Rust and Python SDKs. As in 0098 R-8, an older platform refuses the package. |
-
-Rules:
-
-- No copied member credentials, browser tokens, client-supplied organization or unrestricted service credential. No direct connection between applications, and no URL supplied by a user.
-- Activation checks the administrator's authority over the source, the destination and the operator's ceiling. The grant belongs to the organization and records who gave it. It does not end when that administrator leaves.
-- A grant to send is separate from the grant to receive.
+- Activating a route creates the grant from Mail to that receiver and destination. It checks the administrator's authority over the source, the destination and the operator's ceiling.
+- Reading the content of a delivery is a call in the other direction, limited to that delivery. A grant to **send** through Mail is always separate from the one to receive.
 - Before every attempt Mail checks the grant, the route and the source. The receiver checks the caller, the grant and the destination before it reads content or creates a record. Attachment reads are checked again.
-- Withdrawal follows the platform's limit of 5 seconds ([security baseline](../../docs/security.md#background-work-for-a-member)). Without an answer nothing is sent and nothing is recorded as refused.
-- Work that can not be shown to be authorized is held, not rerouted or deleted.
-- If the source is a member's mailbox, the route pauses when that member loses access to Mail and resumes when it returns (0098 R-6). Sharing that mailbox gives other members no authority over the route. An organization's own mailbox does not depend on a member, so it needs the grant in place of the member check that stops its synchronization today.
+- Work that can not be shown to be authorized is held, not rerouted or deleted. Without an answer nothing is sent and nothing is recorded as refused.
+- If the source is a member's mailbox, Mail asks about that member as in 0098. The route pauses when the member loses access to Mail and resumes when it returns (0098 R-6). Sharing that mailbox gives other members no authority over the route. An organization's own mailbox does not depend on a member, so it needs the grant in place of the member check that stops its synchronization today.
 
 ### 5.3 Inbound operation [ROUTE-03]
 
@@ -264,7 +243,7 @@ The route's page shows metadata and states only to holders of the permission. Re
 - When a limit is reached, Mail takes no more mail for that route and says so. The mail stays in its mailbox. Never silently discard an accepted message.
 - A new destination never applies to waiting deliveries by itself. An administrator may reassign them. That creates a new delivery which names the old one, and a late answer of the old destination changes nothing. A normal repeat keeps the `deliveryId`.
 - Do not send automatic replies to spam, an empty return path, delivery reports or bulk mail. Detect loops, also through several applications, with Mail's own correlation and a fixed limit.
-- **Storage and backup.** Mail keeps content in its PostgreSQL database and has no volume or object storage. The suite's backup covers the databases of all applications at one moment, so waiting deliveries and the receiver's record of them are restored together. If only one is restored, or older, deliveries can repeat: the receiver keeps its record of a `deliveryId` at least as long as Mail can repeat it. Retention is [question 6](#12-questions-for-the-owner).
+- **Storage and backup.** Mail keeps content in its PostgreSQL database and has no volume or object storage. The suite's backup covers the databases of all applications at one moment, so waiting deliveries and the receiver's record of them are restored together. If only one is restored, or older, deliveries can repeat: the receiver keeps its record of a `deliveryId` at least as long as Mail can repeat it. Retention is [question 5](#12-questions-for-the-owner).
 - Moving a hosted domain keeps waiting deliveries, because they are Mail's. Moves are not part of this PRD.
 
 ## 8. Security, privacy and observability [ROUTE-07]
@@ -275,7 +254,7 @@ Requirements:
 
 - Route only by canonical accepted source and trusted envelope/recipient mapping. Email sender, display name, SPF/DKIM/DMARC results and thread headers do not establish a platform identity or grant access. Receiver-owned authorization governs ticket/customer correlation and changes.
 - Apply blocked senders (0067) and the filing of spam before intake. Mail has no quarantine: such mail is in Junk and is not routed. The server and organization lists apply only to the mail domains. A message that someone moves from Junk to the Inbox is new Inbox mail and is taken once.
-- Sanitize HTML, validate MIME, cap decompressed/decoded sizes, prevent archive bombs and unbounded nesting, and fetch no remote content. **The product has no malware scanning.** It is a later provider ([0059](0059-provider-roadmap.md)), and 0093 leaves it out of its first slice. Mail says so to the administrator and to the receiver ([question 5](#12-questions-for-the-owner)).
+- Sanitize HTML, validate MIME, cap decompressed/decoded sizes, prevent archive bombs and unbounded nesting, and fetch no remote content. **The product has no malware scanning.** It is a later provider ([0059](0059-provider-roadmap.md)), and 0093 leaves it out of its first slice. Mail says so to the administrator and to the receiver ([question 4](#12-questions-for-the-owner)).
 - Separate route manage, source read, status/diagnose, test, replay, sensitive content access and outbound send authority as appropriate. Server ceilings, organization policy and personal permissions may narrow but never broaden higher-level restrictions or operator network/secret policy.
 - Apply tenant-scoped keys and predicates; prevent cross-tenant route lookup, delivery, reply correlation, replay, content references and diagnostic disclosure. Do not trust caller-supplied organization, route or sender claims.
 - Do not log addresses, subjects, bodies, attachments, credentials, tokens or untrusted error strings. Use opaque organization/route/delivery/operation identifiers and stable error codes. Extend Mail's append-only, content-free audit for work without a member, because each record names a member today. It covers changes, activation, grants, revocation, test, replay, routing and sending outcomes.
@@ -288,8 +267,8 @@ A requirement is not done until its linked real test evidence passes. This PRD c
 
 | ID | Required result | Minimum executable evidence |
 | --- | --- | --- |
-| ROUTE-01 | Generic receiver discovery and versioned contracts | Needs the list operation of 5.1. Install two different signed receiver plugins in one org; both appear in dropdown; compatible destinations selectable, unauthorized/inactive/incompatible ones not. Add a third without changing Mail. Validate signed declarations and generated SDKs. |
-| ROUTE-02 | Authorized autonomous delivery | Needs the platform contracts of 5.2. Actual platform Identity/Authorization and scoped workload paths, no active member session. A withdrawn grant ends delivery within 5 seconds. A route on a member's mailbox pauses and resumes with that member's access. Verify unauthorized caller, missing grant, expired/revoked proof, wrong route, disabled plugin, cross-org call and spoofed caller fields fail closed. |
+| ROUTE-01 | Generic receiver discovery and versioned contracts | Needs AS-01 and AS-02 of 0100. Install two different signed receiver plugins in one org; both appear in dropdown; compatible destinations selectable, unauthorized/inactive/incompatible ones not. Add a third without changing Mail. Validate signed declarations and generated SDKs. |
+| ROUTE-02 | Authorized autonomous delivery | Needs AS-03 and AS-04 of 0100. Actual platform Identity/Authorization and scoped workload paths, no active member session. A withdrawn grant ends delivery within 5 seconds. A route on a member's mailbox pauses and resumes with that member's access. Verify unauthorized caller, missing grant, expired/revoked proof, wrong route, disabled plugin, cross-org call and spoofed caller fields fail closed. |
 | ROUTE-03 | Canonical inbound handoff | A message in a real external mailbox reaches the selected receiver with authorized text and attachment reference; duplicate retries produce one effect; malformed metadata and oversized input refused. |
 | ROUTE-04 | Generic outbound | Receiver submits a reply using an approved sender, through the same Mail queue; capture actual SMTP in a test peer. Duplicate request creates one submission; different payload conflicts; unauthorized From denied; hang after DATA yields existing ambiguous state and no automatic resend; the grant withdrawn while a message waits; existing Calendar tests still pass. |
 | ROUTE-05 | Real Mail admin workflow | Browser from the Shell's organization settings to Mail's page selects a mailbox, chooses plugin and destination, reviews/grants/activates, sends synthetic mail test, observes status, holds and replays after failure. All controls real; no direct DB seed replacing user flow. |
@@ -323,7 +302,7 @@ The project closes one PRD for each increment ([conventions](../README.md#conven
 
 **Increment 1: contracts and one real route.** External provider only.
 
-- Platform first: the list of receivers (5.1), the grant, the call and the delegation for workloads (5.2), the receiver contract and the SDKs. Released before Mail moves its pin.
+- Platform first: the contracts and SDKs of [0100](0100-application-services.md#order), and the receiver contract. Released before Mail moves its pin. This increment is the proof of 0100 with a real pair of plugins.
 - Then in Mail: the source of question 1, intake, dispatch, the sending capability, the page, and migrations after 0020 and after the one that 0098 adds.
 - A signed test receiver built from the plugin template. Prove mail to record and an authorized reply with no member signed in. If a contract is missing, build it; never fake a worker's authority.
 
@@ -335,7 +314,7 @@ The project closes one PRD for each increment ([conventions](../README.md#conven
 
 ### Repository ownership
 
-- **Platform:** this PRD, the index, the receiver contract, the changes in the Registry, Gateway, Identity, Authorization, deployment controller and SDKs, and the tests across applications.
+- **Platform:** this PRD, the index, the receiver contract, everything in 0100, and the tests across applications.
 - **Mail:** routes, intake, dispatch, the sending capability and its contract, the page, migrations, engine work, Mail's tests and guides.
 - **Receivers:** adopt the contract on their own.
 - Link this PRD, do not copy it. No access to another application's database.
@@ -359,7 +338,8 @@ The project closes one PRD for each increment ([conventions](../README.md#conven
 | 1 | Whose mailbox can be a source? Every Mail account belongs to a member today. | A new kind of mailbox that belongs to the organization, connected by an administrator. A route on a member's mailbox can follow later, only with that member's consent, and stops with the member's access. |
 | 2 | May this PRD close in parts? | Yes. 0099 closes with the external-provider mode. Engine A and Engine B get their own numbers. |
 | 3 | When? S-7 of 0095 does not name this PRD. | After 1.0.0, in section F of the execution order. |
-| 4 | May one application's workload call another without a member? Today none can. | Yes, only through the Gateway and only with a grant that an administrator gives for one route and direction. No direct network path. |
-| 5 | May attachments go to an application although nothing scans them? | Yes, marked as not scanned. The page says so at activation, and the administrator can leave attachments out for a route. |
-| 6 | How long does Mail keep its copy of a routed message? | 7 days after `accepted`. `held` and `failed` stay until an administrator decides, within a storage limit for each organization. |
-| 7 | What happens to an application's message that became due while its grant was withdrawn? | The same as in 0098 D-6, whose answer is itself provisional: sent if the grant returns within 24 hours, otherwise `failed`. |
+| 4 | May attachments go to an application although nothing scans them? | Yes, marked as not scanned. The page says so at activation, and the administrator can leave attachments out for a route. |
+| 5 | How long does Mail keep its copy of a routed message? | 7 days after `accepted`. `held` and `failed` stay until an administrator decides, within a storage limit for each organization. |
+| 6 | What happens to an application's message that became due while its grant was withdrawn? | The same as in 0098 D-6, whose answer is itself provisional: sent if the grant returns within 24 hours, otherwise `failed`. |
+
+Whether one application may call another without a member is answered in principle by the owner's direction of 2026-12-29. The form is question 2 of [0100](0100-application-services.md#questions-for-the-owner).
