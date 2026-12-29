@@ -61,6 +61,9 @@ fn explain(code: &str) -> &'static str {
             "a provider declaration does not fit the capability it names: contractRange must include the capability's \
              version, and a feature cannot be both supported and unsupported"
         }
+        "SETTINGS_DECLARATION_REQUIRED" => {
+            "the manifest has no settings list. Declare every setting there, or \"settings\": [] if the plugin has none"
+        }
         "CONFIGURATION_CONTRACT_WITHDRAWN" => {
             "a route uses the withdrawn contract plugin-configuration v1. Declare the settings under settings and serve \
              the settings v1 contract"
@@ -258,13 +261,6 @@ pub fn plugin(path: &Path) -> Report {
             return report;
         }
     };
-    if value.get("settings").is_none() {
-        report.warnings.push(
-            "the manifest has no settings list. The Registry accepts that for now; declare \"settings\": [] if the \
-             plugin has none"
-                .into(),
-        );
-    }
     contracts(&value, file.parent().unwrap_or(Path::new(".")), &mut report);
     report.summary = crate::printable(&format!(
         "accepted: {} {} follows the Registry's manifest rules. Signature, trust and images were not checked",

@@ -54,6 +54,23 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 - [ ] *Release.* Decide on the open high and critical findings of the PostgreSQL, Python and ORAS images. Recommended: accept them until fixed images exist, at most until 2027-03-31, and until then approve only trusted plugins. [Findings and options](infrastructure-findings.md#decision-for-the-owner).
 - [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.
 
+## Open questions
+
+None of these is decided. Each is built with a provisional answer, or can wait, until you say otherwise. Answer them in an issue or a pull request; an agent then changes the PRD and, where needed, the code.
+
+- [ ] **Must the SDKs be public before 1.0.0?** The SDKs are the building blocks for plugin authors. You decided on 2026-12-17 that they go to crates.io, npm and PyPI only at the official beta ([PRD 0052](../prds/Todo/0052-component-repositories.md#open-decisions) D-3). You also decided that everything PRD 0052 asks for must be finished before 1.0.0 ([PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions) S-7), while S-2 there leaves the SDKs out of the 1.0 promise. The two do not fit together, and no beta is planned. Either 1.0.0 counts as that moment and the SDKs are published with it, or they may follow later and 1.0.0 does not wait for them. Until then, plugin authors take them from an exact commit of this repository.
+- [ ] **May an administrator look at a member's settings as it works now?** An administrator with that permission can open a member's effective settings, without signatures, templates and other private values. Each look is recorded before anything is shown: who, whose settings, which application and when, but not the values. The member can read that record in their account. If the record cannot be written, nothing is shown. [PRD 0066](../prds/Todo/0066-settings-levels.md) S-9.
+- [ ] **A publisher key was revoked, and then someone rolls back.** Provisional: the key stays revoked. A requested rollback to a release that was signed with it is refused, so that release cannot be reached any more. [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions) S-10.
+- [ ] **An update needs an application that is switched off.** Provisional: the application that needs it is switched off too, and the update says so. For example, if Files is off and the new Documents, Spreadsheets and Presentations need Files, all three are off after the update. The alternative is to refuse the update until Files is on. [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions) S-11.
+- [ ] **Work in the background ends when a member's access ends** ([PRD 0098](../prds/Todo/0098-background-access.md#decisions)). Mail stops fetching and sending, and Calendar stops refreshing subscriptions, at most 5 seconds later. Please confirm or change each provisional answer:
+  - D-1: Mail and Calendar ask Authorization a new question for this, "may these members use this application now?".
+  - D-2: Mail and Calendar releases with this need a platform that can answer. They do not fall back to the old rule.
+  - D-3: Mail still stops for a member who has not used it for 30 days, even if the member has access.
+  - D-4: Resetting a member's sign-in, or restricting how they may sign in, does not stop their background work. Disabling the account does.
+  - D-5: If the part of the platform that starts and stops applications is down, an application that you switch off goes on with its background work until that part runs again. This is accepted for now and kept as a separate item.
+  - D-6: A message became due while its sender had no access to Mail. If access returns within 24 hours, it is sent. After that it is not sent, appears as "Not sent", and its draft is open again.
+  - D-7: A message waits because its sender did not use Mail for 30 days. It is sent when the sender returns, however late that is.
+
 ## One-time GitHub setup for PRD 0040
 
 From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.md#owner-actions-manual). Run them in `bash` as `trollboy`; an agent must not.
