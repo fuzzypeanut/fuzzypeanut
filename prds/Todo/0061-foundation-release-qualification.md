@@ -71,6 +71,7 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 
 - **A lost runtime password without a backup (Compose).** There is no tested repair. A command should set a new password for a plugin and write it to the workloads of every organization that installed it, without running migrations. `provision` does not do this: it migrates first, and organizations with different versions would lock each other out ([current advice](../../components/deployment-controller/README.md)).
 - **Applications without a container health check.** The Contacts container has none, so on Compose `suite.sh health` counts it as running as soon as it has started, even if it exits a moment later.
+- **Small targets in the week view of Calendar.** With four appointments at the same time in a 1440 pixel wide window, an appointment is about 13 pixels wide and its resize handle about 21, below the 24 pixels of WCAG 2.5.8 (seen on 2026-12-29). The accessibility check has only two at the same time, and those pass.
 
 ## Gates moved here from closed PRDs (2026-12-13)
 
