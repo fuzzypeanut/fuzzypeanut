@@ -649,13 +649,17 @@ workload_ready() {
     fi
     kubectl -n "$workloads" rollout status "$deployment" --timeout=120s >/dev/null
 }
+# Returns when the Pod has ended too, as docker stop does. Until then the Gateway could send requests to it over an open
+# connection, and it refuses them because its identity has been replaced.
 stop_workload() {
     local fence host request expected actual
     [[ -f "$state/workload-$1" ]] || return 0
     { read -r fence; read -r host; read -r request; } <"$state/workload-$1"
     expected=$(printf '%s' "$FP_ORGANIZATION/$request/$fence" | sha256sum | cut -c1-32)
     actual=$(kubectl -n "$workloads" get deployment "$host" -o jsonpath='{.metadata.labels.fuzzypeanut\.io/execution}' 2>/dev/null || true)
-    if [[ "$actual" == "$expected" ]]; then kubectl -n "$workloads" delete deployment "$host" --wait=true >/dev/null; fi
+    if [[ "$actual" == "$expected" ]]; then
+        kubectl -n "$workloads" delete deployment "$host" --cascade=foreground --wait=true --timeout=2m >/dev/null
+    fi
 }
 
 show_status() {
