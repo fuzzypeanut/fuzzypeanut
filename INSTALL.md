@@ -510,14 +510,9 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 
 ### Removing one organization's data for good
 
-If the installation serves only one organization, use `remove --delete-data` above. This section is for an organization that leaves an installation which others go on using. The installer runs applications for one organization only; a second one needs a deployment controller of its own, which you must have set up yourself. It is work for the operator with access to the databases. There is no single command for it, and **it cannot be undone**. The deletion is tested for the database of each application below. The whole procedure with these applications on an installed suite is not tested yet: try it on a test installation first.
+If the installation serves only one organization, use `remove --delete-data` above. This section is for an organization that leaves an installation which others go on using. The installer runs applications for one organization only; a second one needs a deployment controller of its own, which you must have set up yourself. It is work for the operator with access to the databases. There is no single command for it, and **it cannot be undone**. The deletion is tested for the database of each application. The whole procedure on an installed suite is not tested yet: try it on a test installation first.
 
-| Application | Can its data be removed for good? |
-| --- | --- |
-| Contacts | Yes |
-| Calendar | Yes, from the release that contains `maintenance/purge.sql` |
-| Mail | Yes, from the release that contains `maintenance/purge.sql`. Not if the organization ever hosted mail or one of its administrators changed the server's hosting settings |
-| Files, Documents, Spreadsheets, Presentations | **Not yet.** Uninstalling keeps their data |
+It works for an application from the release whose repository contains `maintenance/purge.sql`. Mail refuses an organization that ever hosted mail, or that had an administrator who changed the server's hosting settings.
 
 **Before you start**
 
@@ -531,12 +526,14 @@ If the installation serves only one organization, use `remove --delete-data` abo
 
 **For each application**
 
-1. Before you uninstall Calendar, let it deliver its audit records. Its [maintenance guide](https://github.com/fuzzypeanut/calendar/blob/main/maintenance/README.md) says how to check that.
+1. Wait some minutes after the organization's last change, so that the application delivers its audit records to the platform. What is not delivered is deleted with the rest. For Calendar, its guide says how to check it; Documents, Spreadsheets and Presentations print a warning later if records were lost.
 2. In the Administrative Shell, disable the application for the organization and uninstall it. Its data is kept at first.
-3. Prepare the application's database once, as its guide says: apply `maintenance/purge.sql` from the application's repository, at the commit that `compat/suite.json` names, and create a separate maintenance login. The guides: [Contacts](https://github.com/fuzzypeanut/contacts/blob/main/maintenance/README.md), [Calendar](https://github.com/fuzzypeanut/calendar/blob/main/maintenance/README.md), [Mail](https://github.com/fuzzypeanut/mail/blob/main/maintenance/README.md).
+3. Prepare the application's database once, as its guide says: apply `maintenance/purge.sql` from the application's repository, at the commit that `compat/suite.json` names, and create a separate maintenance login. The guides: [Calendar](https://github.com/fuzzypeanut/calendar/blob/main/maintenance/README.md), [Contacts](https://github.com/fuzzypeanut/contacts/blob/main/maintenance/README.md), [Mail](https://github.com/fuzzypeanut/mail/blob/main/maintenance/README.md), [Documents](https://github.com/fuzzypeanut/documents/blob/main/maintenance/README.md), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets/blob/main/maintenance/README.md), [Presentations](https://github.com/fuzzypeanut/presentations/blob/main/maintenance/README.md), [Files](https://github.com/fuzzypeanut/files/blob/main/maintenance/README.md).
 4. Register the organization's data and the key for the receipt, as the [guide for data owners](components/deploy/data-owner/README.md#operator-sequence) says.
 5. In **Manage plugins**, find the application under the retained data, choose **Review purge**, compare the organization and the application, and confirm. The confirmation is valid for ten minutes.
-6. The data owner approves the same plan in the application's database and runs `components/deploy/data-owner/purge.sh`. It deletes everything or nothing.
+6. The data owner approves the same plan in the application's database and runs `components/deploy/data-owner/purge.sh`. It deletes all rows of the organization or none.
+
+   **Files** also has content outside the database. The first run deletes the rows, says how many contents still wait, and signs nothing. Then run the command `remove-content` of the Files image, as its guide says, and run `purge.sh` again. Files need not be running, so this also works for the last organization. *[Waits for the Files release with `remove-content`.]*
 7. Hand the signed receipt to the Registry with `catalog purge complete`. Only then is the removal recorded as done.
 
 `purge.sh` stops without deleting anything if a member of another organization is saving something at that moment. Run it again. Also run it again if it is interrupted or only its receipt is lost: it does not delete a second time. If the confirmation has expired, start again at step 5. A later installation of the application starts empty.
@@ -548,8 +545,8 @@ When no other organization uses the application or has kept its data, the deploy
 - **Backups.** They still hold the data. Delete them when you no longer need them. If you restore one, the data is back: remove it again before members use the installation.
 - **The platform's audit log**, with the records that the applications sent to it.
 - **The accounts of the members** and their sign-in. An account can belong to several organizations.
-- **Records of the whole server** in Contacts, Calendar and Mail: server settings, and who changed them. That can name an administrator of the removed organization.
-- **Copies elsewhere:** messages on the members' mail servers, files in external storage, and what phones and computers have synchronized.
+- **Records of the whole server**: server settings, and in some applications who changed them. That can name an administrator of the removed organization.
+- **Copies elsewhere:** messages on the members' mail servers, what phones and computers have synchronized, drafts in the members' browsers, and versions or copies that your external storage keeps by its own rules.
 - Traces on the disk. The database deletes the rows; it does not overwrite the disk.
 
 ## 14. Kubernetes and Helm

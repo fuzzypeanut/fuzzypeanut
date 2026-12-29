@@ -2,7 +2,8 @@
 # INSTALL.md section 13, "Removing one organization's data for good", once as a whole on Docker Compose. Installs this
 # checkout for the organization household, adds the organization workshop, gives both of them all seven applications and
 # records in each, removes workshop's data of the applications in FP_TEST_APPS as the section says, and shows that
-# nothing of workshop is left in their databases and that household has exactly the rows it had before.
+# nothing of workshop is left in their databases and in Files' storage, and that household has exactly the rows it had
+# before. With all seven applications, household then leaves too: the last organization, with no application running.
 #
 # The installer runs the applications of one organization. This test does by hand what a second one needs: it admits the
 # controller's keys for it and starts a second controller and activator with the settings of the installed ones.
@@ -11,7 +12,7 @@
 #
 #   FP_HOME                disposable installation directory (required)
 #   FP_TEST_BROWSER_IMAGE  image built from components/shell/tests/Dockerfile (required)
-#   FP_TEST_APPS           the applications to remove, each after those that need it   default "calendar mail contacts"
+#   FP_TEST_APPS           the applications to remove, each after those that need it   default all seven
 #   FP_PROJECT, FP_APP_PORT, FP_ADMIN_PORT, FP_COMPOSE_OVERRIDE  as suite.sh reads them, to run beside other suites
 #   FP_COMPONENT_DIR_<APP> as suite.sh reads it. maintenance/purge.sql comes from the source that the application is built from
 #   FP_TEST_KEEP=1         keep the installation
@@ -23,7 +24,7 @@ evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
 suite=tools/installer/suite.sh
 python_image=$(sed -n "s/^python_image=//p" "$suite")
-read -ra removed <<<"${FP_TEST_APPS:-calendar mail contacts}"
+read -ra removed <<<"${FP_TEST_APPS:-calendar contacts mail documents spreadsheets presentations files}"
 work=$FP_HOME-state
 [[ ! -e "$FP_HOME" && ! -e "$work" ]] || { echo "$FP_HOME and $work must not exist yet" >&2; exit 2; }
 mkdir -p "$evidence" "$work"
@@ -174,68 +175,128 @@ done
 
 postgres_image=$(docker inspect --format '{{.Config.Image}}' "$(service_container postgres)")
 data_owner() { docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work:/work" --entrypoint sh "$postgres_image" -euc "$1" sh "${@:2}"; }
-for app in "${removed[@]}"; do
-    plugin=org.fuzzypeanut.$app database=$(database_of "$app") scope=$second-$app
+# The objects that Files keeps for an organization, under the first 32 digits of the digest of its identifier.
+objects_of() {
+    docker exec "$(service_container storage)" find /data -type f -path "*$(printf '%s' "$1" | sha256sum | cut -c1-32)*" | wc -l
+}
+# Files' content is outside the database: a command of its image removes it, without a running service.
+remove_content() {
+    local organization=$1 database=$2 scope inputs image
+    inputs=$FP_HOME/runtime/application-inputs
+    scope=$inputs/$(docker run --rm --network none "$controller_image" application-scope "$organization" org.fuzzypeanut.files | tr -d '\r')
+    image=$(cat "$work/image-files")
+    docker run --rm --network none --user 0:0 -v "$inputs:/inputs:ro" -v "$FP_HOME/runtime/operator/ca.crt:/ca.crt:ro" -v "$work:/work" \
+        --entrypoint sh "$postgres_image" -euc 'umask 077
+            printf "postgres://%s_r:%s@postgres/%s?sslmode=verify-full&sslrootcert=/run/fp/ca.crt" "$1" "$(cat "/inputs/fp-database-${1#fp_a}/runtime-password")" "$1" >/work/files-url
+            chown 999:999 /work/files-url' sh "$database"
+    docker create --name "$FP_PROJECT-content" --network "${FP_PROJECT}_postgres" --network "${FP_PROJECT}_storage" --user 999:999 --memory 256m \
+        --read-only --cap-drop ALL --security-opt no-new-privileges -e FP_DATABASE_URL_FILE=/run/fp/database-url \
+        -v "$work/files-url:/run/fp/database-url:ro" -v "$FP_HOME/runtime/operator/ca.crt:/run/fp/ca.crt:ro" \
+        -v "$scope/egress.files-object-storage.json:/run/fp/application/egress/files-object-storage.json:ro" \
+        -v "$scope/secret.files-storage-credential:/run/fp/application/secrets/files-storage-credential:ro" \
+        "$image" remove-content "$organization" >/dev/null
+    docker start -a "$FP_PROJECT-content" | tee -a "$work/worker-files.log" | jq -e '.left == 0' >/dev/null || { docker rm -f "$FP_PROJECT-content" >/dev/null; return 1; }
+    docker rm "$FP_PROJECT-content" >/dev/null
+}
+declare -A passwords
+# remove_data ORGANIZATION APP: the steps of the section for one application.
+remove_data() {
+    local org=$1 app=$2 plugin=org.fuzzypeanut.$2 database scope=$1-$2 waiting key request plan status
+    database=$(database_of "$app")
     # Calendar delivers its audit records before it is uninstalled.
     if [[ "$app" == calendar ]]; then
         for _ in $(seq 1 90); do
-            waiting=$(postgres_sql "$database" "SELECT count(*) FROM calendar_event_changes WHERE organization_id='$second' AND audit_delivered_at IS NULL")
+            waiting=$(postgres_sql "$database" "SELECT count(*) FROM calendar_event_changes WHERE organization_id='$org' AND audit_delivered_at IS NULL")
             [[ "$waiting" != 0 ]] || break
             sleep 2
         done
-        [[ "$waiting" == 0 ]] || fail "Calendar did not deliver $waiting audit records of $second"
+        [[ "$waiting" == 0 ]] || fail "Calendar did not deliver $waiting audit records of $org"
     fi
-    organization=$second browser uninstall "$app"
-    # The function, as the application's migration role, and a maintenance login that may only call it.
-    password=$(data_owner 'openssl rand -hex 24')
-    { echo "SET SESSION AUTHORIZATION \"${database}_m\";"; cat "${purge_sql[$app]}"; } | postgres_sql "$database" >/dev/null
-    postgres_sql "$database" >/dev/null <<SQL
-CREATE ROLE "fp_purge_$app" LOGIN PASSWORD '$password';
+    organization=$org browser uninstall "$app"
+    # Once for each application: the function, as its migration role, and a maintenance login that may only call it.
+    if [[ -z "${passwords[$app]:-}" ]]; then
+        passwords[$app]=$(data_owner 'openssl rand -hex 24')
+        { echo "SET SESSION AUTHORIZATION \"${database}_m\";"; cat "${purge_sql[$app]}"; } | postgres_sql "$database" >/dev/null
+        postgres_sql "$database" >/dev/null <<SQL
+CREATE ROLE "fp_purge_$app" LOGIN PASSWORD '${passwords[$app]}';
 GRANT CONNECT ON DATABASE "$database" TO "fp_purge_$app";
 GRANT USAGE ON SCHEMA fp_retained TO "fp_purge_$app";
 GRANT EXECUTE ON FUNCTION fp_retained.purge(text,text,text,text) TO "fp_purge_$app";
 SQL
+    fi
     # The scope of the data and the key for the receipt.
     # shellcheck disable=SC2016 # expands in the container
     key=$(data_owner 'umask 077; openssl genpkey -algorithm ED25519 -out "/work/$1.pem"
-        openssl pkey -in "/work/$1.pem" -pubout -outform DER | tail -c 32 | openssl base64 -A | tr "/+" "_-" | tr -d "="' "$app")
-    postgres_sql "$database" "INSERT INTO fp_retained.${app}_scope (organization, scope_id) VALUES ('$second', '$scope')"
-    registry_catalog purge bind-owner "$second" registration "$plugin" "$scope" "$key" | jq -e '.state == "bound"' >/dev/null
-    organization=$second browser purge "$app"
-    request=$(registry_sql "SELECT request_id FROM registry_purge WHERE organization='$second' AND plugin='$plugin'
+        openssl pkey -in "/work/$1.pem" -pubout -outform DER | tail -c 32 | openssl base64 -A | tr "/+" "_-" | tr -d "="' "$scope")
+    postgres_sql "$database" "INSERT INTO fp_retained.${app}_scope (organization, scope_id) VALUES ('$org', '$scope')"
+    registry_catalog purge bind-owner "$org" registration "$plugin" "$scope" "$key" | jq -e '.state == "bound"' >/dev/null
+    organization=$org browser purge "$app"
+    request=$(registry_sql "SELECT request_id FROM registry_purge WHERE organization='$org' AND plugin='$plugin'
         AND confirmed_at IS NOT NULL AND completed_at IS NULL")
-    plan=$(registry_catalog purge status "$second" "$request" | jq -er 'select(.state == "confirmed") | .planHash')
-    # Without the data owner's approval nothing is deleted; with it, the worker deletes and signs.
+    plan=$(registry_catalog purge status "$org" "$request" | jq -er 'select(.state == "confirmed") | .planHash')
     worker() {
         docker run --rm --network "${FP_PROJECT}_postgres" --user "$(id -u):$(id -g)" --memory 128m -v "$PWD/components/deploy/data-owner/purge.sh:/purge.sh:ro" \
-            -v "$work/$app.pem:/receipt.pem:ro" -v "$FP_HOME/runtime/operator/ca.crt:/ca.crt:ro" -e FP_PURGE_RECEIPT_KEY_FILE=/receipt.pem \
-            -e PGSSLROOTCERT=/ca.crt -e PGHOST=postgres -e "PGDATABASE=$database" -e "PGUSER=fp_purge_$app" -e "PGPASSWORD=$password" \
-            --entrypoint sh "$postgres_image" /purge.sh "$plan" "$second" "$plugin" "$scope"
+            -v "$work/$scope.pem:/receipt.pem:ro" -v "$FP_HOME/runtime/operator/ca.crt:/ca.crt:ro" -e FP_PURGE_RECEIPT_KEY_FILE=/receipt.pem \
+            -e PGSSLROOTCERT=/ca.crt -e PGHOST=postgres -e "PGDATABASE=$database" -e "PGUSER=fp_purge_$app" -e "PGPASSWORD=${passwords[$app]}" \
+            --entrypoint sh "$postgres_image" /purge.sh "$plan" "$org" "$plugin" "$scope"
     }
+    # Without the data owner's approval nothing is deleted; with it, the worker deletes and signs.
+    naming "$app" "$org" >"$work/named"
     ! worker >/dev/null 2>"$work/worker-$app.log" || fail "$app was purged without the data owner's approval"
     grep -q 'ERROR:' "$work/worker-$app.log" || { cat "$work/worker-$app.log" >&2; fail "the worker of $app did not reach the function"; }
-    cmp <(naming "$app" "$second") "$work/named-$app" || fail "the refused purge of $app changed something"
-    postgres_sql "$database" "INSERT INTO fp_retained.${app}_purge_grant (plan_hash, organization, scope_id) VALUES ('$plan', '$second', '$scope')"
-    # household goes on using the application. A purge that meets one of its writes stops and is run again.
-    for _ in 1 2 3 4 5; do ! worker >"$work/receipt-$app.json" 2>"$work/worker-$app.log" || break; sleep 3; done
-    [[ -s "$work/receipt-$app.json" ]] || { cat "$work/worker-$app.log" >&2; fail "the purge of $app"; }
-    worker | cmp - "$work/receipt-$app.json" || fail "running the worker of $app again gave another receipt"
-    chmod 0644 "$work/receipt-$app.json"
-    registry_catalog --input "$work/receipt-$app.json" purge complete "$second" "$request" /input/file | jq -e '.state == "purged"' >/dev/null
-    left=$(naming "$app" "$second")
-    [[ -z "$left" ]] || fail "$app still names $second in: $left"
+    cmp <(naming "$app" "$org") "$work/named" || fail "the refused purge of $app changed something"
+    postgres_sql "$database" "INSERT INTO fp_retained.${app}_purge_grant (plan_hash, organization, scope_id) VALUES ('$plan', '$org', '$scope')"
+    # Another organization can go on using the application. A purge that meets one of its writes stops and is run again.
+    for _ in 1 2 3 4 5; do
+        status=0
+        worker >"$work/receipt.json" 2>"$work/worker-$app.log" || status=$?
+        [[ "$status" != 0 ]] || break
+        if [[ "$app" == files && "$status" == 3 ]]; then remove_content "$org" "$database" || fail "the content of $org was not removed"; continue; fi
+        sleep 3
+    done
+    [[ "$status" == 0 ]] || { cat "$work/worker-$app.log" >&2; fail "the purge of $app"; }
+    worker | cmp - "$work/receipt.json" || fail "running the worker of $app again gave another receipt"
+    chmod 0644 "$work/receipt.json"
+    [[ "$app" != files || "$(objects_of "$org")" == 0 ]] || fail "$org still has $(objects_of "$org") objects in storage"
+    left=$(naming "$app" "$org")
+    [[ -z "$left" ]] || fail "$app still names $org in: $left"
+    registry_catalog --input "$work/receipt.json" purge complete "$org" "$request" /input/file | jq -e '.state == "purged"' >/dev/null
+}
+has_files() { [[ " ${removed[*]} " == *' files '* ]]; }
+if has_files; then
+    docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${FP_PROJECT}_storage" | xargs docker inspect --format '{{.Config.Image}}' |
+        sort -u | grep -v versitygw | head -1 >"$work/image-files"
+    kept_objects=$(objects_of household)
+    [[ "$(objects_of "$second")" != 0 && "$kept_objects" != 0 ]] || fail 'an organization has no content in storage'
+fi
+for app in "${removed[@]}"; do
+    remove_data "$second" "$app"
     contents "$app" >"$work/after-$app"
     diff "$work/before-$app" "$work/after-$app" >"$evidence/difference-$app.txt" ||
         { cat "$evidence/difference-$app.txt" >&2; fail "$app does not have the rows it had before $second used it (table, rows, digest)"; }
     pass "$app: nothing names $second any more, and every table has exactly the rows it had before $second used it"
 done
+! has_files || [[ "$(objects_of household)" -ge 1 ]] || fail "household's content is gone"
 # The controller drops a database only when no organization uses it, and looks about once a minute.
+database_state() { registry_sql "SELECT state FROM registry_provisioned_database WHERE plugin='org.fuzzypeanut.$1'"; }
 sleep 130
 for app in "${removed[@]}"; do
-    [[ "$(registry_sql "SELECT state FROM registry_provisioned_database WHERE plugin='org.fuzzypeanut.$app'")" == provisioned ]] ||
-        fail "the controller dropped the database of $app, which household uses"
+    [[ "$(database_state "$app")" == provisioned ]] || fail "the controller dropped the database of $app, which household uses"
 done
 records household verify
 organization=household browser apps
 bash "$suite" health
 pass "household has its records in all seven applications after the removal of $second from: ${removed[*]}"
+
+# Then the last organization leaves. No application runs any more, and the controller deletes the databases.
+[[ ${#removed[@]} == 7 ]] || { echo 'The last organization leaves only when all seven applications are removed.'; exit 0; }
+for app in "${removed[@]}"; do remove_data household "$app"; done
+for app in "${removed[@]}"; do
+    for _ in $(seq 1 60); do
+        [[ "$(database_state "$app")" != dropped ]] || break
+        sleep 3
+    done
+    [[ "$(database_state "$app")" == dropped &&
+        "$(postgres_sql postgres "SELECT count(*) FROM pg_database WHERE datname='$(database_of "$app")'")" == 0 ]] || fail "the database of $app is still there"
+done
+pass 'the last organization was removed from all seven applications, without a running Files, and their databases are gone'
