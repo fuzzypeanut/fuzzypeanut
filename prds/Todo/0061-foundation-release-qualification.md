@@ -64,8 +64,29 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Platform gates run on 2026-12-27 (AMD64):** recovery and revocation with three replicas, the OIDC browser cases on Restricted K3s, seven-application replacement parity on Restricted K3s, and the VersityGW and Presentations advisory reviews ([record](../../docs/verification-prd-0061-platform.md)). They are no longer open engineering work. VersityGW needs an [owner decision](../../docs/licenses/versitygw.md#decision-for-the-owner).
 - **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
 - **Blocked by the pre-1.0 pause:** every ARM64 gate.
-- **Engineering, still open:** sustained Office collaboration with the merged and pinned editors, and a power loss of the host.
-- **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors. Presenter and audience windows passed on Compose on 2026-12-28 with the Presentations fix, which is merged but not pinned ([record](../../docs/verification-prd-0061-application.md#presenter-and-audience-windows)). That gate of 0016 stays open until the test passes with the pinned version on Restricted K3s too.
+- **Engineering, still open:** a run of the sustained Office collaboration with the pinned editors, the open points of G-6 [below](#security-and-operation-of-contacts-calendar-and-files-g-6-proposed), and a power loss of the host.
+- **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). All of these fixes are merged and pinned since. It stays open for 0014-3, 0015-3 and 0016 until it passes with the pinned editors. Presenter and audience windows passed on Compose on 2026-12-28 with the Presentations fix, which is pinned since ([record](../../docs/verification-prd-0061-application.md#presenter-and-audience-windows)). That gate of 0016 stays open until the test passes with the pinned version, on Restricted K3s too. `installer.yml` runs both tests on both targets when it is started by hand; those steps have not run yet.
+
+### Security and operation of Contacts, Calendar and Files (G-6), proposed
+
+**Proposed on 2026-12-29; the owner has not seen this list yet.** It says what the "security and operational qualification" of gate G-6 in PRD 0095 consists of. The evidence is from the hosted runs at `54079505`. Every application pin has changed since, so everything must pass again on the release candidate.
+
+| Property | Proven by | Missing |
+| --- | --- | --- |
+| Members and organizations are separated | Service tests of all three | |
+| Roles, shares, and withdrawal on the next request | Service tests of all three; `helm-replicas` for Contacts and Files | Calendar with several replicas |
+| Device passwords: scope and revocation | Service tests of all three; `clean-install` refuses a revoked CardDAV and WebDAV device | A run of the new check for a revoked CalDAV device (`foundation-applications.mjs`) |
+| CalDAV writes in shared calendars | `clean-install`, `helm` | |
+| Hostile input, within the memory limit | Contacts: hostile cases, 48 requests at once in 128 MiB. Files: names, damaged chunks, quotas, XML | Many hostile requests at once for Calendar and Files |
+| Outgoing connections | Contacts: imports. Calendar: unapproved destinations and redirects are refused. Files: only approved storage | Calendar: an approved name with another address, an oversized and a slow feed |
+| Safety in the browser | Files: previews under the Shell's content security policy | A look at the tests of Contacts and Calendar |
+| Audit without content | Service tests of all three | |
+| Known vulnerabilities | Scans of every first-party image with its Rust packages | [VersityGW](../../docs/licenses/versitygw.md#decision-for-the-owner) (owner) |
+| Backup, restore, update and rollback | `clean-install`, `helm` and `upgrade` with a contact, a folder with a file, and a calendar | A run with the new records: a changed recurring event, a photo, two file revisions, the trash, and shares in all three |
+| Loss of a service or the node | `helm-replicas`; Files without its storage | Writes under load for each application |
+| Load | Contacts: 25,000 records. Files: a 256 MiB file and a folder of 5,000 items | A Calendar measurement in a hosted run |
+| Real clients | rclone for WebDAV | Thunderbird, Apple and DAVx5 ([owner checklist](../../docs/owner-checklist.md)) |
+| Security review | | The written reviews, and the owner's decision whether a person must do them |
 
 ### Follow-ups after 1.0
 
