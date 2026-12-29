@@ -544,6 +544,7 @@ When no other organization uses the application or has kept its data, the deploy
 
 - **Backups.** They still hold the data. Delete them when you no longer need them. If you restore one, the data is back: remove it again before members use the installation.
 - **The platform's audit log**, with the records that the applications sent to it.
+- **The organization itself**, with its memberships, groups, permissions and platform settings. There is no command that removes it.
 - **The accounts of the members** and their sign-in. An account can belong to several organizations.
 - **Records of the whole server**: server settings, and in some applications who changed them. That can name an administrator of the removed organization.
 - **Copies elsewhere:** messages on the members' mail servers, what phones and computers have synchronized, drafts in the members' browsers, and versions or copies that your external storage keeps by its own rules.
