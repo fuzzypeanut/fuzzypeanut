@@ -63,7 +63,7 @@ An application that works for a member without a request of theirs (Mail's synch
 
 Releases of Mail and Calendar that use SDK 0.1.0 or 0.1.1 do not ask. In them, Mail's background work ends only at the member's next refused request or 30 days after their last one, and Calendar's subscriptions are refreshed without a limit.
 
-Two cases are outside the limit: a message whose SMTP transmission has begun, and a disabled application while the deployment controller is down.
+Two cases are outside the limit: a message whose SMTP transmission has begun, and a disabled application while the deployment controller is down or gets no answer, or only errors, from the Registry. No member can reach the application then, because the Gateway asks the Registry for the route of every request and refuses it without an answer. The controller removes the application on its first pass that the Registry answers.
 
 ### Workload trust bundle lifecycle
 
