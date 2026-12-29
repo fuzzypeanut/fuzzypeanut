@@ -282,12 +282,14 @@ def report(source, since, until, expected):
     for name, seen in sorted(samples.items()):
         what = name.split(": ", 1)[1]
         if expected and what not in expected:
-            refused = [status for began, _, status in seen if status in (*REFUSED, CUT)]
+            refused = [(began - since, status) for began, _, status in seen if status in (*REFUSED, CUT)]
             if refused:
-                failed.append(f"{name} was refused although nothing it needs was withdrawn")
+                failed.append(f"{name} was refused although nothing it needs was withdrawn: {len(refused)} of {len(seen)} answers,"
+                    f" {sorted({str(status) for _, status in refused})}, from {refused[0][0]:.2f} s to {refused[-1][0]:.2f} s after the withdrawal")
             continue
         accepted = [ended for _, ended, status in seen if status in (200, 207)]
         refused = [(began, ended) for began, ended, status in seen if status in (*REFUSED, CUT) and ended > since]
+        statuses = "/".join(sorted({str(status) for _, ended, status in seen if status in (*REFUSED, CUT) and ended > since}))
         if not accepted or not refused:
             failed.append(f"{name}: {len(accepted)} accepted and {len(refused)} refused answers, the last {seen[-1][2] if seen else None}")
             continue
@@ -297,7 +299,7 @@ def report(source, since, until, expected):
         last, first = max(accepted) - since, min(ended for _, ended in refused) - since
         reopened = [began for began, _, status in seen if status in (200, 207) and began > refused[0][1]]
         unavailable = sum(1 for _, ended, status in seen if ended > since and status not in (200, 207, *REFUSED, CUT))
-        print(f"MEASURE {name}: last accepted {last * 1000:.0f} ms, first refused {first * 1000:.0f} ms after the withdrawal"
+        print(f"MEASURE {name}: last accepted {last * 1000:.0f} ms, first refused {first * 1000:.0f} ms after the withdrawal, with {statuses}"
               f" ({len(seen)} requests, {unavailable} unanswered after it)")
         if last >= LIMIT or reopened:
             failed.append(f"{name}: accepted {last:.2f} s after the withdrawal, {len(reopened)} times after its first refusal")
