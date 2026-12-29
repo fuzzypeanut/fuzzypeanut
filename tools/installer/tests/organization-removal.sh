@@ -103,11 +103,17 @@ tables_of() {
     postgres_sql "$(database_of "$1")" "SELECT table_name FROM information_schema.tables
         WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY 1" </dev/null
 }
-# Every table of the application, with the number and a digest of its rows. What the rows say is not shown.
+# Every table of the application, with the number and a digest of its rows. What the rows say is not shown. The
+# times when a member last used Mail and last opened a file are left out, because this test does both in between.
 contents() {
-    local table
+    local table row
     for table in $(tables_of "$1"); do
-        postgres_sql "$(database_of "$1")" "SELECT '$table', count(*), coalesce(md5(string_agg(t::text, ',' ORDER BY t::text COLLATE \"C\")), '-')
+        row=t::text
+        case $1/$table in
+            mail/actor_access) row="(to_jsonb(t) - 'authorized_at')::text" ;;
+            files/recent) row="(to_jsonb(t) - 'at')::text" ;;
+        esac
+        postgres_sql "$(database_of "$1")" "SELECT '$table', count(*), coalesce(md5(string_agg($row, ',' ORDER BY $row COLLATE \"C\")), '-')
             FROM public.\"$table\" t" </dev/null
     done
 }
@@ -195,7 +201,7 @@ remove_content() {
         -v "$scope/egress.files-object-storage.json:/run/fp/application/egress/files-object-storage.json:ro" \
         -v "$scope/secret.files-storage-credential:/run/fp/application/secrets/files-storage-credential:ro" \
         "$image" remove-content "$organization" >/dev/null
-    docker start -a "$FP_PROJECT-content" | tee -a "$work/worker-files.log" | jq -e '.left == 0' >/dev/null || { docker rm -f "$FP_PROJECT-content" >/dev/null; return 1; }
+    docker start -a "$FP_PROJECT-content" | tee -a "$evidence/remove-content.txt" | jq -e '.left == 0' >/dev/null || { docker rm -f "$FP_PROJECT-content" >/dev/null; return 1; }
     docker rm "$FP_PROJECT-content" >/dev/null
 }
 declare -A passwords

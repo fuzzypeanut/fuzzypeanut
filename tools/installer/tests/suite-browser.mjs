@@ -1995,12 +1995,14 @@ try {
     const app = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
     assert.ok(app, `${phase} needs the short name of an application, not ${process.argv[3]}`)
     const [name, plugin] = app
+    const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const watched = watchPage(tab)
     try {
       await tab.goto(admin)
+      await signIn(tab, administrator.login, administrator.password, administrator.key)
       const nav = tab.getByRole('navigation', {name: 'Workspace'})
-      const organizations = nav.getByRole('combobox', {name: 'Organization'})
-      if (await organizations.count()) await organizations.selectOption(organization)
+      // The caller has two organizations. Wait for the choice, so that nothing happens to the other one.
+      await nav.getByRole('combobox', {name: 'Organization'}).selectOption(organization)
       if (phase === 'uninstall') await uninstallPlugin(tab, nav, plugin, name)
       else await confirmPurge(tab, nav, plugin)
     } catch (error) {
