@@ -1,0 +1,99 @@
+# Accessibility and shared-calendar CalDAV on the images of a published development release, the candidate for a stable
+# one (PRD 0095, the automated parts of gates G-3 and G-6). Started by hand with the candidate's version and the digest
+# of its suite.json, which the record in docs/releases/ names too. Compose and Restricted K3s, each a fresh host: the
+# release's own install.sh, every running image compared with suite.json, then the tests (candidate.sh).
+# Needs no secret and publishes nothing. It is evidence for the record; it decides nothing.
+name: Candidate qualification
+run-name: Candidate ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The candidate, for example 0.1.0-dev.500
+        required: true
+        type: string
+      digest:
+        description: 'sha256: and the digest of its published suite.json'
+        required: true
+        type: string
+      office:
+        description: Also sustained Office collaboration and the presenter windows (gate G-5)
+        type: boolean
+        default: false
+permissions: {}
+env:
+  FP_RELEASE_URL: https://fuzzypeanut.github.io/fuzzypeanut/dev/
+jobs:
+  # The address always serves the newest release, so a wrong or replaced candidate is refused here.
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.release.outputs.revision }}
+    steps:
+      - id: release
+        env:
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          curl -fsS -o "$RUNNER_TEMP/suite.json" "${FP_RELEASE_URL}suite.json"
+          served="$(jq -r .version "$RUNNER_TEMP/suite.json") sha256:$(sha256sum "$RUNNER_TEMP/suite.json" | cut -d' ' -f1)"
+          [[ "$served" == "$VERSION $DIGEST" ]] || { echo "::error::$FP_RELEASE_URL serves $served"; exit 1; }
+          revision=$(jq -r .revision "$RUNNER_TEMP/suite.json")
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::suite.json names no revision'; exit 1; }
+          echo "revision=$revision" >>"$GITHUB_OUTPUT"
+  qualify:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
+        target: [compose, helm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    steps:
+      # The tests of the revision that the release was built from.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.candidate.outputs.revision }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/installer/tests
+            components/shell
+      - name: Prepare this ephemeral runner like a fresh Docker host
+        run: |
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Install the release with its own installer and test it
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_TARGET: ${{ matrix.target }}
+          FP_TEST_CANDIDATE: ${{ inputs.digest }}
+          FP_TEST_PHASES: ${{ inputs.office && 'caldav office presenter' || 'caldav' }}
+        run: bash tools/installer/tests/release-smoke.sh
+      - name: Name the candidate for the record
+        env:
+          REVISION: ${{ needs.candidate.outputs.revision }}
+        run: |
+          {
+            grep '^CANDIDATE ' "$RUNNER_TEMP/evidence/release-smoke.txt"
+            echo
+            echo "Built from $REVISION. The tests are of the same revision."
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: candidate-evidence-${{ matrix.runner }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 90

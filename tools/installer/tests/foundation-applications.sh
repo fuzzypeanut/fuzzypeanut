@@ -13,6 +13,8 @@
 #   FP_SUSTAIN_SECONDS     length of the sustained edit                         default 300
 #   FP_TEST_PHASES         phases to run                                        default "caldav office presenter"
 #   FP_PRESENTER_CASES     cases of the presenter phase, such as "P6 P7"         default all
+#   FP_TEST_SUITE          suite.sh of a finished installation of a published release (candidate.sh); default this checkout's
+#   FP_TEST_KUBECONFIG     its cluster on Helm                                  default FP_HOME-kubeconfig
 #   FP_TEST_KEEP=1         keep the installation, so another run can reuse it
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -20,7 +22,7 @@ export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory} FP_TARGET=${FP_
 export FP_PROJECT=${FP_PROJECT:-fuzzypeanut} FP_APP_PORT=${FP_APP_PORT:-8443} FP_ADMIN_PORT=${FP_ADMIN_PORT:-8444}
 evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
-suite=tools/installer/suite.sh
+suite=${FP_TEST_SUITE:-tools/installer/suite.sh}
 node=${FP_TEST_K3S_NODE:-fp-ci-k3s}
 # The browser's synthetic credentials and sessions stay with the installation.
 work=$FP_HOME-state
@@ -57,7 +59,7 @@ trap cleanup EXIT
 
 workload() { sed -n 2p "$FP_HOME/state/workload-$1"; }
 if [[ "$FP_TARGET" == helm ]]; then
-    export KUBECONFIG=$FP_HOME-kubeconfig FP_CTR="docker exec -i $node ctr"
+    export KUBECONFIG=${FP_TEST_KUBECONFIG:-$FP_HOME-kubeconfig} FP_CTR="docker exec -i $node ctr"
     docker inspect "$node" >/dev/null 2>&1 || bash tools/installer/tests/k3s-node.sh "$node" "$KUBECONFIG"
     # suite.sh forward follows the Services' Pods from when it starts. The Shells are not restarted here.
     forward() {
