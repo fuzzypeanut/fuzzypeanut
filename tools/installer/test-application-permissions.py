@@ -12,11 +12,12 @@ ADMIN, MEMBER = "8f9e3c0c-8a29-4d39-9a8e-111111111111", "8f9e3c0c-8a29-4d39-9a8e
 INSTALL, NEW = "platform.plugins.install", "org.fuzzypeanut.notes.administer"
 
 
-def run(*args, given=None, refused=None):
+def run(*args, given=None, refused=None, lines=False):
     done = subprocess.run(["python", "-B", "/configure.py", *args], input=given and json.dumps(given), text=True, capture_output=True)
     assert (done.returncode == 0) == (refused is None), done.stderr
     assert refused is None or refused in done.stderr, done.stderr
-    return done.stdout.split()
+    assert refused is None or "Traceback" not in done.stderr, done.stderr
+    return done.stdout.splitlines() if lines else done.stdout.split()
 
 
 def package(name, *routes):
@@ -84,10 +85,27 @@ for allow in (old["organization"]["allow"], old["members"][ADMIN]["scopes"]["all
 old["entitlements"] = [r for r in old["entitlements"] if r["action"] != NEW]
 old["members"][MEMBER] = {"scopes": {"allow": [], "deny": []}, "groupIds": ["members"]}
 saved = (owner / "operator" / "policy.json").read_bytes()
-assert run("administration", ORG, ADMIN, "local", given=dict(revision=7, policy=old)) == ["notes"]
+assert run("administration", ORG, ADMIN, "local", given=dict(revision=7, policy=old)) == ["optional", "notes"]
 assert run("administration", ORG, ADMIN, "local", given=dict(revision=7, policy=policy)) == []
+# The update also brought Notes a route with a new permission that every member needs.
+publish(calendar, package("notes", ("pages", "", "use", False), ("control", "/control", "administer", True),
+                          ("tags", "/tags", "tag", False)), package("contacts", ("personal", "", "personal", False)))
+assert run("administration", ORG, ADMIN, "local", given=dict(revision=7, policy=old), lines=True) == [
+    "optional notes", "required notes org.fuzzypeanut.notes.tag tags"]
+publish(calendar, notes, package("contacts", ("personal", "", "personal", False)))
 assert (owner / "operator" / "policy.json").read_bytes() == saved
-print("PASS an update only names what nobody was given")
+print("PASS an update only names what nobody was given: administrative permissions and new ones that members need")
+
+# As Authorization stores the first policy: sets in any order, with the defaults written out.
+stored = copy.deepcopy(policy)
+stored["organization"] = dict(allow=stored["organization"]["allow"][::-1], deny=[])
+stored["groups"]["members"] = dict(allow=[], deny=[])
+stored["sharing_directory"].update(showEmail=False, visibleAccounts=[])
+run("installed", given=dict(revision=1, policy=stored))
+run("installed", given=dict(revision=2, policy=stored), refused="")
+run("installed", given=dict(revision=1, policy=old), refused="")
+run("installed", refused="")
+print("PASS an interrupted installation recognizes the policy that it already saved, and no other")
 
 assert run("administration", ORG, ADMIN, "local", "notes", given=dict(revision=7, policy=old)) == ["7"]
 new = json.loads((owner / "operator" / "policy.json").read_text())
@@ -118,15 +136,35 @@ refuse(lambda p: p["entitlements"].append(dict(rule(administrator, "notes", "adm
 refuse(lambda p: p["members"].pop(ADMIN), "may no longer install")
 refuse(lambda p: p["members"][ADMIN]["scopes"]["allow"].remove(INSTALL), "may no longer install")
 refuse(lambda p: None, "no separate administrative permission", "contacts")
+run("administration", ORG, ADMIN, "local", "notes", refused="no policy that could be read")
 print("PASS grant-administration refuses a denied permission and an account that no longer administers")
+
+# Authorization accepts what the ceiling lists, or anything admitted if the ceiling says so. Old installations have neither.
+ceiling_file = owner / "authorization" / "ceiling.json"
+ceiling = json.loads(ceiling_file.read_text())
+listed = {name: value for name, value in ceiling.items() if name != "applicationActions"}
+unlisted = dict(listed, allow=[action for action in ceiling["allow"] if action != NEW])
+for scope in (unlisted, dict(ceiling, deny=[NEW])):
+    ceiling_file.write_text(json.dumps(scope))
+    refuse(lambda p: None, "does not allow " + NEW)
+for scope in (listed, dict(unlisted, applicationActions="administrator-approved")):
+    ceiling_file.write_text(json.dumps(scope))
+    run("administration", ORG, ADMIN, "local", "notes", given=dict(revision=7, policy=old))
+    (owner / "operator" / "policy.json").write_bytes(saved)
+ceiling_file.write_text(json.dumps(ceiling))
+print("PASS grant-administration refuses what the installation's ceiling does not cover")
 
 foreign = copy.deepcopy(notes)
 foreign["permissions"]["requests"][0]["id"] = foreign["registrations"]["routes"][0]["permission"] = INSTALL
 publish(foreign)
 run("policy", ORG, ADMIN, "members", "local", refused="outside its own namespace")
+misspelled = copy.deepcopy(notes)
+misspelled["registrations"]["routes"][1]["permission"] += "s"
+publish(misspelled)
+run("policy", ORG, ADMIN, "members", "local", refused=f"the permission {NEW}s, which it does not request")
 publish(notes)
 blob = owner / "sources" / "local" / "blobs" / "sha256" / sha256(json.dumps(notes).encode()).hexdigest()
 blob.write_bytes(blob.read_bytes() + b" ")
 run("policy", ORG, ADMIN, "members", "local", refused="does not match")
 assert (owner / "operator" / "policy.json").read_bytes() == saved
-print("PASS a permission of another namespace and a changed package are refused")
+print("PASS a permission of another namespace, one that is not requested and a changed package are refused")

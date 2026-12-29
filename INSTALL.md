@@ -267,6 +267,19 @@ bash tools/installer/suite.sh grant-administration calendar
 
 The command changes nobody else's access and needs no restart. It refuses if the organization's policy denies the permission or the first administrator may no longer install applications. Run it again to give the permission back after it was withdrawn.
 
+It also refuses if the installation's ceiling, `FP_HOME/runtime/authorization/ceiling.json`, does not cover the permission. Very old installations have such a file. Add `"applicationActions": "administrator-approved"` to it, so that the ceiling covers whatever an administrator admits for an installed application, then run `suite.sh stop`, `suite.sh start` and the command again.
+
+An update can also bring a route with a new permission that every member needs. Members are refused there until they have it. The update names the application, the permission and the route, and changes nothing. To give it to `members`, start from the organization's current policy (`organization_policy.snapshot`) and its revision, add the following, and run `install-policy` with that revision, as for [settings permissions](components/authorization/README.md#settings-permissions):
+
+1. The permission to `organization.allow`, and to the list of the application in `application_actions`, for example `"org.fuzzypeanut.calendar": ["PERMISSION"]`. The ceiling described above must cover it.
+2. An entry in `entitlements`:
+
+```json
+{"groupId": "members", "effect": "allow", "action": "PERMISSION",
+ "resource": {"organizationId": "household", "owner": "org.fuzzypeanut.calendar", "type": "platform.route",
+              "id": "ROUTE", "capabilityVersion": "1.0.0"}}
+```
+
 **Settings and diagnosis permissions.** The administrators of a new organization can change its settings and look at what applies to a member. An organization that already exists when you update keeps exactly the permissions it had, so administrators without these two do not receive them. [Settings permissions](components/authorization/README.md#settings-permissions) shows what to add to the organization's policy and how to install it.
 
 ## 8. Storage and Mail

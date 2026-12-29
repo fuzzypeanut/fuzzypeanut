@@ -836,29 +836,42 @@ directory() {
 organization_policy() {
     done_stage policy && return
     configure policy "$FP_ORGANIZATION" "$(cat "$state/administrator")" members "$source_name"
-    operator authorization authorization install-policy installer "$FP_ORGANIZATION" 0 /bootstrap/policy.json \
-        "${FP_ORGANIZATION_NAME:-Household}" >/dev/null
+    # An installation that stopped before mark, below, already has this policy.
+    with_policy installed || operator authorization authorization install-policy installer "$FP_ORGANIZATION" 0 \
+        /bootstrap/policy.json "${FP_ORGANIZATION_NAME:-Household}" >/dev/null
     mark policy
 }
 
-# configure.py's administration with the organization's current policy.
-administration() {
+# A configure.py command with the organization's current policy on its standard input: nothing, if it has none.
+with_policy() {
     query_registry "SELECT jsonb_build_object('revision',revision,'policy',snapshot) FROM organization_policy
         WHERE organization_id='$FP_ORGANIZATION'" fp_authorization |
         docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" \
-            -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py \
-            administration "$FP_ORGANIZATION" "$(cat "$state/administrator")" "$source_name" "$@"
+            -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
 }
-# After an update: names the administrative permissions that this organization never admitted. Whether the operator left
-# one out on purpose cannot be known, so the update gives them to nobody.
+administration() { with_policy administration "$FP_ORGANIZATION" "$(cat "$state/administrator")" "$source_name" "$@"; }
+# After an update: names the permissions that this organization never admitted. Whether the operator left one out on
+# purpose cannot be known, so the update gives them to nobody.
 administration_notice() {
-    local missing app installs
+    local missing kind app permission route installs
     missing=$(administration) && installs=$(installed_workloads) || return 0
-    for app in $missing; do
-        grep -q " org\.fuzzypeanut\.$app\$" <<<"$installs" || continue
-        printf '%s has administrative functions that nobody in this organization may use. The update changed no access. To give them to the first administrator, run:\n\n  bash %s/suite.sh grant-administration %s\n\n' \
-            "${app^}" "$checkout/$installer" "$app"
-    done
+    while read -r kind app permission route; do
+        [[ -n "$kind" ]] && grep -q " org\.fuzzypeanut\.$app\$" <<<"$installs" || continue
+        if [[ "$kind" == optional ]]; then
+            printf '%s has administrative functions that nobody in this organization may use. The update changed no access. To give them to the first administrator, run:\n\n  bash %s/suite.sh grant-administration %s\n\n' \
+                "${app^}" "$checkout/$installer" "$app"
+        else
+            printf '%s needs the permission %s for its route %s, which nobody in this organization has. The update changed no access, so members are refused there. INSTALL.md, section 7, says how to give it to them.\n\n' \
+                "${app^}" "$permission" "$route"
+        fi
+    done <<<"$missing"
+}
+grant_administration() {
+    local app=$1 revision
+    revision=$(administration "$app") || exit 1
+    operator authorization authorization install-policy installer "$FP_ORGANIZATION" "$revision" /bootstrap/policy.json >/dev/null ||
+        fail 'The policy could not be saved, for the reason above. After "policy revision conflict", somebody else changed it at the same time: run the command again.'
+    echo "The first administrator may now use the administrative functions of $app. Nobody else's access changed."
 }
 
 source_applications() {
@@ -2513,10 +2526,7 @@ case "${1:-}" in
     [[ " ${apps[*]} " == *" ${2:-none} "* ]] || fail "Usage: suite.sh grant-administration APPLICATION, one of: ${apps[*]}"
     installs=$(installed_workloads) || fail 'The installed applications could not be listed. Nothing was changed.'
     grep -q " org\.fuzzypeanut\.$2\$" <<<"$installs" || fail "$2 is not installed and enabled. Nothing was changed."
-    revision=$(administration "$2")
-    operator authorization authorization install-policy installer "$FP_ORGANIZATION" "$revision" /bootstrap/policy.json >/dev/null ||
-        fail 'The policy was changed at the same time. Run the command again.'
-    echo "The first administrator may now use the administrative functions of $2. Nobody else's access changed."
+    grant_administration "$2"
     ;;
   sync-sources)
     # A local directory source an operator added below FP_HOME/runtime/sources becomes file:///sources/NAME/ in the

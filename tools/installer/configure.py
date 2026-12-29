@@ -13,8 +13,10 @@ interruption converges on the same state. Nothing here prints a secret.
                                 is optional
   administration ORG ACTOR SOURCE [APP]
                                 for an organization that exists, with its {revision, policy} on standard input: names
-                                the applications with an optional permission the organization never admitted, or with
-                                APP writes the policy that gives APP's to the first administrator and prints the revision
+                                the permissions the organization never admitted, as "optional APP" or as "required APP
+                                PERMISSION ROUTE", or with APP writes the policy that gives APP's optional ones to the
+                                first administrator and prints the revision
+  installed                     whether the policy on standard input, as above, is the first one that policy wrote
   directory ORG GROUP SOURCE APP ...
                                 recipient-directory and group-check admissions for these applications' routes; each
                                 admits the workloads the controller enrolls for the application's plugin
@@ -85,6 +87,9 @@ def package_routes(organization, source):
             raise SystemExit(f"The signed package of {plugin['id']} does not match the {source} source")
         optional = {request["id"]: request["optional"] for request in manifest["permissions"]["requests"]}
         routes = manifest["registrations"].get("routes", [])
+        for route in routes:
+            if route["permission"] not in optional:
+                raise SystemExit(f"{plugin['id']} has a route with the permission {route['permission']}, which it does not request")
         if not all(route["permission"].startswith(plugin["id"] + ".") for route in routes):
             raise SystemExit(f"{plugin['id']} names a permission outside its own namespace")
         applications[plugin["id"].removeprefix(NAMESPACE)] = [
@@ -257,15 +262,22 @@ def policy(organization, actor, group, source):
 def administration(organization, actor, source, app=None):
     """An update leaves the policy of an organization as it is. The operator gives the first administrator what a new
     installation would have given, one application at a time. Nobody else's access changes."""
-    current = json.load(sys.stdin)
+    current = json.loads(sys.stdin.read() or "null")
+    if current is None:
+        raise SystemExit("The organization has no policy that could be read. Nothing was changed.")
     policy = current["policy"]
     allowed = policy["organization"].setdefault("allow", [])
-    offered = {name: [route for route in routes if route["optional"]]
-               for name, routes in package_routes(organization, source).items()}
+    offered = package_routes(organization, source)
     if app is None:
-        print(*(name for name, routes in offered.items() if any(route["action"] not in allowed for route in routes)))
+        for name, routes in offered.items():
+            missing = [route for route in routes if route["action"] not in allowed]
+            if any(route["optional"] for route in missing):
+                print("optional", name)
+            for route in missing:
+                if not route["optional"]:
+                    print("required", name, route["action"], route["resource"]["id"])
         return
-    routes = offered.get(app)
+    routes = [route for route in offered.get(app, []) if route["optional"]]
     if not routes:
         raise SystemExit(f"{app} has no separate administrative permission. Nothing was changed.")
     member = policy["members"].get(actor)
@@ -282,7 +294,13 @@ def administration(organization, actor, source, app=None):
                and (rule.get("actorId") == actor or rule.get("groupId") in groups)}
     if actions & denied:
         raise SystemExit(f"The organization's policy denies {', '.join(sorted(actions & denied))}. Nothing was changed.")
-    # As when an administrator admits a plugin's actions in the Shell, which the installation ceiling covers.
+    # As when an administrator admits a plugin's actions in the Shell. The installation ceiling must cover that.
+    ceiling = json.loads((root / "authorization" / "ceiling.json").read_text())
+    outside = set() if ceiling.get("applicationActions") == "administrator-approved" else actions - set(ceiling["allow"])
+    outside |= actions & set(ceiling.get("deny", []))
+    if outside:
+        raise SystemExit(f"The installation's ceiling, runtime/authorization/ceiling.json, does not allow "
+                         f"{', '.join(sorted(outside))} (INSTALL.md, section 7). Nothing was changed.")
     admitted = policy.setdefault("application_actions", {}).setdefault(NAMESPACE + app, [])
     for route in routes:
         for names in (allowed, member["scopes"]["allow"], admitted):
@@ -293,6 +311,19 @@ def administration(organization, actor, source, app=None):
             rules.append(rule)
     secure(operator / "policy.json", policy)
     print(current["revision"])
+
+
+def installed():
+    """Authorization stores sets in any order and writes out empty defaults. Neither is a difference."""
+    def plain(value):
+        if isinstance(value, dict):
+            return {name: item for name, item in ((name, plain(item)) for name, item in value.items()) if item}
+        return sorted((plain(item) for item in value), key=lambda item: json.dumps(item, sort_keys=True)) \
+            if isinstance(value, list) else value
+    current = json.loads(sys.stdin.read() or "null")
+    if not current or current["revision"] != 1 or \
+            plain(current["policy"]) != plain(json.loads((operator / "policy.json").read_text())):
+        raise SystemExit(1)
 
 
 def directory(organization, group, source, *apps):
@@ -713,7 +744,7 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
 
 
 COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, broker=broker, policy=policy,
-                administration=administration, directory=directory, inputs=inputs, approvals=approvals,
+                administration=administration, installed=installed, directory=directory, inputs=inputs, approvals=approvals,
                 **{"mail-servers": mail_servers, "files-external-storage": files_external_storage,
                    "contacts-migration": contacts_migration,
                    "audit-writers": audit_writers, "authorization-controller": authorization_controller,
