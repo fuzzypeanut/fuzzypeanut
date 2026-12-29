@@ -158,6 +158,7 @@ pub(crate) mod tests {
             }))
             // A device's password is the handle of its member here. Each check is one of the proofs.
             .route("/internal/v1/identity/devices/access", post(move |Json(input): Json<Value>| async move {
+                if admitting.silent.load(Ordering::Acquire) { std::future::pending::<()>().await; }
                 let account = admitting.accounts.lock().unwrap().get(input["password"].as_str().unwrap()).copied();
                 let account = account.ok_or(StatusCode::UNAUTHORIZED)?;
                 if input["route"].is_null() { return Ok(Json(json!({"organization":"one"}))); }
@@ -333,6 +334,34 @@ pub(crate) mod tests {
         assert_eq!(recheck(last, || access.check(&binding)).await.err(), Some(UNAVAILABLE));
         assert!(withdrawn.elapsed() < Duration::from_secs(5), "{:?}", withdrawn.elapsed());
         assert!(withdrawn.elapsed() > Duration::from_secs(4), "{:?}", withdrawn.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_device_transfer_admitted_on_a_shared_check_ends_in_five_seconds_too() {
+        use crate::carddav::{Dav, serve};
+        let ended = |dav: Dav, path: &'static str| async move {
+            let (world, app) = members(1).await;
+            assert!(access(&app, 0).check(&binding()).await.is_ok());
+            let withdrawn = Instant::now();
+            world.key_withdrawn.store(true, Ordering::Release);
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            let login = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", Uuid::new_v4(), handle(0)));
+            let response = serve(app.clone(), dav, Request::builder().uri(path).header("authorization", format!("Basic {login}"))
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!((response.status(), world.readiness.load(Ordering::Acquire)), (StatusCode::OK, 1), "the shared check admitted it");
+            world.silent.store(true, Ordering::Release);
+            // A client that takes the answer too slowly to have it all before the end.
+            let (mut body, mut size) = (response.into_body().into_data_stream(), 0);
+            while let Some(Ok(piece)) = futures_util::StreamExt::next(&mut body).await {
+                size += piece.len();
+                tokio::time::sleep(TICK / 2).await;
+            }
+            assert!(size < EXPORT, "the whole answer arrived");
+            withdrawn.elapsed()
+        };
+        // Files streams both ways from the start; Contacts takes the request first.
+        let (files, contacts) = tokio::join!(ended(Dav::Files, "/dav/webdav/large"), ended(Dav::Contacts, "/dav/carddav/books/large"));
+        for time in [files, contacts] { assert!((Duration::from_secs(4)..Duration::from_secs(5)).contains(&time), "{files:?} {contacts:?}"); }
     }
 
     #[tokio::test]
