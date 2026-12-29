@@ -28,12 +28,13 @@ sql "CREATE TABLE registry_authority (singleton boolean, generation bigint, trus
     INSERT INTO registry_authority VALUES (true, 1, '{}')"
 
 extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
-functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore dump_database'
+functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore start_dump finish_dump'
 # shellcheck disable=SC1090
 source <(for name in $functions; do
     extract tools/installer/suite.sh "$name"
-done)
-for name in $functions; do
+done
+sed -n '/^dump_kept=/,/^dump_database() /p' tools/installer/suite.sh)
+for name in $functions dump_database; do
     declare -F "$name" >/dev/null || { echo "FAIL $name was not found in the installer" >&2; exit 1; }
 done
 
@@ -202,9 +203,10 @@ grep -q 'Refused: the publisher key A, which signed 1.0.0, was revoked' "$work/o
 
 # suite.sh restore of a backup that the operator names, with a real dump.
 restoring() { set +e; (set -e; restore "$home/backup" --replace-data "$@") >"$work/out" 2>&1; status=$?; set -e; }
+dump_to() { rm -f "$work/dump.sql"; start_dump "$work/dump.sql" 0; finish_dump; gzip -c "$work/dump.sql" >"$1"; }
 dumped() { # TRUST_NOW SHELL_KEYS: a backup with backup_trust, then the present trust
     updated "$backup_trust" '' '[]'
-    dump_database | gzip >"$work/dump.gz"
+    dump_to "$work/dump.gz"
     updated "$1" "$2" '[]'
     cp "$work/dump.gz" "$home/backup/postgres.sql.gz"
 }
@@ -301,7 +303,7 @@ halfway() { # TRUST_LOADED TAG_LOADED [RECORD], RECORD being left over from an e
     dumped "$1" 'A T'
     mkdir "$home/other"
     cp "$home/backup/storage.tar.gz" "$home/other"
-    dump_database | gzip >"$home/other/postgres.sql.gz"
+    dump_to "$home/other/postgres.sql.gz"
     [[ -z "${3:-}" ]] || echo "$3" >"$home/revoked-publishers.json"
     halfway_trust=$1
     load_database() { cat >/dev/null; sql "UPDATE registry_authority SET trust='$halfway_trust'; DELETE FROM registry_journal"; echo 'ERROR: No space left on device' >&2; }
