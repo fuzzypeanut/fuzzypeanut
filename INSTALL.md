@@ -352,7 +352,7 @@ Docker keeps the last 30 MB of the log of each platform service and application:
 
 If you change the database password of a platform service by hand, restart that service. It reads its credential file only when it starts. Its open connections continue to work with the old password for up to 30 minutes, and new ones fail.
 
-Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` warns when any certificate expires within 14 days.
+Platform services restart automatically with the Docker daemon. The controller starts an active application again when its workload is missing or its container has ended, so after a Docker or host restart the applications follow the platform by themselves within a few minutes; `start` does it at once. An application that keeps ending is tried less and less often, up to every ten minutes. For the same reason `docker stop` does not keep a single application stopped: disable it in the Administrative Shell, or stop the whole installation with `stop`. On Kubernetes the controller leaves a Deployment that was scaled to 0 as it is, and creates a deleted one again. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` fails if a certificate has expired, and `health`, `status`, `start` and `backup` warn when one expires within 35 days ([section 11](#11-certificates-and-enrollment-renewal)).
 
 ## 10. Backup and restoration
 
@@ -411,6 +411,8 @@ The steps:
 4. Migrates the platform databases and starts the new platform.
 5. Publishes each application whose signed release version changed to the local source and reinstalls it from there. It retires the running version with its data kept, and the deployment controller migrates the existing database and starts the new version. Applications whose release is unchanged restart on their existing version.
 
+**Credentials that an earlier release left behind (Docker Compose).** If the container of an application was already gone when the application was disabled or uninstalled, a deployment controller before 1.0.0 kept that container's credentials in `FP_HOME/runtime/workload-credentials` and did not withdraw its key. This release removes both in that case. It does not remove what an earlier release left, because the files do not say which installation they belonged to. They stay in that private directory, and in backups, until the installation is removed.
+
 #### Applications that do not run during an update
 
 | Application | What `update` does |
@@ -425,9 +427,9 @@ An installation made before applications were installed from the local source ca
 
 An installation made before the applications moved to the `org.fuzzypeanut` namespace ([PRD 0040](prds/Todo/0040-official-container-distribution.md) R-12) cannot be updated either. Its applications run as `org.example.*` plugins, and a plugin's database, permissions and grants belong to its ID, so they cannot be renamed in place. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the application data. The backup can still be restored with the earlier revision's installer.
 
-The steps never run two revisions at the same time. If you deploy the components yourself and replace them one by one, update Identity before the Gateways. An Identity from before the open-transfer check (migration `0027`) refuses that check as invalid, so a newer Gateway ends every WebDAV transfer about five seconds after it began. Shorter requests work, nothing of an interrupted upload is stored, and transfers work again once Identity is updated. Identity's migration `0028` waits up to 15 seconds for its lock, and sign-ins can fail meanwhile. The clocks of the machines that run Identity and PostgreSQL must agree within a minute.
+The steps never run two revisions at the same time. If you deploy the components yourself and replace them one by one, update the deployment controller before the Registry, because an older controller beside a newer Registry can leave an active application without its workload ([deployment controller](components/deployment-controller/README.md)). Also update Identity before the Gateways. An Identity from before the open-transfer check (migration `0027`) refuses that check as invalid, so a newer Gateway ends every WebDAV transfer about five seconds after it began. Shorter requests work, nothing of an interrupted upload is stored, and transfers work again once Identity is updated. Identity's migration `0028` waits up to 15 seconds for its lock, and sign-ins can fail meanwhile. The clocks of the machines that run Identity and PostgreSQL must agree within a minute.
 
-If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
+If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If stopping, renewing the certificates or the backup fails, `update` starts the earlier revision again. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 
 **New inputs need your approval.** A new release of an application can declare an input that its earlier release did not have: a network profile (`egress`) or a secret (`secret`). `update` never approves one by itself. It stops before it retires any application, restores the backup, and prints the new inputs with the command that approves exactly those:
 
@@ -442,13 +444,27 @@ To return to the revision before the last update, run `bash tools/installer/suit
 
 ## 11. Certificates and enrollment renewal
 
-**Certificates** are valid for 90 days. To renew them under the same CA and keys:
+**Certificates** are valid for 90 days. Every `update` renews them. Every `start` and `restore` does so if one of them has expired or expires within 35 days. A suite that keeps running does not renew them by itself: a service reads its certificate only when it starts, so the renewal stops and starts the whole suite. For that, run this command, or let the host run it for you:
 
 ```bash
 bash tools/installer/suite.sh reissue-certificates
 ```
 
-It renews every server and client certificate, the CA itself when needed, and the deployment controller's workload CA (with its existing key), then restarts the services and applications. Browsers that already trust the CA keep working. Nothing else changes. Application workload certificates are issued by the controller for each running version, not by this command.
+It takes a few minutes without service. Accounts, sessions and data stay, and it needs no network. It renews the certificates of the platform services, PostgreSQL, the object storage, the Gateways and the applications, all at once, so that one renewal is enough for the next 90 days.
+
+To renew them without having to think of it, let the host run it every week at a quiet time. With `--if-due`, it changes nothing until a certificate expires within 35 days. For example, in the crontab of the user who installed FuzzyPeanut, with the paths of your installation:
+
+```
+17 3 * * 0 cd /path/to/fuzzypeanut && FP_HOME=/path/to/fp-home bash tools/installer/suite.sh reissue-certificates --if-due
+```
+
+The path must be that of the installed release's installer. Change it after each update of a release installation: an installer of another release refuses the command.
+
+Without this line, watch for the warning: from 35 days before the end, the Overview page of the Administrative Shell names the date and the command, and so do `health`, `status`, `start` and `backup`.
+
+If the certificates have already expired, the services refuse each other and browsers refuse both Shells. The same command repairs that. `health` then fails and names it. A backup of any age can be restored with `restore`. `rollback` is different: it uses the installer of the earlier release, and one from before 1.0.0 cannot renew certificates. More than 90 days after such an update, `rollback` therefore refuses and changes nothing.
+
+The installation's certificate authority and the deployment controller's workload CA are valid for a year. The same command renews them, with their existing keys, when they have less than 120 days left. Until the old authority certificate ends, it and the new one verify the same certificates, so nothing is cut off in between, on Docker Compose or on Kubernetes. If the command reports that it renewed the certificate authority, import the new `development-ca.crt` wherever you trusted the old one, before the date it names. The certificates of your own mail, storage and identity servers are yours to renew. So is a certificate that you put in place of one of the installation's: it is not changed, and the commands above warn from 35 days before it ends.
 
 **Controller keys.** The deployment controller holds two more keys in `FP_HOME/runtime/controller`:
 
@@ -488,7 +504,7 @@ If the invitation expires, or the command is interrupted, run it again: it leave
 | `all predefined address pools have been fully subnetted` | Free unused Docker networks you own, or set `FP_COMPOSE_OVERRIDE` with explicit subnets and `FP_MAIL_SUBNET`/`FP_CALENDAR_SUBNET`. |
 | Build killed or very slow | Lower `FP_CARGO_JOBS`, then rerun `install`; it resumes. |
 | An application did not reconcile or become ready | The installer prints the workload image and logs. Run `status`, then rerun `install` or `start`. |
-| `start`, `restore` or `rollback` ends with `these applications are not running` (exit status 75) | The data is in place and the other applications run. Run the `start` command that the message names, and do not repeat the restore or rollback. After a rollback it is the earlier version's own installer. |
+| `start`, `update`, `restore` or `rollback` ends with `these applications are not running` (exit status 75) | The data is in place and the other applications run. Run the `start` command that the message names, and do not repeat the restore or rollback. After a rollback it is the earlier version's own installer. |
 | `Still being set up, so not running yet` | Nothing to do. The controller goes on with the set-up; `health` shows when it is done. |
 | `Waiting for input, so not running` | The plugin asks for something that `start` cannot supply, so the command succeeds without it. `INPUT_REQUIRED`: a secret is missing or can no longer be opened. Uninstall the plugin in the Administrative Shell, keep its data, and install it again with every requested secret. `EGRESS_BINDING_REQUIRED`: add an operator network profile with the name that the plugin requests. |
 | `these applications could not be set up` (exit status 75) | `DATABASE_PROVISIONING_FAILED` or `MIGRATION_FAILED`: the controller tries again by itself, and its log has the reason. Uninstall the plugin in the Administrative Shell if it keeps failing. |

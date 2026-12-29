@@ -649,7 +649,7 @@ pub async fn authentication_methods(State(app): State<Arc<App>>) -> Response {
         else { enabled_providers(&app).await };
     let local = app.local_auth.is_some() && app.local_provider_id.as_ref().is_none_or(|id| providers.contains(id));
     providers.retain(|id| app.federation.contains_key(id));
-    let body = json!({"local": local, "federated": !app.federation.is_empty(),
+    let mut body = json!({"local": local, "federated": !app.federation.is_empty(),
         "providers": providers,
         "carddav":super::carddav::enabled(&app),
         "caldav":super::carddav::calendar_enabled(&app),
@@ -671,6 +671,7 @@ pub async fn authentication_methods(State(app): State<Arc<App>>) -> Response {
         "pluginAdministration":app.registry_catalog_key.is_some(),
         "pluginAdmission":app.registry_package_admission,
         "pluginUninstall":app.registry_uninstall_target.is_some()});
+    if let Some(end) = &app.certificates_expire_at { body["certificatesExpireAt"] = json!(end); }
     ([(header::CACHE_CONTROL, "no-store")], axum::Json(body)).into_response()
 }
 

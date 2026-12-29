@@ -4,6 +4,7 @@ mod migration;
 mod native_install;
 mod provision;
 mod readiness;
+mod repair;
 mod sealed_input;
 
 use serde::Deserialize;
@@ -130,6 +131,11 @@ async fn run() -> Result<(), &'static str> {
         && command == "provision"
     {
         return native_install::provision_fence(target, organization, request, fence).await;
+    }
+    if let [command] = args.as_slice()
+        && command == "hold-repairs"
+    {
+        return repair::hold();
     }
     if let [command, target] = args.as_slice()
         && command == "provision-snapshot"

@@ -228,7 +228,7 @@ pub(crate) mod tests {
             federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
             session_revocation_key: Some(signer()), membership_key: None, account_administration_key: None, local_enrollment: false,
             account_role_administration: false, authentication_policy_administration: false, registry_catalog_key: None,
-            registry_uninstall_target: None, registry_package_admission: false, controller_input_key: None }
+            registry_uninstall_target: None, registry_package_admission: false, controller_input_key: None, certificates_expire_at: None }
     }
 
     fn request(handle: &str, body: Body) -> Request {

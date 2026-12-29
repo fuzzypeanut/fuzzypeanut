@@ -1098,6 +1098,7 @@
       </details>
     {:else if view === 'overview'}
       <Overview accounts={!!methods?.accountAdministration} plugins={!!methods?.pluginAdministration}
+        certificatesExpireAt={methods?.certificatesExpireAt}
         open={next => view = next === 'organization' && singleOrganization ? 'serverSettings' : next as View} />
     {:else if (view === 'serverSettings' || view === 'organization') && methods?.administration}
       {#key organization}

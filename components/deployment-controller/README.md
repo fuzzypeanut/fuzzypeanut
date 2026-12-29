@@ -43,7 +43,13 @@ where it removes nothing: the engine did not answer in time
 (`ADAPTER_UNAVAILABLE`), and the workload's settings lack a database URL that
 can be restored (`DATABASE_PROVISIONING_FAILED`). In both cases the Registry
 confirmed the fence earlier in the same pass, and the next pass goes on from
-what is there. Kubernetes foreground deletion retains the
+what is there. Before any other removal of a fence that the Registry has not
+denied, the controller withdraws its running report (handoff 1.16), so an
+installation whose workload goes is not activated. It repeats that for ten
+seconds if the Registry does not answer. An answer also confirms the fence: a
+Registry that was only slow costs no workload. One that stays silent does, and
+only an activation between its return and the controller's next pass can then
+find the old report; the repair below ends that state. Kubernetes foreground deletion retains the
 deny policy during Pod termination. These policies have a lifecycle tied to the
 dedicated namespace and must be removed by the operator after confirming their
 pods are gone. The controller reports terminal cleanup only after the adapter
@@ -57,7 +63,7 @@ workload readiness, capability activation and gateway publication are separate
 gates.
 
 Two limits remain. Nothing stops two controllers, or a controller and
-`suite.sh start`, from working on the same execution at the same time; that
+an operator's `reconcile-connected`, from working on the same execution at the same time; that
 needs a lock for each execution. And a migration container that can never
 start is created again on every pass, with the reason only in the controller's
 log; that needs a limit and a failure recorded at the Registry.
@@ -67,7 +73,13 @@ and expected workload identity names used by the readiness proof contract.
 
 Run `watch-native-installs TARGET ORG` with the existing reconciliation identity and adapter permissions. Run `watch-native-activation TARGET ORG` in the protected readiness environment with the existing, separately admitted activation key. Both commands poll the private Registry for browser-created requests recorded for that organization and adapter. The first reuses connected reconciliation and exact owned cleanup. The second selects running workloads and reuses the authenticated readiness challenge and activation operation. Project and admit workload credentials through the existing deployment process. The watchers neither generate those credentials nor publish an application before readiness.
 
-Use the existing per-fence watch command when a deployment needs continuous health reconciliation after activation. The native install queue closes an active request and rediscovers it after approval withdrawal for exact cleanup.
+The native install queue closes an active request and rediscovers it after approval withdrawal for exact cleanup. For active requests `watch-native-installs` only looks, every ten seconds, whether each workload is there: on Compose a container that runs or is paused, on Kubernetes the Deployment and its Service, whatever the number of its Pods. An error at one installation is logged and does not keep it from looking after the others. It starts a missing one again through the normal path, which asks the Registry before each creation. A failure there removes nothing. An installation that was disabled or uninstalled meanwhile is denied, and cleaned up as usual. The pause after an attempt grows from ten seconds to ten minutes, except after one that the engine or the Registry did not answer in time, and starts anew after the workload ran for five minutes. The log has one line when a workload is found missing, one when it is there again, and one when the reason of a failure changes. The first look comes one minute after the start of the controller.
+
+A controller from before handoff 1.16 does not withdraw its report, also beside a Registry that would take it. An activation can then still become active although that controller has removed the workload, and nothing starts the workload again until a newer controller runs. `suite.sh update` never runs the two together. On both targets it first stops the controller, then the applications and all other services (`quiesce`), takes the backup, migrates the databases and only then starts the new release (`start_platform`), whose controller replaces the old container or Pod. If the old controller does not stop, the update ends there, before the backup and the migrations. `rollback` also removes the running release before it starts the earlier one. Whoever replaces the components one by one replaces the controller before the Registry: this controller works with an older Registry, only without the withdrawal.
+
+`hold-repairs`, run in the controller's container, prints `held` and keeps the watcher there from starting anything again until its standard input ends, or for three hours. `suite.sh` holds the repairs while a command that starts or restarts applications works. An attempt that is under way ends first; if that takes longer than a minute, the command goes on with a warning. `stop`, `remove`, `restore`, `update`, `rollback` and `reissue-certificates` do not depend on a hold: they stop the controller before the applications; during a backup's pause the controller itself is stopped.
+
+Use the per-fence watch command to compare the complete definition of a workload after activation.
 
 `verify-workload-readiness TARGET ORG REQUEST FENCE SERVICE CHALLENGE` reads
 a signed workload readiness proof from stdin. Set `FP_IDENTITY_ORIGIN` and

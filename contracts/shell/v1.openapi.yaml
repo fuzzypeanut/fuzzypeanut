@@ -51,6 +51,7 @@ paths:
                   federatedInvitations: {type: boolean, description: "Invitations are accepted by signing in at the installation's OIDC provider, which has no fp_auth (PRD 0041)."}
                   administratorStepUp: {type: string, enum: [local, provider], description: "How an administrator change is confirmed: local password and TOTP, or a fresh provider sign-in (PRD 0041)."}
                   deviceCredentials: {type: boolean, description: "Connected-device passwords can be issued; false without fp_auth, where issuing answers 409 DEVICE_CREDENTIALS_UNAVAILABLE (PRD 0041)."}
+                  certificatesExpireAt: {type: string, format: date-time, description: "Administrative Shell only: when the first TLS certificate of the installation expires, as the installer found at its last start."}
   /api/v1/auth/oidc/begin:
     post:
       operationId: beginFederation

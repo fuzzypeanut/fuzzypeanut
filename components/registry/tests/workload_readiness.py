@@ -11,7 +11,8 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+from cryptography.hazmat.primitives.serialization import (Encoding, NoEncryption, PrivateFormat, PublicFormat,
+                                                          load_der_private_key)
 from psycopg import connect
 
 
@@ -147,6 +148,52 @@ def verify(folder, tls, client_env, request, fence, identities, catalog, registr
 
             activate(activation_env, "INCOMPLETE_READINESS", {"api":workload})
             activate(activation_env, "HANDOFF_DENIED")
+
+            # The controller's own reports. A proof can be made now and sent later, like a report that is delayed.
+            controller_key = load_der_private_key(Path(client_env["FP_CONTROLLER_PRIVATE_KEY_FILE"]).read_bytes(), None)
+
+            def signed(action, target="compose", *, operation=request, nonce=fence):
+                now = int(time.time())
+                header = {"alg":"EdDSA", "typ":"JWT", "kid":client_env["FP_CONTROLLER_KEY_ID"]}
+                claims = {"iss":"controller", "sub":"controller", "aud":"fp.registry", "scope":f"registry:{action}:{target}",
+                          "org":"org-a", "request":operation, "fence":nonce, "iat":now, "exp":now+5}
+                message = b".".join(urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=") for value in (header, claims))
+                return (message + b"." + urlsafe_b64encode(controller_key.sign(message)).rstrip(b"=")).decode()
+
+            def send(path, proof, *, operation=request, nonce=fence):
+                query = json.dumps({"organization":"org-a", "request":operation, "fence":nonce}).encode()
+                req = Request(f"https://localhost:8443/internal/v1/registry/execution/{path}", data=query,
+                              headers={"Authorization":f"Bearer {proof}", "Content-Type":"application/json"})
+                try:
+                    with urlopen(req, context=tls, timeout=2) as result:
+                        return result.status, json.load(result)
+                except HTTPError as result:
+                    return result.code, json.load(result)
+
+            def observed():
+                with connect(registry_url) as database:
+                    return database.execute("SELECT state FROM registry_execution_observation WHERE organization='org-a' "
+                                            "AND request_id=%s AND target='compose'", (request,)).fetchone()[0]
+
+            running = (200, {"target":"compose", "state":"running"})
+            assert send("running/compose", signed("observe-running")) == running and observed() == "running"
+            delayed = signed("observe-running")
+            assert send("withdrawn/compose", signed("observe-running"))[0] == 403
+            assert send("withdrawn/compose", signed("withdraw-running", "kubernetes"))[0] == 403
+            assert send("withdrawn/compose", signed("withdraw-running", nonce="foreign"), nonce="foreign")[0] == 403
+            assert observed() == "running"
+            for _ in range(2):
+                assert send("withdrawn/compose", signed("withdraw-running")) == (200, {"target":"compose", "state":"submitted"})
+            activate(activation_env, "HANDOFF_DENIED")
+            assert send("running/compose", delayed) == running and observed() == "submitted"
+            activate(activation_env, "HANDOFF_DENIED")
+            with connect(registry_url) as database:
+                assert database.execute("SELECT count(*) FROM registry_journal WHERE action='withdraw-runtime-running'"
+                                        ).fetchone() == (1,)
+            print("PASS an execution that the controller has given up is not activated, also when an earlier running report comes late")
+            time.sleep(1.1)
+            assert send("running/compose", signed("observe-running")) == running and observed() == "running"
+            assert send("withdrawn/compose", signed("withdraw-running")) == (200, {"target":"compose", "state":"submitted"})
             catalog("observe-execution", "org-a", request, fence, "compose", "running")
             unapproved = dict(controller, FP_ACTIVATION_ISSUER=controller["FP_CONTROLLER_ISSUER"],
                               FP_ACTIVATION_KEY_ID=controller["FP_CONTROLLER_KEY_ID"],
@@ -154,6 +201,13 @@ def verify(folder, tls, client_env, request, fence, identities, catalog, registr
             activate(unapproved, "HANDOFF_DENIED")
             activate(activation_env)
             activate(activation_env)
+            assert send("withdrawn/compose", signed("withdraw-running")) == (200, {"target":"compose", "state":"activated"})
+            assert observed() == "running"
+            queue = {"operation":"native-install", "nonce":"queue"}
+            assert send("native-queue/compose/active", signed("list-native-installs", **queue), **queue) == (
+                200, {"organization":"org-a", "target":"compose", "installations":[]}) # The operator prepared this one.
+            assert send("native-queue/compose/active", signed("activate-execution", **queue), **queue)[0] == 403
+            print("PASS a withdrawal after the activation changes nothing and says so")
             with connect(registry_url) as database:
                 assert database.execute("SELECT count(*) FROM registry_eligible_activation "
                                         "WHERE organization='org-a'").fetchone() == (1,)

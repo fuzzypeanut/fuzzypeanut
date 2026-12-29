@@ -145,6 +145,9 @@ struct Config {
     /// The deployment controller's X25519 input key, raw and unpadded base64url, to which administrator-entered plugin
     /// secrets are sealed (PRD 0031 increment 6).
     controller_input_key: Option<String>,
+    /// When the first certificate of the installation expires (RFC 3339), written by the installer at every start. The
+    /// Administrative Shell announces it.
+    certificates_expire_at: Option<String>,
 }
 
 struct Peer {
@@ -332,6 +335,7 @@ struct App {
     registry_uninstall_target: Option<String>,
     registry_package_admission: bool,
     controller_input_key: Option<Vec<u8>>,
+    certificates_expire_at: Option<String>,
 }
 
 impl App {
@@ -430,6 +434,7 @@ impl App {
             authentication_policy_administration:config.authentication_policy_administration,
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
+            certificates_expire_at:config.certificates_expire_at.filter(|_| config.administration_only),
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
             workloads, dynamic, places: places::Places::new(), adapters: places::Adapters::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
             exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages, modules: held::Modules::default(),
