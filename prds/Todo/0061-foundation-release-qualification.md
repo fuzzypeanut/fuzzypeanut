@@ -79,7 +79,7 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 | CalDAV writes in shared calendars | `clean-install`, `helm` | |
 | Hostile input, within the memory limit | Contacts: hostile cases, 48 requests at once in 128 MiB. Files: names, damaged chunks, quotas, XML | Many hostile requests at once for Calendar and Files |
 | Outgoing connections | Contacts: imports. Calendar: unapproved destinations and redirects are refused. Files: only approved storage | Calendar: an approved name with another address, an oversized and a slow feed |
-| Safety in the browser | Files: previews under the Shell's content security policy | Tests with markup in the texts of [Contacts](https://github.com/fuzzypeanut/contacts/pull/32) and Calendar: written, not merged yet |
+| Safety in the browser | Files: previews under the Shell's content security policy | Tests with markup in the texts: merged for [Contacts](https://github.com/fuzzypeanut/contacts/pull/32), written for Calendar |
 | Audit without content | Service tests of all three | |
 | Known vulnerabilities | Scans of every first-party image with its Rust packages | [VersityGW](../../docs/licenses/versitygw.md#decision-for-the-owner) (owner) |
 | Backup, restore, update and rollback | `clean-install`, `helm` and `upgrade` with a contact, a folder with a file, and a calendar | A run with the new records: a changed recurring event, a photo, two file revisions, the trash, and shares in all three |
@@ -97,6 +97,7 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Load of Calendar in hosted CI.** The measurement exists (`CALENDAR_MEASURE=1` in Calendar's `tests/run-service.sh`: eight clients for 30 seconds over 6,600 events), but `tests/compat.sh` does not switch it on.
 - **Mail, blocked senders ([0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md)).** Read every author of a message for blocking also when its header is over the limits of Mail's `VERIFICATION.md`, or name the limit there.
 - **Mail, synchronization.** Hold less of the shared memory while a mail server answers slowly, so that opening a very large message does not have to be tried again. Treat a large message like one over the header limits when its server does not send a part of a header.
+- **Contacts, CardDAV.** Share the places for waiting expensive reports more evenly between members, and free a parsed request before it waits. Three comments are out of date: the largest answer in `src/dav/props.rs`, what keeps waiting requests small in `src/capacity.rs`, and the role of the database pool in the `carddav_hostile` test.
 
 ### Observations without a known cause
 
