@@ -18,13 +18,15 @@ for path in (CA, WORKLOAD_CA, *leaves()):
     print(path.relative_to(root), openssl("x509", "-in", path, "-noout", "-serial").decode().strip())
 FILES
 }
-# served_certificate NAME ADDRESS PORT PROTOCOL VALID: the serial number of the certificate served there, which the
-# installation CA must verify for VALID more days.
+# served_certificate NAME CONTAINER PORT PROTOCOL VALID: the serial number of the certificate served there, which the
+# installation CA must verify for VALID more days. Without CONTAINER, PORT is one of this host. The host has no address
+# on the network of most services, so the client joins the network of CONTAINER.
 served_certificate() {
-    local chain="$work/served.pem" starttls=()
+    local chain="$work/served.pem" starttls=() client=()
     [[ "$4" != postgres ]] || starttls=(-starttls postgres)
+    [[ -z "$2" ]] || client=(docker run --rm --network "container:$2" "$(sed -n 's/^python_image=//p' "$suite")")
     # A server that wants a client certificate ends the connection after it has shown its own.
-    timeout 20 openssl s_client -connect "$2:$3" "${starttls[@]}" -showcerts </dev/null 2>/dev/null |
+    "${client[@]}" timeout 20 openssl s_client -connect "127.0.0.1:$3" "${starttls[@]}" -showcerts </dev/null 2>/dev/null |
         sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' >"$chain" || true
     [[ -s "$chain" ]] || return 1
     openssl verify -attime $(($(date +%s) + $5 * 86400)) -CAfile "$FP_HOME/runtime/development-ca.crt" \
@@ -33,9 +35,9 @@ served_certificate() {
 }
 # served_certificates VALID: what every platform service and application serves.
 served_certificates() {
-    local name address port tunnel
+    local name address container port protocol tunnel
     if [[ ${FP_TARGET:-compose} == helm ]]; then
-        local space protocol
+        local space
         for space in fuzzypeanut-system fp-workloads; do
             # A Pod that is still ending would show its earlier certificate.
             for _ in $(seq 1 90); do
@@ -50,7 +52,7 @@ served_certificates() {
                 address=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\) .*/\1/p' "$work/tunnel")
                 protocol=tls
                 [[ "$port" != 5432 ]] || protocol=postgres
-                served_certificate "$name" 127.0.0.1 "$address" "$protocol" "$1" ||
+                served_certificate "$name" "" "$address" "$protocol" "$1" ||
                     { echo "$name serves no certificate" >&2; cat "$work/tunnel" >&2; exit 1; }
                 # It can end by itself when the server closes the connection.
                 kill "$tunnel" 2>/dev/null || true
@@ -59,19 +61,15 @@ served_certificates() {
         done
         return
     fi
-    # The host reaches containers on their own addresses. A service without a listener (the controllers) is skipped;
-    # certificate_renewal checks that the others are there.
+    # A service without a listener (the controllers) is skipped; certificate_renewal checks that the others are there.
     { docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.oneoff=False
       docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"; } |
-        xargs docker inspect | jq -r '.[] | (.Config.Labels["com.docker.compose.service"] // .Name[1:]) as $name |
-            [.NetworkSettings.Networks[].IPAddress | select(. != "")] | "\($name) \(join(" "))"' |
-        while read -r name address; do
-            for address in $address; do
-                for port in 8443 8080 7070 5432; do
-                    tunnel=tls
-                    [[ "$port" != 5432 ]] || tunnel=postgres
-                    served_certificate "$name" "$address" "$port" "$tunnel" "$1" && break 2
-                done
+        xargs docker inspect | jq -r '.[] | "\(.Config.Labels["com.docker.compose.service"] // .Name[1:]) \(.Id)"' |
+        while read -r name container; do
+            for port in 8443 8080 7070 5432; do
+                protocol=tls
+                [[ "$port" != 5432 ]] || protocol=postgres
+                if served_certificate "$name" "$container" "$port" "$protocol" "$1"; then break; fi
             done
         done
 }
