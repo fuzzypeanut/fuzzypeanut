@@ -19,6 +19,13 @@ Contacts provides `carddav`, Calendar provides `caldav` and Files provides `webd
 a protocol, its requests fail. If several do, the Registry refuses to choose and the requests fail. An administrator
 removes one.
 
+An administrator can [select another provider](../plugin-manifest.md#implementing-another-packages-capability) for the
+capability. That provider then serves the protocol, and the application that owns the capability does not. It must serve
+the paths below, and members need access to its route. An application cannot declare that it holds no data, so such a
+selection is possible only while the application has never run or after its data was purged. The Registry must know the
+application's signed package, which it does once the package was fetched for an installation. Otherwise the selected
+provider does not serve the protocol, and the Capability providers page says so.
+
 ## Served paths
 
 Below the route prefix `P` that the Registry returns, the provider serves:

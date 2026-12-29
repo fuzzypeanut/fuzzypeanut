@@ -109,6 +109,51 @@ try {
   assert.deepEqual(await consumerState(), before)
   console.log('PASS the approved switch reached another package at the same address with the consumer release and activation unchanged')
 
+  // The Registry reports this only for a device protocol (provider_admin.py), so the reply is completed here.
+  const unserved = section.getByRole('status').filter({hasText:'Connected devices, such as phones, cannot sync through this provider.'})
+  assert.equal(await unserved.count(), 0)
+  const providerList = origin + '/api/v1/admin/capability-providers'
+  await page.route(providerList, async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.capabilities.find(item => item.capability === capability).devicesUnserved = true
+    await route.fulfill({response, json:body})
+  })
+  await nav.getByRole('button', {name:'Manage plugins', exact:true}).click()
+  await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
+  await unserved.getByText('Devices cannot use a capability that another kind of plugin owns.').waitFor()
+  await page.unroute(providerList)
+  console.log('PASS the page says when connected devices are not served by the selected provider')
+
+  // Both upgrade dialogs say what an upgrade of the selected provider interrupts. Only the two lists are fixed answers
+  // here; provider_admin.py checks that the Registry reports the capabilities.
+  const release = {pluginId:mirror, name:'Fixture mirror', publisher:'org.fuzzypeanut', version:'9.0.0', reselection:[capability]}
+  for (const [entry, path, title, listing] of [
+    ['Manage plugins', '/api/v1/admin/plugins/upgrade', 'Review plugin release change', {generation:1, installations:[],
+      packages:[{...release, candidate:'sha256:' + 'a'.repeat(64), activeVersion:'1.0.0', providers:[],
+        architecture:'amd64', permissions:[], frontend:false}]}],
+    ['Available plugins', '/api/v1/admin/plugins/available', 'Review plugin upgrade', {revision:1, sources:[], requests:[],
+      plugins:[{...release, source:'fixture', trusted:true, architectures:['amd64'], installedVersion:'1.0.0',
+        installedRevoked:false, operation:'upgrade'}]}],
+  ]) {
+    await page.route(origin + path, route => route.request().method() === 'GET' ? route.fulfill({json:listing})
+      : route.fulfill({status:409, json:{code:'REVIEW_REQUIRED'}}))
+    await nav.getByRole('button', {name:entry, exact:true}).click()
+    await page.getByRole('button', {name:'Upgrade Fixture mirror 9.0.0', exact:true}).click()
+    const review = page.getByRole('dialog', {name:title})
+    const notice = review.getByRole('status').filter({hasText:'This plugin is the selected provider of'})
+    await notice.waitFor()
+    assert.equal((await notice.innerText()).replace(/\s+/g, ' ').trim(), `This plugin is the selected provider of ${capability}, in ` +
+      'another release. With this release the capability is unavailable until you test the release and select it under ' +
+      'Capability providers. If a plugin requires it, that plugin must be disabled first.')
+    await page.keyboard.press('Escape')
+    await review.waitFor({state:'hidden'})
+    await page.unroute(origin + path)
+  }
+  await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
+  await row('Fixture mirror').getByText('(in use)').waitFor()
+  console.log('PASS both upgrade dialogs name the capability that an upgrade of its selected provider makes unavailable')
+
   // Native configuration: the workspace lists the provider's settings route, but not through the capability.
   const applications = (await (await read('/api/v1/registry/contributions')).json()).applications
   const settings = `/api/v1/plugins/${mirror}/settings`
@@ -126,7 +171,10 @@ try {
   await row('Fixture mirror').getByText('It did not answer or could not prove its identity').waitFor()
   assert.equal((await call()).status(), 503)
   assert.deepEqual(await optional(), {})
-  console.log('PASS a stopped provider fails its test and leaves the capability unavailable without a fallback')
+  // The consumer itself goes on working: its own route answers as before.
+  const ordinary = await read(`/api/v1/plugins/${consumer}/summary`)
+  assert.deepEqual([ordinary.status(), (await ordinary.json()).status], [200, 'fixture-ready'])
+  console.log('PASS a stopped provider fails its test and leaves only the capability unavailable, without a fallback')
 
   await section.getByRole('button', {name:'Use the default provider'}).click()
   await page.getByRole('dialog', {name:'Use the default provider'}).getByRole('button', {name:'Confirm provider change'}).click()
@@ -141,8 +189,8 @@ try {
 
   await nav.getByRole('button', {name:'Audit', exact:true}).click()
   const records = page.getByRole('table', {name:'Organization security events'})
-  for (const [action, target] of [['fp.registry.provider.testpassed', mirror], ['fp.registry.provider.select', mirror],
-    ['fp.registry.provider.testfailed', mirror], ['fp.registry.provider.reset', capability]]) {
+  for (const [action, target] of [['fp.registry.provider.testpassed', `${capability}:${mirror}`],
+    ['fp.registry.provider.select', `${capability}:${mirror}`], ['fp.registry.provider.testfailed', `${capability}:${mirror}`], ['fp.registry.provider.reset', capability]]) {
     let found = false
     for (let attempt = 0; attempt < 20 && !found; attempt++) {
       await page.getByLabel('Action', {exact:true}).fill(action)

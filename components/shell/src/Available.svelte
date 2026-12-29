@@ -4,6 +4,7 @@
   import {administration, ApiError, type ApplicationActions, type AvailablePlugin, type AvailablePlugins,
     type InstallReview} from '../../sdk-typescript/src/index'
   import ProviderReview from './ProviderReview.svelte'
+  import Reselection from './Reselection.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
@@ -251,6 +252,7 @@
           </select>
         </label>
       {/if}
+      <Reselection capabilities={selected.plugin.reselection} />
       {#if !review && !reviewError}<p role="status">Downloading and verifying the signed manifest…</p>{/if}
       {#if review}
         <p>Publisher <strong>{review.publisher}</strong>{#if selected.plugin.installedVersion} · Current release {selected.plugin.installedVersion}{/if}</p>

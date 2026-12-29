@@ -26,6 +26,7 @@ export type CapabilityProviderAdministration = {
     selected: string | null
     providers: CapabilityProvider[]
     consumers: CapabilityConsumer[]
+    devicesUnserved?: boolean
   })[]
   history: CapabilityProviderChange[]
 }
@@ -498,6 +499,7 @@ export type ReadPluginInstallationCatalogResponse = {
     publisher: string
     version: string
     activeVersion: string | null
+    reselection?: string[]
     providers?: ProviderReview[]
     architecture: 'amd64' | 'arm64'
     permissions: ({
@@ -544,6 +546,7 @@ export type ReadPluginUpgradeCatalogResponse = {
     publisher: string
     version: string
     activeVersion: string | null
+    reselection?: string[]
     providers?: ProviderReview[]
     architecture: 'amd64' | 'arm64'
     permissions: ({
@@ -590,6 +593,7 @@ export type ReadPluginRollbackCatalogResponse = {
     publisher: string
     version: string
     activeVersion: string | null
+    reselection?: string[]
     providers?: ProviderReview[]
     architecture: 'amd64' | 'arm64'
     permissions: ({
@@ -636,6 +640,7 @@ export type ReadPluginReenableCatalogResponse = {
     publisher: string
     version: string
     activeVersion: string | null
+    reselection?: string[]
     providers?: ProviderReview[]
     architecture: 'amd64' | 'arm64'
     permissions: ({
@@ -837,6 +842,7 @@ export type ReadAvailablePluginsResponse = {
     installedRevoked: boolean
     disabled?: boolean
     operation?: 'install' | 'upgrade' | null
+    reselection?: string[]
   })[]
   requests: ({
     requestId: string

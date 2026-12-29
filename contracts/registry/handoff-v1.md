@@ -177,7 +177,13 @@ manifest provides the capability `<its plugin ID>.<name>` at a version in
 returns 404 `CAPABILITY_UNAVAILABLE`. More than one returns 409
 `CAPABILITY_AMBIGUOUS`, and the caller must not choose. The Gateway still
 resolves and authorizes each request path below `path` through route
-resolution and checks that it names the same plugin and candidate.
+resolution and checks that it names the same plugin and candidate. Since
+1.15 an administrator's selection decides here too: when a provider was
+selected for `<owner>.<name>`, only its selected release answers, whatever its
+category, and the owner does not. `<owner>` is the ID of an application whose
+signed package, staged on this installation at any time, provides that
+capability. A selection for any other capability that ends in the same name does
+not count.
 
 Version 1.15 (PRD 0054) adds private `POST /internal/v1/registry/capabilities/binding`
 for calls addressed to a capability. The request is `organization`,

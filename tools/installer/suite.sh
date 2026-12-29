@@ -1425,6 +1425,19 @@ stage_application() {
     [[ "$previous" != "$version" || "${staged[$app]}" == "$original" ]] ||
         fail "$app: the signed package changed without a new version."
 }
+# Says why check-replacement-selections refused: OUTPUT is what it printed, with the applications concerned.
+refuse_selections() {
+    printf '%s\n' "$1" >&2
+    case "$1" in
+      *PROVIDER_RESELECTION_REQUIRED*)
+        fail 'An application requires a capability whose selected provider changes release. Disable that application first. Then either return to the default provider under Capability providers and update, or update and select the new release. Enable the application afterwards. No applications have been retired.' ;;
+      *CONSUMER_INCOMPATIBLE*)
+        fail 'An application requires another version of a capability than its selected provider offers. Disable that application and update. Then select a provider with a suitable version under Capability providers, or return to the default provider, and enable the application. No applications have been retired.' ;;
+      *STALE_GENERATION*)
+        fail 'The installed applications or their approvals changed during the update. Run update again. No applications have been retired.' ;;
+      *) fail 'The selected capability providers could not be checked. No applications have been retired.' ;;
+    esac
+}
 # Inputs the operator approved for this update with --approve-input PLUGIN:KIND:NAME.
 approved_inputs=()
 parse_update() {
@@ -1457,7 +1470,7 @@ replace_applications() {
     local plan=$1 plugin app previous original request fence generation attempt retirement outcome checked
     local errors input accepted unapproved=
     local -A staged=() approved=() off=()
-    local -a retiring=() disabled=() held=() needed=()
+    local -a retiring=() disabled=() held=() selected=() needed=()
     generation=$(jq -er '.generation' <<<"$plan")
     while read -r plugin previous original <&3; do
         app=${plugin#org.fuzzypeanut.}
@@ -1514,6 +1527,14 @@ replace_applications() {
     done
     (( ${#held[@]} == 0 )) ||
         say "This update switches off: ${held[*]}. Each requires an application that does not run"
+    # All packages together. An application that is switched off is listed without a package: it neither requires nor
+    # provides anything after the update.
+    for app in "${retiring[@]}"; do
+        plugin="org.fuzzypeanut.$app"
+        if [[ -z "${off[$plugin]:-}" ]]; then selected+=("$plugin=${staged[$app]}"); else selected+=("$plugin="); fi
+    done
+    checked=$(registry check-replacement-selections "$FP_ORGANIZATION" "$(architecture)" "$generation" "${selected[@]}" 2>&1) ||
+        refuse_selections "$checked"
     for app in "${retiring[@]}"; do
         plugin="org.fuzzypeanut.$app"
         request=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .requestId' <<<"$plan")

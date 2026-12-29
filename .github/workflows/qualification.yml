@@ -145,7 +145,7 @@ jobs:
           choose oidc 'oidc-wrapper|identity'
           choose audit 'audit'
           choose browser 'shell|gateway|fp-auth|identity|authorization|registry|oidc-wrapper|audit|design-system|sdk-typescript'
-          choose sources 'registry|identity'
+          choose sources 'registry|identity|gateway/tests'
           choose cli 'cli|registry|sdk-python|sdk-rust|sdk-typescript'
           choose enrollment 'deployment-controller|registry|identity|gateway|shell'
           choose provisioning 'deployment-controller|registry'

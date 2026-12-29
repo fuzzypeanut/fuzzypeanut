@@ -283,7 +283,8 @@ async fn list(db: &PgPool, org: &str, signer: &Signer, expiry: i64, state: Value
         items(&state[field]).filter_map(Value::as_str).map(str::to_owned).collect()
     };
     let (busy, disabled) = (names("busy"), names("disabled"));
-    let (mut sources, mut plugins) = (Vec::new(), Vec::new());
+    let Ok(selections) = catalog::provider_selections(db, org).await else { return unavailable() };
+    let (mut sources, mut plugins): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
     for row in &rows {
         let verified = verified_index(row, &settings.root);
         if let Ok(index) = &verified {
@@ -292,6 +293,11 @@ async fn list(db: &PgPool, org: &str, signer: &Signer, expiry: i64, state: Value
         sources.push(json!({"name": row.0, "serial": row.4, "expired": row.6, "fetchedAt": row.7,
             "refresh": row.8.as_ref().map(|state| json!({"state": state, "code": row.9})),
             "code": verified.err().filter(|_| row.5.is_some())}));
+    }
+    // An upgrade from a source is always another release than the selected one.
+    for plugin in plugins.iter_mut().filter(|plugin| plugin["operation"] == "upgrade") {
+        let unselected = json!(catalog::reselection(&selections, plugin["pluginId"].as_str().unwrap_or_default(), ""));
+        plugin["reselection"] = unselected;
     }
     reply(StatusCode::OK, json!({"revision": state["generation"], "sources": sources, "plugins": plugins,
         "requests": state["requests"]}))

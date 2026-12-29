@@ -135,11 +135,10 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 ### F. Later
 
 1. [0060](Todo/0060-ai-roadmap.md) AI roadmap. Its AI-08 scope includes the shared AI interaction that was P-11 of 0054.
-2. [0054](Todo/0054-capability-provider-administration.md) Capability provider administration
-3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration. It reuses 0054.
-4. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
-5. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
-6. [0053](Todo/0053-ecosystem-follow-ons.md) The other developer, installation and distribution scopes, INST-01 first (needs 0043). They wait until after 1.0.0 (0095 S-7).
+2. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration. It reuses [0054](Done/0054-capability-provider-administration.md).
+3. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
+4. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
+5. [0053](Todo/0053-ecosystem-follow-ons.md) The other developer, installation and distribution scopes, INST-01 first (needs 0043). They wait until after 1.0.0 (0095 S-7).
 
 ## Renumbering (2026-12-13)
 
