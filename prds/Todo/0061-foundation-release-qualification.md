@@ -98,6 +98,10 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Mail, blocked senders ([0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md)).** Read every author of a message for blocking also when its header is over the limits of Mail's `VERIFICATION.md`, or name the limit there.
 - **Mail, synchronization.** Hold less of the shared memory while a mail server answers slowly, so that opening a very large message does not have to be tried again. Treat a large message like one over the header limits when its server does not send a part of a header.
 - **Contacts, CardDAV.** Share the places for waiting expensive reports more evenly between members, and free a parsed request before it waits. Three comments are out of date: the largest answer in `src/dav/props.rs`, what keeps waiting requests small in `src/capacity.rs`, and the role of the database pool in the `carddav_hostile` test.
+- **Documents, Spreadsheets and Presentations, memory.** Each limits large saves only among its own requests. Measure large saves in all three at the same time. The release of the turn when a client disconnects was measured only in Documents.
+- **Spreadsheets, content limit.** The limit for large workbooks applies when content is added, not to what was stored before it existed. Close to it, a small edit, a duplicate or a restore can be refused. Apply it evenly and measure more kinds of content.
+- **Documents, Spreadsheets and Presentations, storage.** Deleted files and removed content count towards the member's space until the organization is purged. A purge loses audit records that were not delivered yet. A copy that Spreadsheets makes at an interval can be dropped a little early when the space is full.
+- **OpenAPI files of Documents, Spreadsheets and Presentations.** They do not describe the new refusals for storage and size completely, nor the new fields of the history.
 
 ### Observations without a known cause
 
