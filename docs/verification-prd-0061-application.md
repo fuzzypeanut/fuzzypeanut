@@ -146,7 +146,7 @@ its show. The final run had no such reload, so P2 and the simulated test show th
 
 | Defect | Fix |
 | --- | --- |
-| The kernel killed PostgreSQL at its 768 MiB limit (512 MiB in the `fuzzypeanut` chart). All services were away until it recovered. The load needs about 860 MiB. | 1.5 GiB on Compose and in both charts |
+| The kernel killed PostgreSQL at its 768 MiB limit (512 MiB in the `fuzzypeanut` chart). All services were away until it recovered. The load needs about 860 MiB. | 1.5 GiB on Compose and in both charts, later raised to 2.5 GiB for the largest workbooks that Spreadsheets accepts |
 | PostgreSQL planned the Registry's serving views again for each use, 30 to 70 ms of planning for 1 to 2 ms of work. With one CPU, Shell refreshes missed their 1.8 s limit and pages reloaded, 33 to 44 times per application in 90 seconds. | Generic plans, four Registry connections, a narrower route lookup, two CPUs |
 | One failed request for an application's frontend left "The application could not be loaded." until the member reloaded the page. | The Shell repeats it while the service is away |
 | Presentations offered to restore a draft that lacked another member's saved change, which took that change back (found in review). | Such a draft can only be downloaded |
