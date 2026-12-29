@@ -612,6 +612,12 @@ paths:
                   organizationLabels:
                     type: object
                     additionalProperties: {type: string, minLength: 1, maxLength: 120}
+                  actorId:
+                    type: string
+                    format: uuid
+                    description: >-
+                      The member of the session that asked. All tabs share one session: a page that was opened for
+                      another member must be closed. An older Gateway omits it.
         '401': {description: Authentication required}
         '503': {description: Membership authority unavailable}
   /api/v1/admin/organization-members/addition:

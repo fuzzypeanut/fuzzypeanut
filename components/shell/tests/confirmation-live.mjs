@@ -8,7 +8,7 @@ const digest = 'sha256:' + 'a'.repeat(64)
 const catalogPath = '/api/v1/registry/contributions'
 const membershipPath = '/api/v1/session/organizations'
 const application = `
-export async function mount(host) {
+export async function mount(host, {request}) {
   host.innerHTML = '<h1>Private notes</h1><label>Note <input id="note"></label>' +
     '<p id="inline">Inline text</p><div id="shadow"></div>' +
     '<iframe id="letter" title="Letter" srcdoc="&lt;input id=inside&gt;"></iframe>' +
@@ -24,6 +24,7 @@ export async function mount(host) {
   host.querySelector('#open').onclick = () => host.querySelector('#edit').showModal()
   return {async unmount() {
     document.removeEventListener('keydown', key)
+    if (window.saves) await request('/draft', {method: 'POST', body: '{}'}).catch(() => {})
     if (window.slowClose) await new Promise(resolve => setTimeout(resolve, 600))
     portal.remove()
   }}
@@ -41,7 +42,7 @@ async function open() {
     Date.now = () => now() + slept
     window.sleepOneHour = () => { slept += 3_600_000 }
   })
-  const server = {answer: {}, applications: [{pluginId: plugin, label: 'Fixture', entryDigest: digest}], loads: 0,
+  const server = {answer: {}, applications: [{pluginId: plugin, label: 'Fixture', entryDigest: digest}], loads: 0, member: 'actor-1', writes: [],
     open: 0, most: 0, asked: [], errors: []}
   page.on('console', message => { if (/Content.Security.Policy/i.test(message.text())) server.errors.push(message.text()) })
   page.on('pageerror', error => server.errors.push(String(error)))
@@ -53,14 +54,15 @@ async function open() {
       // An aborted question has no route any more.
       try {
         if (answer) { if (await answer(route) !== 'pass') return }
-        await route.fulfill({json: path === membershipPath ? {organizations: ['household'], multipleOrganizations: true}
+        await route.fulfill({json: path === membershipPath ? {organizations: ['household'], multipleOrganizations: true, actorId: server.member}
           : {applications: server.applications, unchecked: server.unchecked}})
       } catch { /* aborted */ } finally { if (path === catalogPath) server.open-- }
       return
     }
     if (path === '/api/v1/auth/methods') return route.fulfill({json: {local: true, federated: false, administration: false}})
-    if (path === '/api/v1/session') return route.fulfill({json: {actorId: 'actor-1', displayName: 'Member'}})
+    if (path === '/api/v1/session') return route.fulfill({json: {actorId: server.member, displayName: 'Member'}})
     if (path === `/api/v1/ui/household/${plugin}/${digest.slice(7)}`) return route.fulfill({contentType: 'text/javascript', body: application})
+    if (path.endsWith('/draft')) { server.writes.push(server.member); return route.fulfill({json: {}}) }
     if (path.startsWith('/api/')) return route.fulfill({status: 404, json: {code: 'NOT_FOUND'}})
     if (path.startsWith('/assets/')) return route.fulfill({path: '/site' + path})
     server.loads++
@@ -134,6 +136,23 @@ try {
     await page.context().close()
     console.log('PASS a short failure or an unfinished check changes nothing, and a withdrawal acts with the next answer')
   }
+  for (const place of ['application', 'overview']) {
+    const {page, server} = await open()
+    await page.evaluate(() => { window.saves = true })
+    if (place === 'overview') {
+      await page.goto('https://shell.invalid/')
+      await page.getByRole('link', {name: 'Fixture'}).waitFor()
+    }
+    const loads = server.loads
+    const start = Date.now()
+    server.member = 'actor-2'
+    while (server.loads === loads) { assert.ok(Date.now() - start < 5000, place); await page.waitForTimeout(20) }
+    await page.waitForTimeout(5000)
+    assert.equal(server.loads, loads + 1, 'loaded again once')
+    assert.deepEqual(server.writes, [], 'nothing of the first member is stored with the session of the second')
+    await page.context().close()
+  }
+  console.log('PASS a page is loaded again when somebody else signed in, in another tab')
   for (const where of ['note', 'name', 'reader', 'late', 'letter']) {
     const {page, server} = await open()
     await page.evaluate(() => {

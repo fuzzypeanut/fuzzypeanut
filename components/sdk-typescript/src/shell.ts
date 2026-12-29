@@ -338,6 +338,7 @@ export type ListOrganizationsResponse = {
   organizations: string[]
   multipleOrganizations?: boolean
   organizationLabels?: Record<string, string>
+  actorId?: string
 }
 
 export type ReadOrganizationMemberAdditionRevisionResponse = {

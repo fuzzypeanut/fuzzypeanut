@@ -493,8 +493,15 @@
   })
   $effect(() => {
     if (!session) return
+    const member = session.actorId
+    // Somebody else signed in, in another tab. The session is shared, so every request already carries theirs.
+    let replaced = false
     const question = new Confirmation({
-      ask: signal => discovery.organizations(signal), judge: () => 'yes', interval: refreshInterval, putAway: outOfSight,
+      ask: signal => discovery.organizations(signal), interval: refreshInterval, putAway: outOfSight,
+      judge: ({actorId}) => {
+        replaced = actorId !== undefined && actorId !== member
+        return replaced ? 'no' : 'yes'
+      },
       yes: ({organizations: allowed, organizationLabels: labels, multipleOrganizations}) => {
         organizations = allowed
         organizationLabels = labels ?? {}
@@ -515,6 +522,8 @@
         organizations = []
         organizationLabels = {}
         singleOrganization = false
+        // Also without an open application: names, settings and drafts of the page belong to the first member.
+        if (replaced) { organization = ''; reloadPage(); question.stop(); return }
         changeOrganization('')
         if (failure instanceof ApiError && failure.status === 401) session = undefined
         membershipStatus = 'unavailable'

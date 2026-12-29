@@ -88,7 +88,7 @@ async fn current_organizations(app: Arc<App>, request: Request) -> Result<Respon
     let labels = allowed.iter().filter_map(|id| {
         memberships["organizationLabels"][id.as_str()].as_str().map(|label| (id,label))
     }).collect::<std::collections::BTreeMap<_,_>>();
-    let mut result = json!({"organizations":allowed,"organizationLabels":labels});
+    let mut result = json!({"organizations":allowed,"organizationLabels":labels,"actorId":actor});
     // Omit installation metadata on the member origin and when sign-in policy
     // has removed every membership. Older authorities may omit the hint.
     if app.administration_only && !allowed.is_empty() {
