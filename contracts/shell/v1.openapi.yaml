@@ -613,6 +613,12 @@ paths:
                   organizationLabels:
                     type: object
                     additionalProperties: {type: string, minLength: 1, maxLength: 120}
+                  actorId:
+                    type: string
+                    format: uuid
+                    description: >-
+                      The member of the session that asked. All tabs share one session: a page that was opened for
+                      another member must be closed. An older Gateway omits it.
         '401': {description: Authentication required}
         '503': {description: Membership authority unavailable}
   /api/v1/admin/organization-members/addition:
@@ -2829,6 +2835,10 @@ paths:
           in: header
           required: true
           schema: {type: string}
+        - name: X-FP-Open-Applications
+          in: header
+          description: The IDs of at most 16 applications that this page has loaded, separated by commas. Only these can be named in `unchecked`.
+          schema: {type: string, maxLength: 2100}
       responses:
         '200':
           description: Authorized application summaries
@@ -2897,8 +2907,25 @@ paths:
                             properties:
                               maxLength: {type: integer, minimum: 1, maximum: 1024}
                               format: {type: string, enum: [uuid, email]}
+                  unchecked:
+                    description: >-
+                      Applications from X-FP-Open-Applications that are not in this catalog because their check did not
+                      finish, for example while they restart. This is no answer about access: ask again, and withdraw them
+                      when no answer confirms them in time. Only an application that this session could use within the last ten minutes is named. A
+                      refused, removed or unknown application is left out without a word. Omission means none.
+                    type: array
+                    minItems: 1
+                    maxItems: 16
+                    items: {type: string}
+                  retryAfter:
+                    description: >-
+                      Only with `unchecked`, when a server had no free place for a check. Wait this many seconds before the
+                      next request, and send one at a time.
+                    type: integer
+                    minimum: 1
+        '400': {description: Invalid organization or list of open applications}
         '401': {description: Authentication required}
-        '503': {description: Catalog authority unavailable}
+        '503': {description: Catalog authority unavailable. With Retry-After when a server had no free place or the Registry answered 503}
   /api/v1/ui/{organization}/{plugin}/{digest}:
     get:
       operationId: getApprovedModule

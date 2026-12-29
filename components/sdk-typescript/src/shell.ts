@@ -339,6 +339,7 @@ export type ListOrganizationsResponse = {
   organizations: string[]
   multipleOrganizations?: boolean
   organizationLabels?: Record<string, string>
+  actorId?: string
 }
 
 export type ReadOrganizationMemberAdditionRevisionResponse = {
@@ -1217,6 +1218,8 @@ export type ListApplicationsResponse = {
       format?: 'uuid' | 'email'
     }>
   }>
+  unchecked?: string[]
+  retryAfter?: number
 }
 
 export const OPERATIONS = [
@@ -1671,8 +1674,8 @@ export function readApplicationSettings(params: {plugin: string; organization: s
   return operation<ReadApplicationSettingsResponse>(`/api/v1/registry/settings/${pathSegment(params.plugin)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
-export function listApplications(params: {organization: string}, options: OperationOptions = {}): Promise<ListApplicationsResponse> {
-  return operation<ListApplicationsResponse>('/api/v1/registry/contributions', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+export function listApplications(params: {organization: string; XFPOpenApplications?: string}, options: OperationOptions = {}): Promise<ListApplicationsResponse> {
+  return operation<ListApplicationsResponse>('/api/v1/registry/contributions', {method: 'GET', headers: {'X-FP-Organization': params.organization, 'X-FP-Open-Applications': params.XFPOpenApplications}}, options)
 }
 
 /** URL of GET /api/v1/ui/{organization}/{plugin}/{digest}, which the browser loads itself. */

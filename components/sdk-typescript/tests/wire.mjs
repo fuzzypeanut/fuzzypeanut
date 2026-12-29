@@ -22,6 +22,11 @@ test('organization-scoped discovery and credential-safe transport', async () => 
     return Response.json({applications: []})
   }
   assert.deepEqual(await discovery.applications(fixture.resource.organizationId), {applications:[]})
+  const named = []
+  globalThis.fetch = async (path, options) => { named.push(options.headers.get('X-FP-Open-Applications')); return Response.json({applications: []}) }
+  await discovery.applications(fixture.resource.organizationId)
+  await discovery.applications(fixture.resource.organizationId, undefined, ['org.example.mail', 'org.example.files'])
+  assert.deepEqual(named, [null, 'org.example.mail,org.example.files'])
 })
 
 test('rejects path escapes and preserves typed API errors', async () => {
@@ -150,6 +155,21 @@ test('error envelopes match the shared parity cases', async () => {
       await assert.rejects(request('/api/v1/fixture/error', {method: item.method}), error =>
         error instanceof ApiError && error.status === item.expected.status &&
         (error.code ?? null) === item.expected.code && (error.requestId ?? null) === item.expected.requestId, item.name)
+    }
+  } finally {
+    globalThis.fetch = previous
+  }
+})
+
+test('an error tells how long the server wants the client to wait', async () => {
+  const {ApiError, request} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  try {
+    for (const [header, seconds] of [['1', 1], ['120', 120], [undefined, undefined], ['-1', undefined], ['1.5', undefined],
+      ['Wed, 21 Oct 2026 07:28:00 GMT', undefined], ['999999', undefined]]) {
+      globalThis.fetch = async () => new Response(null, {status: 503, headers: header ? {'Retry-After': header} : {}})
+      await assert.rejects(request('/api/v1/fixture/error'), error =>
+        error instanceof ApiError && error.status === 503 && error.retryAfter === seconds, header)
     }
   } finally {
     globalThis.fetch = previous
