@@ -122,7 +122,7 @@
     <h2 id="publishers-heading" tabindex="-1">Trusted publisher keys</h2>
     {#if catalog.publishers.length}
       <Table caption="Trusted publisher keys" columns={['Publisher', 'Namespace', 'Key fingerprint', 'Status', 'Actions']}
-        rows={catalog.publishers}>
+        rows={catalog.publishers} key={key => key.keyId}>
         {#snippet row(key)}
           <th scope="row">{key.publisher}<br><code>{key.keyId}</code></th>
           <td><code>{key.namespace}</code></td>

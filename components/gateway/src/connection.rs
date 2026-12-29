@@ -98,12 +98,13 @@ struct State {
     number: u64,
     open: Arc<Mutex<Open>>,
     parallel: Arc<Semaphore>,
+    address: Option<IpAddr>,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self { refused: AtomicBool::default(), task: AtomicWaker::default(), number: 0, open: Arc::default(),
-            parallel: Arc::new(Semaphore::new(PARALLEL)) }
+            parallel: Arc::new(Semaphore::new(PARALLEL)), address: None }
     }
 }
 
@@ -117,6 +118,9 @@ impl Refusal {
         self.0.refused.store(true, Ordering::Release);
         self.0.task.wake();
     }
+
+    /// The client's address, which is that of its connection and nothing that it says.
+    pub(crate) fn address(&self) -> Option<IpAddr> { self.0.address }
 
     /// A member's session or device password was confirmed on this connection.
     pub(crate) fn member(&self, account: Uuid) {
@@ -211,12 +215,12 @@ impl Open {
 }
 
 impl Connections {
-    fn add(&self, address: IpAddr) -> Arc<State> {
+    fn add(&self, address: Option<IpAddr>) -> Arc<State> {
         let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         open.next += 1;
-        let state = Arc::new(State { number: open.next, open: self.0.clone(), ..State::default() });
+        let state = Arc::new(State { number: open.next, open: self.0.clone(), address, ..State::default() });
         let oldest = open.crowded();
-        open.strangers.insert(state.number, Stranger { address: network(address), state: Arc::downgrade(&state), running: 0, since: Instant::now() });
+        open.strangers.insert(state.number, Stranger { address: network(address.unwrap_or(Ipv4Addr::UNSPECIFIED.into())), state: Arc::downgrade(&state), running: 0, since: Instant::now() });
         drop(open);
         if let Some(oldest) = oldest.and_then(|state| state.upgrade()) { Refusal(oldest).reset(); }
         state
@@ -229,7 +233,7 @@ impl<S> Accept<TcpStream, S> for Connections {
     type Future = Ready<io::Result<(Self::Stream, Self::Service)>>;
 
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
-        let state = self.add(stream.peer_addr().map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |address| address.ip()));
+        let state = self.add(stream.peer_addr().ok().map(|address| address.ip()));
         let service = Extension(Refusal(state.clone())).layer(service);
         if let Err(error) = SockRef::from(&stream).set_tcp_notsent_lowat(UNSENT_LIMIT) {
             static REPORTED: Once = Once::new();
@@ -452,7 +456,7 @@ mod tests {
         assert_eq!(counts(&connections), (0, 0));
     }
 
-    fn from(connections: &Connections, address: u32) -> Refusal { Refusal(connections.add(Ipv4Addr::from_bits(address).into())) }
+    fn from(connections: &Connections, address: u32) -> Refusal { Refusal(connections.add(Some(Ipv4Addr::from_bits(address).into()))) }
 
     #[test]
     fn the_limit_of_open_files_is_raised() {

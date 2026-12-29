@@ -72,6 +72,10 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **A lost runtime password without a backup (Compose).** There is no tested repair. A command should set a new password for a plugin and write it to the workloads of every organization that installed it, without running migrations. `provision` does not do this: it migrates first, and organizations with different versions would lock each other out ([current advice](../../components/deployment-controller/README.md)).
 - **Applications without a container health check.** The Contacts container has none, so on Compose `suite.sh health` counts it as running as soon as it has started, even if it exits a moment later.
 
+### Observations without a known cause
+
+- **One 503 for the settings list during an installation (2026-12-28).** In the install job of [Files #33](https://github.com/fuzzypeanut/files/pull/33) the Gateway answered one `GET /api/v1/admin/application-settings/organization` with an empty 503, while the server's list succeeded on the same page. Only two places give that answer for the whole list: every request place was taken, or the route catalog could not be read. A single application that fails is reported inside a 200 instead. That job's Gateway did not log which it was. The Gateway now logs a refused place and names the service that failed, and the page repeats the read (PRD 0066), so a recurrence no longer hides the application and leaves a trace. A slow first plan of the Registry's catalog views, which is repaired in the same change, is a possible cause but is not proved: that installation was a few minutes old. Look at the log if it occurs again.
+
 ## Gates moved here from closed PRDs (2026-12-13)
 
 These were left open when their PRDs moved to Done. Each is a release gate, not implementation of the original PRD.

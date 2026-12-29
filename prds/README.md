@@ -141,6 +141,10 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 3. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
 4. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
 5. [0053](Todo/0053-ecosystem-follow-ons.md) The other developer, installation and distribution scopes, INST-01 first (needs 0043). They wait until after 1.0.0 (0095 S-7).
+6. [0102](Todo/0102-plugin-permissions.md) Permissions come from the installed plugins. Proposed. It depends on nothing, and proposes one small repair before 1.0.0.
+7. [0100](Todo/0100-application-services.md) Plugins provide to other plugins through one registry. Proposed, for after 1.0.0. Three small points in it concern 1.0.0. Needs 0098.
+8. [0099](Todo/0099-mail-plugin-routing.md) Mail as the application messaging gateway: an administrator routes an address to an installed application, and applications send through Mail. Proposed, for after 1.0.0. The first use of 0100, which it needs, with 0098. Its Engine B part is on hold.
+9. [0101](Todo/0101-insert-content.md) Insert content from another application, first Spreadsheets into Documents, Presentations and Mail. Proposed, for after 1.0.0. Its clipboard step needs nothing; the rest needs 0100.
 
 ## Renumbering (2026-12-13)
 

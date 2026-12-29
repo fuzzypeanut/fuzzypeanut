@@ -68,5 +68,6 @@ for how in await timer promise printed copied; do check withhold-errors "$work/f
 check suite-browser "$PWD/suite-browser.mjs" await enroll
 check oidc-browser "$PWD/oidc-browser.mjs" await enroll
 check foundation-applications "$PWD/foundation-applications.mjs" await accounts
+check contacts-import "$PWD/contacts-import.mjs" await import
 check install-plugin "$PWD/../../distribution/tests/install-plugin.mjs" await
 echo 'PASS what a browser test prints and its uncaught error show no typed values, invitations, cookies and credentials, and the error still fails the test'

@@ -142,7 +142,8 @@
   <section class="fp-panel">
     <h2 id="sources-heading" tabindex="-1">Configured sources</h2>
     {#if catalog.sources.length}
-      <Table caption="Configured sources" columns={['Source', 'Index key fingerprint', 'State', 'Actions']} rows={catalog.sources}>
+      <Table caption="Configured sources" columns={['Source', 'Index key fingerprint', 'State', 'Actions']} rows={catalog.sources}
+        key={source => source.name}>
         {#snippet row(source)}
           <th scope="row">{source.name}<br><code>{source.url}</code></th>
           <td><code class="fingerprint">{source.fingerprint}</code></td>
