@@ -11,7 +11,7 @@ The package version is independent of the Shell and the mount ABI. Import the CS
 | SplitPane | Two responsive workspace regions. Match semantic regions to their actual content. |
 | Status | Status, loading, empty, success and error messages. Provide task-specific text. |
 | Toolbar | A wrapping, labelled action group with native keyboard traversal. |
-| Table | A captioned table with column headers and a row snippet. Supply row headers where meaningful. |
+| Table | A captioned table with column headers and a row snippet. Supply row headers where meaningful. Supply `key`, unique for each row, when rows have actions and can change while the page is open. |
 | Navigation and NavItem | Collocated navigation and footer actions. Supply a text label for each item and mark the current page with the active state. |
 | PageHeader | A screen heading, optional context and optional action slot. Use it for application and administration pages. |
 

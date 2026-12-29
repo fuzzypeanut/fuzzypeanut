@@ -1,7 +1,9 @@
 <script lang="ts" generics="Row">
   import type { Snippet } from 'svelte'
-  let {caption, columns, rows, row}: {
-    caption: string; columns: readonly string[]; rows: readonly Row[]; row: Snippet<[Row]>
+  // Give `key` for rows that have actions and can change while the page is open. Without it a changed list reuses the
+  // elements by position, and a click that is under way acts on the row that took the place.
+  let {caption, columns, rows, row, key}: {
+    caption: string; columns: readonly string[]; rows: readonly Row[]; row: Snippet<[Row]>; key?: (item: Row) => string
   } = $props()
 </script>
 
@@ -9,7 +11,7 @@
   <table class="fp-table">
     <caption>{caption}</caption>
     <thead><tr>{#each columns as column (column)}<th scope="col">{column}</th>{/each}</tr></thead>
-    <tbody>{#each rows as item}<tr>{@render row(item)}</tr>{/each}</tbody>
+    <tbody>{#each rows as item, index (key ? key(item) : index)}<tr>{@render row(item)}</tr>{/each}</tbody>
   </table>
 </div>
 
