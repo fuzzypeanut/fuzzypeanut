@@ -676,7 +676,12 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     await button(tab, 'New event').first().click()
     const editor = tab.getByRole('dialog', {name: 'Quick event'})
     await editor.getByLabel('Title').fill(title)
-    await editor.getByRole('button', {name: 'Save', exact: true}).click()
+    // A reload of the page closes the editor too, so only the answer shows that the event is stored.
+    const [saved] = await Promise.all([
+      tab.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith(plugin('calendar') + '/events')),
+      editor.getByRole('button', {name: 'Save', exact: true}).click(),
+    ])
+    assert.ok(saved.ok(), 'Calendar event: ' + saved.status())
     await editor.waitFor({state: 'hidden'})
     await visit(tab, 'Calendar', [
       {view: 'calendar', open: library('calendar', event)},
@@ -742,7 +747,14 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     await page.locator('[aria-label="Actions for ' + title + '"]').first().click()
   }
   const renameOpener = page => page.locator('button, [role=menuitem]').filter({hasText: /^\s*Rename\s*$/}).filter({visible: true}).first()
-  const documents = office('documents', page => page.locator('.fp-editor').first())
+  const openDocument = office('documents', page => page.locator('.fp-editor').first())
+  // The keyboard walk types tabs into the document. Leaving before they are saved makes Documents offer the unsent draft
+  // on the next visit, and that dialog would cover the view to check.
+  const documents = async page => {
+    if (page.url().startsWith(base('documents') + '/')) await page.getByText('Saved', {exact: true}).first().waitFor()
+    await openDocument(page)
+    assert.equal(await page.getByRole('dialog').count(), 0, 'Documents opened with a dialog over the editor')
+  }
   await visit(tab, 'Documents', [
     {view: 'library', open: library('documents', entry)},
     {view: 'rename dialog', open: rename('documents'), opener: renameOpener, dialog: page => page.getByRole('dialog')},
