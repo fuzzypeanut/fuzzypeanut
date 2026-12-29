@@ -8,6 +8,8 @@ x-runtime: &runtime
   pids_limit: 128
   restart: unless-stopped
   networks: [postgres]
+  # Docker keeps the whole log of a container by default, so a long outage could fill the disk.
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 x-db: &db
   FP_DATABASE_URL_FILE: /run/fp/database-url
 x-auth: &auth

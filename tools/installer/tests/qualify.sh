@@ -28,7 +28,7 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
-        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
+        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -e FP_SECOND_ORGANIZATION -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
@@ -92,6 +92,8 @@ cgroup_memory 'Docker and all containers during install'
 grep -q 'installed with all seven applications' "$work/install.out"
 pass "after ${#interruptions[@]} interruptions, install resumed and completed without manual steps and printed the enrollment invitation"
 bash "$suite" health
+source tools/installer/tests/registry-outage.sh
+registry_outage
 bash "$suite" status | tee -a "$results"
 # Admin reaches application workloads for settings. Its HTTPS listener must stay
 # on ingress even though it now shares a private network with the workloads.
@@ -108,6 +110,11 @@ else:
     raise SystemExit("Administrative HTTPS listener exposed on the workload network")
 CHECK
 pass 'the workload network reaches the workspace Gateway but cannot open an administrative connection'
+unlimited=$({ docker ps -q --filter "label=com.docker.compose.project=$project"; docker ps -q --filter label=fuzzypeanut.io/execution; } |
+    sort -u | xargs docker inspect --format '{{.Name}} {{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' |
+    grep -v ' json-file 10m 3$' || true)
+[[ -z "$unlimited" ]] || { printf '%s\n' "$unlimited" >&2; exit 1; }
+pass 'every platform service and application keeps at most three log files of 10 MB'
 [[ $(stat -c %a "$FP_HOME") == 700 ]]
 exposed=$(sudo find "$FP_HOME" -perm /o=rwx -not -type l)
 [[ -z "$exposed" ]] || { printf '%s\n' "$exposed"; exit 1; }
@@ -321,6 +328,7 @@ postgres_sql() {
         'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d "$0" -v ON_ERROR_STOP=1 -Atc "$1"' "$1" "$2"
 }
 source tools/installer/tests/reinstall.sh
+source tools/installer/tests/second-organization.sh
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null
 pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'

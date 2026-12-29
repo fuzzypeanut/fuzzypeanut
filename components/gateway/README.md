@@ -36,6 +36,8 @@ Gateway secret for Compose or Helm. Admit the public key in Identity for
 `identity:administer-accounts` and provision account administrators through
 the protected Identity operator path.
 
+A sign-in at `localAuth` (password, recovery code or passkey) has ten seconds. Every other request to it, and every access check, has two.
+
 For server sign-in limits, enable authentication policy administration, grant `platform.settings.server.manage` in Authorization's `FP_SETTINGS_ADMIN_ORGANIZATION` and admit the administrative signer for `identity:administer-server-provider-policy`. Identity also checks current installation account administration. Set `localProviderId` alongside `localAuth` on both Gateways to the local provider ID configured in Identity. Without this ID a legacy Gateway skips the local provider check before submitting credentials and refuses to configure a server restriction. Identity still enforces the policy when establishing a session. The complete-suite installer sets this on both deployment targets. Provider enrollment, activation and multi-factor requirements are unchanged.
 
 Enable native organization sign-in policy with `authenticationPolicyAdministration: true` on the administrative origin. Admit the dedicated administrative signer for `identity:administer-provider-policy` and provision the scoped `platform.organizations.authentication.manage` grant in Authorization. The Identity service requires current installation account administration for this workflow.
@@ -102,6 +104,13 @@ gives the head of a request 30 seconds and 32 KiB. HTTP/2 allows 16 KiB for it,
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for
 reading a request stops uploads on slow connections.
+
+When a check cannot be completed, the client gets the status 503 without
+the reason. The gateway's log has one line that names the service, its path
+and the time: `Gateway upstream registry/internal/v1/registry/applications
+answered 503 after 1802 ms`. It never contains an answer's body, a proof or a
+header. Reads of settings on the Administration origin also carry
+`{"code": "SETTINGS_UNAVAILABLE"}`.
 
 Closing an upstream request also cannot roll back an operation the application
 already accepted. Application services enforce current resource authorization

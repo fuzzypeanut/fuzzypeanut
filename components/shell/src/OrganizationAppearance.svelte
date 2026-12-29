@@ -7,6 +7,7 @@
   import ThemeFields from './ThemeFields.svelte'
   import AppearancePolicy from './AppearancePolicy.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
+  import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
   let {organization, label, revision = $bindable(), onsaved}: {
     organization:string; label:string; revision:number | null; onsaved:(previous:number, next:number)=>void
   } = $props()
@@ -21,6 +22,8 @@
   let busy = $state(false)
   let lifecycle: AbortController
   let attempt: {body:string; revision:number; id:string} | undefined
+  // An earlier save may be stored, so a conflict need not come from somebody else. Loading the settings answers it.
+  let unconfirmed = false
   const path = '/api/v1/admin/organization-appearance'
 
   async function load(org: string, signal: AbortSignal) {
@@ -28,6 +31,7 @@
       const result = await request<{revision:number; appearance:ThemePolicy}>(path, {headers:{'X-FP-Organization':org},signal})
       if (signal.aborted) return
       revision = result.revision
+      unconfirmed = false
       draft = result.appearance.branding
       allowOverrides = result.appearance.allowOverrides
     } catch {
@@ -40,6 +44,7 @@
     const controller = lifecycle
     revision = null
     attempt = undefined
+    unconfirmed = false
     error = ''
     notice = ''
     busy = false
@@ -80,20 +85,28 @@
     if (!attempt || attempt.body !== body) attempt = {body,revision,id:crypto.randomUUID()}
     busy = true
     try {
-      const result = await request<{revision:number}>(path, {method:'PUT', headers:{'X-FP-Organization':org,
-        'If-Match':'"' + attempt.revision + '"','Idempotency-Key':attempt.id}, body, signal})
+      const command = {method:'PUT', headers:{'X-FP-Organization':org,
+        'If-Match':'"' + attempt.revision + '"','Idempotency-Key':attempt.id}, body, signal}
+      const result = await confirmedWrite(() => request<{revision:number}>(path, command), signal, {open:unconfirmed})
       if (signal.aborted) return
       onsaved(attempt.revision, result.revision)
       revision = result.revision
       attempt = undefined
+      unconfirmed = false
       notice = label+' appearance saved.'
     } catch (failure) {
       if (signal.aborted) return
-      if (failure instanceof ApiError && failure.status === 409) {
+      const open = failure instanceof UnconfirmedWrite
+      if (open) unconfirmed = true
+      if ((open || failure instanceof ApiError) && failure.status === 409) {
         attempt = undefined
         await load(org,signal)
-        if (!signal.aborted) error = `The ${subject} changed. Review the current appearance before saving.`
-      } else error = `The ${subject} appearance could not be saved.`
+        if (!signal.aborted) error = open ? 'Could not confirm the change. Review the current appearance before saving.'
+          : `The ${subject} changed. Review the current appearance before saving.`
+      } else {
+        error = open ? 'Could not confirm the change. Save again to check the result.'
+          : `The ${subject} appearance could not be saved.`
+      }
     } finally { if (!signal.aborted) busy = false }
   }
 </script>

@@ -1,5 +1,5 @@
 pub(crate) mod application;
-mod enroll;
+pub(crate) mod enroll;
 mod image_load;
 mod runtime_observation;
 
@@ -41,6 +41,12 @@ struct Snapshot {
     /// What the controller provisioned for each service (handoff 1.12); only `database` matters here.
     #[serde(default)]
     provisioning: BTreeMap<String, Value>,
+}
+
+/// The rotation that the platform services have on Compose (components/deploy/compose.yaml), instead of Docker's default,
+/// which keeps every line.
+pub(crate) fn log_limits() -> Value {
+    json!({"Type":"json-file","Config":{"max-size":"10m","max-file":"3"}})
 }
 
 /// The node architecture as OCI platforms name it.
@@ -385,7 +391,8 @@ impl Adapter {
                     "ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
                     "NanoCpus":u64::from(workload.cpu_millis)*1_000_000,
                     "Memory":u64::from(workload.memory_mib)*1_048_576,"PidsLimit":128,
-                    "NetworkMode":mode
+                    // Not compared below: a container made before this limit is still the approved one.
+                    "LogConfig":log_limits(),"NetworkMode":mode
                 }
             });
             if let Some(connected) = &workload.connected {
@@ -790,6 +797,9 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
         let enrollment = if connected { enroll::Enrollment::from_env()? } else { None };
         let result = execute(&adapter, &fence, &owner, connected, enrollment.as_ref()).await;
         let result = match result {
+            // The Registry confirmed the fence in this pass, but the settings on Compose lack a database URL that can be
+            // restored, or cannot be parsed. Cleanup would delete them with everything an operator added.
+            Err(error) if error == crate::provision::DATABASE_FAILED && matches!(adapter.target, Target::Compose) => Err(error),
             Err(error) => {
                 match adapter.cleanup(&owner, connected, organization, enrollment.as_ref()).await {
                     Ok(true) if error == "HANDOFF_DENIED" => {
@@ -860,8 +870,13 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                         if !workload_identity(identity) {
                             return Err("INVALID_WORKLOAD_IDENTITY");
                         }
+                        let root = credential_root();
+                        let root = std::path::Path::new(&root);
+                        if snapshot.provisioning.get(&service).is_some_and(|plan| plan["database"] == true) {
+                            crate::provision::restore_database_url(root, identity, &snapshot.plugin)?;
+                        }
                         // A bundle that exists, whoever wrote it, is used as it is.
-                        enrollment.compose(std::path::Path::new(&credential_root()), identity, &name,
+                        enrollment.compose(root, identity, &name,
                             fence.organization, &snapshot.plugin, audit).await?;
                     }
                     let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit,

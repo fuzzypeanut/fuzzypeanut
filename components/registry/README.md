@@ -39,6 +39,10 @@ Catalog mutations take the publisher-authority lock before any organization lock
 
 ### Private controller transport
 
+The serving Registry keeps its four database connections open and runs the reads that a Shell waits for on each of them every 30 seconds, for an organization that does not exist. PostgreSQL then has their plans ready. Planning them takes about 0.3 seconds on each new connection, and more than the limit of a request on a small busy host. When PostgreSQL does not answer them within 15 seconds, the Registry closes that connection and opens another one.
+
+The Registry reads its database credential only when it starts. After a change of the password, restart it. A connection lives for up to 30 minutes, so without a restart the Registry fails only when it opens the next one.
+
 Run `fp-registry serve-handoff` with the service runtime PostgreSQL credential, its TLS certificate and key at `/run/fp/tls.crt` and `/run/fp/tls.key`, and a private listener. In the protected operator context run `catalog controller-key admit ISSUER ORG KEY_ID PUBLIC_PEM` after migrations. Withdraw the exact binding with `catalog controller-key withdraw ISSUER ORG KEY_ID`. The runtime role can read current admission and fence state. Operator deployment and revocation remain separate. [Handoff contract](../../contracts/registry/handoff-v1.md)
 
 `catalog approve-upgrade` and `catalog approve-rollback` accept the same
@@ -59,7 +63,14 @@ durable request and reports `cleanupPending` until fenced runtimes have
 reported cleanup. Repeating the same request after interruption returns
 the recorded result. A conflicting request or reapproval while cleanup
 is pending is rejected. The operation retains service-owned data and
-records no authorization to purge it.
+records no authorization to purge it. A provider that another plugin
+requires cannot be uninstalled, even if that plugin is disabled. An
+installer that installs the provider again in the same update passes
+`--replacing`; the Shell cannot.
+
+`catalog replace-disabled ORG PLUGIN CANDIDATE ARCHITECTURE` makes a
+staged, trusted release that is not older the one that enabling the
+disabled PLUGIN starts. It approves nothing.
 
 #### Uninstall after moving between Compose and Kubernetes
 
@@ -92,7 +103,7 @@ Grant `platform.plugins.install` on the organization resource for the Shell's in
 
 For unattended execution, set `FP_REGISTRY_NATIVE_INSTALL_TARGET` to the deployment adapter, `compose` or `kubernetes`. Registry records that choice with new requests. Existing protected controller and activator credentials can then poll their respective target-scoped queues. Requests created before target selection remain available through the protected manual handoff.
 
-The release actions require separate organization grants `platform.plugins.upgrade`, `platform.plugins.rollback` and `platform.plugins.enable`. Upgrades require an admitted compatible signed release. Rollback requires the organization's activation history. Both operations use the protected operator's stateless release checks and the existing activation fence, which waits for predecessor cleanup. Re-enablement uses the last activated release after disablement, with a fresh permission review and installation fence.
+The release actions require separate organization grants `platform.plugins.upgrade`, `platform.plugins.rollback` and `platform.plugins.enable`. Upgrades require an admitted compatible signed release. Rollback requires the organization's activation history. Both operations use the protected operator's stateless release checks and the existing activation fence, which waits for predecessor cleanup. Re-enablement uses the last activated release after disablement, or the one that a platform update recorded for the disabled plugin (`catalog replace-disabled`), with a fresh permission review and installation fence.
 
 SDK admission compares each declared range with the SDK package release versions embedded at Registry build time from the corresponding npm, Cargo and Python package metadata. The SDK versions are independent of manifest schema, platform and mount API versions. An incompatible package fails with `SDK_INCOMPATIBLE` before staging or a new installation intent. Range agreement checks the declaration. Package build provenance and SDK conformance evidence remain separate obligations under the manifest contract.
 

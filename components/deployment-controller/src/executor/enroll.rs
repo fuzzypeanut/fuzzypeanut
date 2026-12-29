@@ -33,7 +33,7 @@ use std::{
     env, fs,
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use x509_parser::{certificate::X509Certificate, prelude::FromDer};
@@ -424,20 +424,8 @@ impl Enrollment {
         if compose_bundle_present(&bundle_dir)? {
             return Ok(());
         }
-        let lock_path = root.join(format!(".{identity}.lock"));
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(&lock_path)
-            .map_err(|_| "ENROLLMENT_STORAGE")?;
-        lock.lock().map_err(|_| "ENROLLMENT_STORAGE")?;
-        // Settings set aside by an attempt that stopped between its two renames go back first.
-        let previous = root.join(format!(".{identity}.previous"));
-        if fs::symlink_metadata(&previous).is_ok() && fs::symlink_metadata(&bundle_dir).is_err() {
-            fs::rename(&previous, &bundle_dir).map_err(|_| "ENROLLMENT_STORAGE")?;
-        }
+        let _lock = lock_bundle(root, identity)?;
+        let previous = put_back(root, identity)?;
         if compose_bundle_present(&bundle_dir)? {
             return Ok(());
         }
@@ -499,7 +487,6 @@ impl Enrollment {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err("ENROLLMENT_STORAGE"),
         }
-        let _ = fs::remove_file(&lock_path);
         Ok(())
     }
 
@@ -626,6 +613,36 @@ impl Adapter {
         }
         Ok(())
     }
+}
+
+/// Runs `step` on a Compose bundle directory, which need not exist, while no enrollment changes it.
+pub(crate) fn with_settings(root: &Path, identity: &str, step: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let _lock = lock_bundle(root, identity)?;
+    put_back(root, identity)?;
+    step(&root.join(identity))
+}
+
+/// Holds the bundle's lock until the returned file is dropped. The file stays: a process that waits for a removed file
+/// and one that creates it again would both hold the lock.
+fn lock_bundle(root: &Path, identity: &str) -> Result<fs::File> {
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(root.join(format!(".{identity}.lock")))
+        .map_err(|_| "ENROLLMENT_STORAGE")?;
+    lock.lock().map_err(|_| "ENROLLMENT_STORAGE")?;
+    Ok(lock)
+}
+
+/// Settings set aside by an attempt that stopped between its two renames go back first. Returns where they are set aside.
+fn put_back(root: &Path, identity: &str) -> Result<PathBuf> {
+    let (bundle_dir, previous) = (root.join(identity), root.join(format!(".{identity}.previous")));
+    if fs::symlink_metadata(&previous).is_ok() && fs::symlink_metadata(&bundle_dir).is_err() {
+        fs::rename(&previous, &bundle_dir).map_err(|_| "ENROLLMENT_STORAGE")?;
+    }
+    Ok(previous)
 }
 
 /// Whether a Compose bundle exists: a directory holding anything besides `application.json`, whoever wrote it.
@@ -1069,6 +1086,22 @@ mod tests {
         assert!(compose_bundle_present(&bundle).unwrap());
         fs::write(root.join("file"), b"").unwrap();
         assert!(compose_bundle_present(&root.join("file")).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn settings_set_aside_by_an_interrupted_enrollment_are_put_back_first() {
+        let root = std::env::temp_dir().join(format!("fp-enroll-{}", random_id().unwrap()));
+        let previous = root.join(".identity.previous");
+        fs::create_dir_all(&previous).unwrap();
+        fs::write(previous.join(APPLICATION), br#"{"extra":1}"#).unwrap();
+        let mut seen = Vec::new();
+        with_settings(&root, "identity", |bundle| {
+            seen = fs::read(bundle.join(APPLICATION)).unwrap();
+            Ok(())
+        }).unwrap();
+        assert_eq!(seen, br#"{"extra":1}"#);
+        assert!(!previous.exists() && root.join("identity").is_dir());
         fs::remove_dir_all(&root).unwrap();
     }
 

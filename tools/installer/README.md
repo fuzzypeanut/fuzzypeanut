@@ -10,13 +10,15 @@
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
 | `components.sh` | Fetches fp-auth (override `FP_COMPONENT_DIR_FP_AUTH`), Contacts, Files, Mail, Calendar, Documents, Spreadsheets and Presentations from their own repositories at the commits pinned in `compat/suite.json` (PRD 0052 R-6), or uses a contributor's checkout in `FP_COMPONENT_DIR_<APP>`. `suite.sh` and the release scripts build and package them from there, not from `components/` |
 | `rust-build.awk` | Limits Rust jobs to `FP_CARGO_JOBS` (replacing a Dockerfile's own setting) and shares the Cargo caches between images |
+| `official-release-stable.json` | The same for the stable channel (PRD 0095 R-4), whose releases are signed with keys of their own; placeholders until they exist. It is not part of a development installer |
 | `official-release.json` | The official source URL, namespace and the public parts of the release keys (PRD 0040); placeholders until the owner's keys exist |
 | `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle, from the release URL or a mirror |
 | `release.sh`, `release.py` | The release path (PRD 0040 increments 4 and 5): fetch, verify and load the installer's own release by digest (into Docker, and with `FP_TARGET=helm` also into the cluster node under each digest reference), the official local directory source and publisher trust, and `suite.sh mirror` |
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
 | `RELEASE`, `ARCHITECTURES` | Only in a release bundle: its version, whose presence makes `suite.sh` take the release path, and the platforms it was built for |
+| `tests/second-organization.sh` | Sourced by `qualify.sh`: a second organization inherits what the preview lists (PRD 0066 S-13) |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
-| `tests/withhold.sh`, `tests/withhold-test.sh` | Keeps the one-time invitation that `install` and `recover-administrator` end with out of public CI logs; its test runs in `installer.yml` `preflight` |
+| `tests/withhold.sh`, `tests/withhold-test.sh` | Keeps the one-time invitation that `install` and `recover-administrator` end with out of public CI logs; its test runs in `installer.yml` `preflight`. The browser suites withhold typed values and invitations in an uncaught error themselves (`tests/withhold-error-test.sh`) |
 | `tests/contacts-migration.sh`, `test-contacts-migration.py` | Contacts' import inputs without an installation (PRD 0055): file validation, the chart's policy, the saved setting, the network and the approval of new inputs, run by `installer.yml` `preflight` |
 | `tests/contacts-migration-update.sh` | The same on an installation, called by `tests/upgrade.sh` (Compose) and `tests/helm.sh`: refused and approved update, access on and off, restore and rollback |
 | `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification on Compose and, with `FP_TARGET=helm`, on Restricted K3s, run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |

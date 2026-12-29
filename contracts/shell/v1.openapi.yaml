@@ -1214,6 +1214,16 @@ paths:
                         # A signed service declares `audit: true` (PRD 0031 Q2); the review says the release writes to the
                         # organization audit log.
                         audit: {type: boolean}
+                        newInputs:
+                          type: array
+                          description: Only for enabling a plugin whose release an update replaced. What the new release declares beyond the earlier approval, with the operator's binding.
+                          items:
+                            type: object
+                            required: [kind, name, binding]
+                            properties:
+                              kind: {enum: [egress, secret]}
+                              name: {type: string}
+                              binding: {type: string}
                   installations:
                     type: array
                     items:
@@ -1248,6 +1258,11 @@ paths:
                 architecture: {enum: [amd64, arm64]}
                 grants: {type: array, uniqueItems: true, items: {type: string}}
                 frontend: {type: boolean}
+                approvedInputs:
+                  type: array
+                  description: Only for enabling. Exactly the newInputs of the reviewed package, each as KIND:NAME. Otherwise the change is refused with INPUTS_UNAPPROVED.
+                  uniqueItems: true
+                  items: {type: string, pattern: '^(egress|secret):.+$'}
       responses: &plugin_release_change_responses
         '200':
           description: Fenced installation request accepted
@@ -2484,6 +2499,7 @@ paths:
                       properties:
                         actorId: {type: string, format: uuid}
                         applicationId: {type: string, maxLength: 128}
+                        testId: {type: string, maxLength: 128, description: Setting whose diagnostic test the administrator ran. Absent for a view of the settings}
                         occurredAt: {type: string, format: date-time}
         '400': {description: Invalid cursor or unexpected parameters}
         '401': {description: Sign in required}
@@ -2587,7 +2603,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable}
+        '503':
+          description: Service unavailable. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
   /api/v1/admin/application-diagnosis/{member}/{plugin}:
     get:
       operationId: readApplicationDiagnosis
@@ -2616,7 +2636,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable or invalid diagnostic response}
+        '503':
+          description: Service unavailable or invalid diagnostic response. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
   /api/v1/admin/application-diagnosis/{member}/{plugin}/{setting}:
     post:
       operationId: runApplicationTest
@@ -2642,7 +2666,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied or no such test}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable or invalid answer}
+        '503':
+          description: Service unavailable or invalid answer. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
   /api/v1/admin/application-settings/{level}:
     get:
       operationId: listManagedApplications
@@ -2661,7 +2689,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable}
+        '503':
+          description: Service unavailable. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
   /api/v1/admin/application-settings/{level}/{plugin}:
     parameters:
       - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
@@ -2681,7 +2713,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable or invalid reply}
+        '503':
+          description: Service unavailable or invalid reply. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
     put:
       operationId: writeManagedSettings
       description: >-
@@ -3106,4 +3142,5 @@ components:
         target: {type: string}
         occurredAt: {type: string, format: date-time}
         applicationId: {type: string, description: Signed application ID for a settings disclosure}
+        testId: {type: string, description: Setting whose diagnostic test disclosed the answer. Absent for a view of the settings}
         requestId: {type: string}

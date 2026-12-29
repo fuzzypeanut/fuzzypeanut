@@ -244,6 +244,8 @@ Use the Administrative Shell:
 
 Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application. The application offers every current member of `members`, plus the `members` group itself, as recipients. Removing an account from `members` takes away its application access and its sharing-directory entry on its next request. The applications keep their own sharing records, but the account cannot open them without application access. Installations made before this change keep the earlier policy, which granted applications to the first administrator only.
 
+**Settings and diagnosis permissions.** The administrators of a new organization can change its settings and look at what applies to a member. An organization that already exists when you update keeps exactly the permissions it had, so administrators without these two do not receive them. [Settings permissions](components/authorization/README.md#settings-permissions) shows what to add to the organization's policy and how to install it.
+
 ## 8. Storage and Mail
 
 - **Databases.** One PostgreSQL instance on the persistent Compose volume, with a separate database and roles for each service and application.
@@ -295,10 +297,14 @@ Sharing a calendar, folder, document, workbook, deck or mailbox happens inside t
 bash tools/installer/suite.sh start     # platform services, then every installed application
 bash tools/installer/suite.sh stop      # applications, then platform services; data is kept
 bash tools/installer/suite.sh status    # platform services and each application workload
-bash tools/installer/suite.sh health    # TLS-verified checks of both Shells and certificate expiry
+bash tools/installer/suite.sh health    # both Shells over TLS, sign-in, every installed application, certificate expiry
 ```
 
-Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` warns when any certificate expires within 14 days.
+Docker keeps the last 30 MB of the log of each platform service and application: three files of 10 MB. An application container that was created before this limit existed keeps its old log settings until the application is installed or updated again. On a host that uses another log driver than `json-file`, set the `logging` of the platform services in a file named by `FP_COMPOSE_OVERRIDE`; application containers always use `json-file`. On Kubernetes, the kubelet rotates the logs.
+
+If you change the database password of a platform service by hand, restart that service. It reads its credential file only when it starts. Its open connections continue to work with the old password for up to 30 minutes, and new ones fail.
+
+Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` warns when any certificate expires within 14 days.
 
 ## 10. Backup and restoration
 
@@ -318,7 +324,7 @@ A backup is a consistent set taken while the installation runs:
 
 Backups contain credentials and are written with owner-only permissions. Keep them off shared folders and out of Git, and copy them to separate storage.
 
-`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that it was made by the revision of this checkout, and that every image it needs is on this host. If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
+`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that it was made by the revision of this checkout, and that every image it needs is on this host. It also refuses a backup that would make a revoked publisher key trusted again ([docs/release-keys.md](docs/release-keys.md#rollback-and-revoked-keys)). If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
 
 ### Updating and rolling back
 
@@ -334,6 +340,16 @@ The steps:
 3. Stops every application and platform service, then takes a full backup under `FP_HOME/backups/before-update-REVISION-TIME`. Nothing can write between the backup and the update, so the backup holds everything saved before the update started.
 4. Migrates the platform databases and starts the new platform.
 5. Publishes each application whose signed release version changed to the local source and reinstalls it from there. It retires the running version with its data kept, and the deployment controller migrates the existing database and starts the new version. Applications whose release is unchanged restart on their existing version.
+
+#### Applications that do not run during an update
+
+| Application | What `update` does |
+| --- | --- |
+| Disabled in the Administrative Shell | Leaves it disabled and keeps its data. **Enable** then starts it at the new release, after you review its permissions and approve the network access and secrets that this release declares for the first time. |
+| Requires an application that is disabled or uninstalled, for example Calendar without Contacts | Disables it as well, because the new release cannot start without the other one. Enable the required application first, then this one. This also happens if only the new release has that requirement, so an application that was running can stop; `update` lists these applications before it stops the first one. |
+| Uninstalled, or never installed | Skips it. After the update, **Available** offers the new release. |
+
+An application that is enabled but does not run for another reason, for example because its workload failed, still stops the update, which returns to the earlier revision.
 
 An installation made before applications were installed from the local source cannot be updated this way. That includes `FP_TARGET=helm` installations made before Helm moved to the local source, and the owner development workspace, whose application databases were created under earlier migrations. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
 
@@ -352,7 +368,7 @@ bash tools/installer/suite.sh update --approve-input org.fuzzypeanut.contacts:eg
 
 Approving an input lets the application receive it. These two arrive empty and give no network access until you use the commands in [section 8](#8-storage-and-mail). Run the command exactly as printed: it names the newer installer, because an installer from before this option does not pass it on. An approval that names an input the release does not newly declare is refused too.
 
-To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files. From source, they are checked out temporarily from this Git checkout, so that revision must still be in it. From a release, the earlier release's installer is unpacked from the copy kept in `FP_HOME/installers`, beside the current installer, and you use it afterwards. Rollback checks the backup, that revision and its images before it stops anything. If a check fails, the updated installation keeps running unchanged. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
+To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files. From source, they are checked out temporarily from this Git checkout, so that revision must still be in it. From a release, the earlier release's installer is unpacked from the copy kept in `FP_HOME/installers`, beside the current installer, and you use it afterwards. Rollback checks the backup, that revision and its images before it stops anything. If a check fails, the updated installation keeps running unchanged. A publisher key that was revoked since stays revoked, and rollback refuses to return to a release signed with one ([docs/release-keys.md](docs/release-keys.md#rollback-and-revoked-keys)). Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
 
 ## 11. Certificates and enrollment renewal
 

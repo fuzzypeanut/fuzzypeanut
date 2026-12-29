@@ -7,6 +7,8 @@ x-workload: &workload
   cpus: 1
   pids_limit: 256
   restart: unless-stopped
+  # Docker keeps the whole log of a container by default, so a long outage could fill the disk.
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 services:
   postgres:
     <<: *workload

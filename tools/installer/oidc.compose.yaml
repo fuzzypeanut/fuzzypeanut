@@ -14,6 +14,7 @@ x-oidc: &oidc
   mem_limit: 64m
   restart: unless-stopped
   networks: [postgres, oidc-egress]
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 x-oidc-env: &oidc-env
   FP_DATABASE_URL_FILE: /run/fp/database-url
   FP_IDENTITY_ORIGIN: https://identity:8443

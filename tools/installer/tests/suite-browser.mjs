@@ -40,11 +40,28 @@
 //           installed again from Available plugins and serves with the same database and data, then uninstalled again
 //   reinstall_purge  the administrator confirms the purge of Ledger's retained data (the data owner then deletes it
 //           and the caller delivers the signed receipt)
+//   inheritance  PRD 0066 S-13: saves a server theme and a server page setup for Documents, and records what the
+//           preview for a new organization lists (/state/inheritance.json)
+//   second_organization  after second-organization.sh created it with the operator command: it uses exactly what the
+//           preview listed, and nothing stored or effective changed in the first organization
 //   reinstall_fresh  after the purge, Ledger is installed again from Available plugins and serves a fresh database
 import assert from 'node:assert/strict'
 import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto'
+import {writeSync} from 'node:fs'
 import {readFile, writeFile} from 'node:fs/promises'
+import {inspect} from 'node:util'
 import {chromium} from 'playwright-core'
+
+// CI logs are public. An uncaught error is printed without what the test typed (Playwright repeats it as fill("...")) and
+// without the invitation of an enrollment link. withhold-error-test.sh runs this block; both browser suites have it.
+process.on('uncaughtException', error => {
+  const text = inspect(error)
+    .replace(/fill\("[^\n]*/g, 'fill([withheld])')
+    .replace(/((?:#|%23)invitation(?:=|%3D))[^\s"'`<>)\]]+/gi, '$1[withheld]')
+  writeSync(2, text + '\n')
+  process.exit(1)
+})
+// End of the block.
 
 const origin = process.env.FP_APP_ORIGIN
 const admin = process.env.FP_ADMIN_ORIGIN
@@ -1828,10 +1845,65 @@ try {
     await selector.waitFor({timeout: 5000})
     assert.deepEqual(await (await effective()).json(), before)
     pass('clearing the server lock restored the prior effective policy and palette control')
-  } else if (phase === 'replaced') {
-    // A replacement without an install receipt can serve until its first
+  } else if (phase === 'inheritance' || phase === 'second_organization') {
+    const account = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const login = await context.request.post(admin + '/api/v1/auth/local/login', {headers: {Origin: admin},
+      data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
+    assert.equal(login.status(), 200, await login.text())
+    const documents = 'org.fuzzypeanut.documents'
+    const setup = documents + '.page-setup'
+    const layout = 'legal portrait 48 48 48 48 #ffffff'
+    const read = async (base, path, organizationId = organization) => {
+      const response = await context.request.get(base + path, {headers: {'X-FP-Organization': organizationId, Origin: base}})
+      assert.equal(response.status(), 200, `${path} ${organizationId}: ${response.status()} ${await response.text()}`)
+      return response.json()
+    }
+    const change = (path, data, headers = {}) => context.request.put(admin + path, {data,
+      headers: {'X-FP-Organization': organization, Origin: admin, ...headers}})
+    const themePath = '/api/v1/admin/server-appearance'
+    const documentsPath = '/api/v1/admin/application-settings/server/' + documents
+    const effectivePath = '/api/v1/session/organization-appearance'
+    // Everything that creating an organization must leave alone.
+    const current = async () => ({theme: await read(admin, themePath), documents: (await read(admin, documentsPath)).snapshot,
+      effectiveTheme: await read(origin, effectivePath), effectiveDocuments: await api('GET', documents, '/settings/effective')})
+    await tab.goto(admin)
+    const nav = tab.getByRole('navigation', {name: 'Workspace'})
+    await nav.getByRole('button', {name: 'Server settings', exact: true}).click()
+    if (phase === 'inheritance') {
+      const appearance = {allowOverrides: true, branding: {schemaVersion: 1, name: 'Inherited theme', font: 'serif',
+        light: {accent: '#234e70', onAccent: '#ffffff'}, dark: {accent: '#a8c9ef', onAccent: '#132c46'}}}
+      const {revision} = await read(admin, themePath)
+      const theme = await change(themePath, appearance, {'If-Match': `"${revision}"`, 'Idempotency-Key': randomUUID()})
+      assert.equal(theme.status(), 200, await theme.text())
+      const {snapshot} = await read(admin, documentsPath)
+      const saved = await change(documentsPath, {revision: snapshot.revision, requestId: randomUUID(),
+        values: {[setup]: {value: layout, locked: true}}})
+      assert.equal(saved.status(), 200, await saved.text())
+      assert.equal(await nav.getByRole('button', {name: 'Organization settings', exact: true}).count(), 0)
+      await tab.getByRole('button', {name: 'Preview inherited settings'}).click()
+      const preview = tab.getByRole('dialog', {name: 'Defaults for a new organization'})
+      await preview.getByText('Inherited theme · Serif', {exact: true}).waitFor()
+      await preview.getByText(layout + ' · Locked', {exact: true}).waitFor()
+      assert.equal(await preview.getByRole('definition').count(), 1, 'the preview lists a value that no server level stores')
+      const state = await current()
+      assert.equal(state.effectiveDocuments.values[setup].value, layout)
+      await writeFile('/state/inheritance.json', JSON.stringify({appearance, state}), {mode: 0o600})
+      pass('the preview lists the saved server theme and default page setup of Documents for a new organization')
+    } else {
+      const {appearance, state} = JSON.parse(await readFile('/state/inheritance.json', 'utf8'))
+      const created = process.env.FP_SECOND_ORGANIZATION
+      assert.ok(created, 'Supply the second organization')
+      assert.deepEqual(await current(), state)
+      await nav.getByRole('button', {name: 'Organization settings', exact: true}).waitFor()
+      assert.deepEqual(await read(origin, effectivePath, created), appearance)
+      pass('the new organization uses the previewed theme, and the first organization and every server value are unchanged')
+    }
+  } else if (['replaced', 'disable', 'enable'].includes(phase)) {
+    // replaced does both: a replacement without an install receipt can serve until its first
     // disablement. The controller then misses cleanup and activation stalls.
-    const [name, plugin, path] = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    const app = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    assert.ok(app, `${phase} needs the short name of an application, not ${process.argv[3]}`)
+    const [name, plugin, path] = app
     const status = async () => {
       const response = await context.request.get(origin + '/api/v1/plugins/' + plugin + path,
         {headers: {Origin: origin, 'X-FP-Organization': organization}})
@@ -1839,30 +1911,36 @@ try {
       await response.dispose()
       return code
     }
-    assert.equal(await status(), 200)
+    if (phase === 'enable') assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
+    else assert.equal(await status(), 200)
     const releaseChange = watchReleaseChanges(tab, plugin)
     await tab.goto(admin)
     const nav = tab.getByRole('navigation', {name: 'Workspace'})
     const organizations = nav.getByRole('combobox', {name: 'Organization'})
     if (await organizations.count()) await organizations.selectOption(organization)
     await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
-    await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
-    await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
-    await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
-    assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
-    await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
-    const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
-    await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
-    await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
-    await dialog.waitFor({state: 'hidden'})
-    if (await tab.getByText('The release change was rejected. Review the available packages.').count())
-      assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
-    const deadline = Date.now() + 180000
-    while (await status() !== 200) {
-      assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
-      await tab.waitForTimeout(1000)
+    if (phase !== 'enable') {
+      await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+      await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+      await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
+      assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
     }
-    pass('the administrator disabled and re-enabled the installer replacement for ' + name)
+    if (phase !== 'disable') {
+      await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
+      const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
+      await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+      await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+      await dialog.waitFor({state: 'hidden'})
+      if (await tab.getByText('The release change was rejected. Review the available packages.').count())
+        assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
+      const deadline = Date.now() + 180000
+      while (await status() !== 200) {
+        assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
+        await tab.waitForTimeout(1000)
+      }
+    }
+    pass(phase === 'replaced' ? 'the administrator disabled and re-enabled the installer replacement for ' + name
+      : `the administrator ${phase}d ${name} in the Administrative Shell`)
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'actions') {

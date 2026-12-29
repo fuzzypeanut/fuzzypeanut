@@ -123,6 +123,18 @@ try {
   }
   assert.equal(await signIn('incorrect-password'), 401)
   await page.getByRole('alert').filter({hasText:'Check your sign-in'}).waitFor()
+  // The provider can have spent the code before it stopped answering.
+  await page.route(/\/api\/v1\/auth\/local\/(login|recover)$/, route => route.fulfill({status:503}))
+  assert.equal(await signIn(credentials.password), 503)
+  await page.getByRole('alert').getByText('Sign-in is temporarily unavailable. Wait for a new verification code, then try again.', {exact:true}).waitFor()
+  await page.getByRole('button', {name:'Use a recovery code'}).click()
+  await page.getByLabel('Password', {exact:true}).fill(credentials.password)
+  await page.getByLabel('Recovery code').fill('A'.repeat(43))
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  await page.getByRole('alert').getByText('Sign-in is temporarily unavailable. This recovery code may be used up. Try another one.', {exact:true}).waitFor()
+  await page.unrouteAll({behavior:'wait'})
+  await page.getByRole('button', {name:'Use a verification code'}).click()
+  console.log('PASS a sign-in without an answer says to use another code')
   const protectedRoles = process.env.FP_TEST_PROTECTED_ROLES === '1'
   if (Date.now() % 30_000 > 28_000) await new Promise(resolve => setTimeout(resolve, 2100))
   const signInStep = Math.floor(Date.now() / 30_000)
@@ -1756,7 +1768,8 @@ try {
       // One diagnosis and the two answered checks. A refused, invalid or unrecorded one disclosed nothing.
       const first = await accesses()
       assert.equal(first.items.length,3)
-      for (const row of first.items) {
+      assert.deepEqual(first.items.map(row=>row.testId),[appId+'.tags',appId+'.tags',undefined])
+      for (const {testId,...row} of first.items) {
         assert.deepEqual(row,{actorId:credentials.actor,applicationId:appId,occurredAt:row.occurredAt})
         assert.ok(Number.isFinite(Date.parse(row.occurredAt)))
       }
@@ -1769,6 +1782,7 @@ try {
       await access.getByRole('button',{name:'View settings access'}).click()
       await access.getByText(credentials.actor,{exact:true}).first().waitFor()
       await access.getByText(appId,{exact:true}).first().waitFor()
+      assert.equal(await access.getByRole('listitem').filter({hasText:'Test '+appId+'.tags'}).count(),2)
       for(let i=0;i<20;i++) await managed(detail)
       const latest = await accesses()
       assert.equal(latest.items.length,20)
@@ -1880,7 +1894,24 @@ try {
       return response.json()
     }
     await showNavigation(page)
+    // The first read fails, with its transport retry. The next one misses the application, whose check was too slow.
+    let early = 0
+    await page.route(appSettings+'server', route => ++early <= 2 ? route.abort('internetdisconnected')
+      : early === 3 ? route.fulfill({json:{applications:[],unavailable:true}}) : route.continue())
     await nav.getByRole('button', {name:'Server settings', exact:true}).click()
+    const earlyPanel = page.getByRole('region',{name:'Application settings',exact:true})
+    await earlyPanel.getByText('Some application settings are unavailable. Trying again…',{exact:true}).waitFor()
+    assert.equal(await earlyPanel.getByRole('status').count(),0)
+    const typing = page.getByLabel('Member account ID')
+    await typing.fill('not sent yet')
+    await earlyPanel.getByRole('button',{name:'Calendar settings',exact:true}).waitFor()
+    await earlyPanel.getByRole('status').filter({hasText:'All application settings are available again.'}).waitFor()
+    assert.equal(early,4)
+    assert.equal(await typing.inputValue(),'not sent yet')
+    assert.ok(await typing.evaluate(input => input === document.activeElement))
+    await typing.fill('')
+    await page.unroute(appSettings+'server')
+    console.log('PASS an open settings page finds a missing application by itself, says so once and keeps focus and unsaved input')
     await page.getByText('No server theme is set.').waitFor()
     const days = appId+'.days'
     const tags = appId+'.tags'
@@ -2062,6 +2093,54 @@ try {
     await memberOverrides.check()
     await saveWorkspace()
     console.log('PASS a profile retry cannot overwrite an appearance change from a different tab')
+    // The change is stored, but its answer is a 503. The repeat is answered as if it had met the first commit still
+    // running, and the next one finds the stored answer: nobody else changed anything.
+    const answers = []
+    await page.route(target, async route => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      answers.push((await route.request().allHeaders())['idempotency-key'])
+      if (answers.length === 1) assert.equal((await route.fetch()).status(), 200)
+      if (answers.length < 3) return route.fulfill({status:answers.length === 1 ? 503 : 409})
+      const stored = await route.fetch()
+      assert.equal(stored.status(), 200)
+      await route.fulfill({response:stored})
+    })
+    await memberOverrides.uncheck()
+    await workspaceSave.click()
+    await workspace.getByText('Workspace appearance saved.',{exact:true}).waitFor()
+    assert.equal(answers.length, 3)
+    assert.equal(new Set(answers).size, 1)
+    await page.unroute(target)
+    // The first answer is open and the next one refuses: the page must not say that the change was not saved.
+    const refused = [503, 403]
+    await page.route(target, route => route.request().method() === 'PUT' ? route.fulfill({status:refused.shift()}) : route.fallback())
+    await memberOverrides.check()
+    await workspaceSave.click()
+    await workspace.getByText('Could not confirm the change. Save again to check the result.').waitFor()
+    assert.deepEqual(refused, [])
+    await page.unroute(target)
+    await workspaceSave.click()
+    await workspace.getByText('Workspace appearance saved.',{exact:true}).waitFor()
+    // The change is stored, but no answer says so. The form is then edited: the conflict is with this very change.
+    let sent = 0
+    await page.route(target, async route => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      if (++sent === 1) assert.equal((await route.fetch()).status(), 200)
+      await route.fulfill({status:503})
+    })
+    await memberOverrides.uncheck()
+    await workspaceSave.click()
+    await workspace.getByText('Could not confirm the change. Save again to check the result.').waitFor()
+    assert.equal(sent, 3)
+    await page.unroute(target)
+    await memberOverrides.check()
+    await workspaceSave.click()
+    await workspace.getByText('Could not confirm the change. Review the current appearance before saving.').waitFor()
+    assert.equal(await memberOverrides.isChecked(), false)
+    await memberOverrides.check()
+    await workspaceSave.click()
+    await workspace.getByText('Workspace appearance saved.',{exact:true}).waitFor()
+    console.log('PASS an unconfirmed workspace appearance finds its own stored change and is never reported as failed or changed by others')
     assert.equal(await orgPage.count(), 0)
     const own = {organizations:['org-household'],organizationLabels:{'org-household':'Household Workspace'}}
     assert.deepEqual(await membership(), {...own, multipleOrganizations:false})
@@ -2298,8 +2377,18 @@ try {
     }, {times:1})
     await save.click()
     await page.getByText(/Could not confirm the change/).waitFor()
-    const retry = page.waitForRequest(request => request.url().endsWith(path) && request.method() === 'PUT')
+    // The next answer is a 503 although the change is stored. The Shell sends the same request again by itself.
+    let unconfirmedKey
+    await page.route(origin + path, async route => {
+      unconfirmedKey = (await route.request().allHeaders())['idempotency-key']
+      assert.equal((await route.fetch()).status(), 200)
+      await route.fulfill({status:503})
+    }, {times:1})
+    const retry = page.waitForResponse(response => response.url().endsWith(path) && response.status() === 200 &&
+      response.request().method() === 'PUT').then(response => response.request())
     await save.click()
+    await retry
+    assert.equal(unconfirmedKey, firstKey)
     assert.ok(firstKey)
     assert.equal((await (await retry).allHeaders())['idempotency-key'], firstKey)
     await page.getByText('Server theme saved.').waitFor()
@@ -2337,8 +2426,15 @@ try {
     assert.equal(await profile.getByLabel('Allow individual palette and typography overrides').isDisabled(), true)
 
     const changed = {...result.appearance, branding:{...result.appearance.branding, name:'Other administrator'}}
-    assert.equal((await context.request.put(origin + path, {data:changed, headers:{
-      ...headers, 'If-Match':'"1"', 'Idempotency-Key':randomUUID()}})).status(), 200)
+    // The Gateway waits two seconds. A commit that takes longer on a busy disk gives 503 and may still succeed, so
+    // repeat the same request, as the Shell does. Its key keeps it one change.
+    const other = {data:changed, headers:{...headers, 'If-Match':'"1"', 'Idempotency-Key':randomUUID()}}
+    let written = await context.request.put(origin + path, other)
+    for (let attempt = 0; written.status() === 503 && attempt < 5; attempt++) {
+      await page.waitForTimeout(500)
+      written = await context.request.put(origin + path, other)
+    }
+    assert.equal(written.status(), 200)
     await input.fill('Stale edit')
     await save.click()
     await page.getByText(/Another administrator changed/).waitFor()

@@ -17,8 +17,34 @@ DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z")
 CHANNEL_VERSIONS = {"development": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+\Z"),
                     "stable": re.compile(r"[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")}
+RELEASE = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-dev\.([0-9]+))?\Z")
 INSTALLER_FILES = {"fuzzypeanut-installer.tar.gz", "install.sh"}
 INFRASTRUCTURE = {"postgres": "docker.io/library/postgres@", "object-storage": "docker.io/versity/versitygw@"}
+
+
+def precedence(version):
+    """The order of release versions: X.Y.Z-dev.N comes before X.Y.Z."""
+    match = RELEASE.fullmatch(version)
+    if not match:
+        raise ValueError(f"{version} is not a release version")
+    major, minor, patch, development = match.groups()
+    return int(major), int(minor), int(patch), development is None, int(development or 0)
+
+
+def check_after(suite, stable):
+    """PRD 0095 R-2, R-3: SUITE must be newer than STABLE, the last stable release. Installations of STABLE could not
+    update to an application version that is not, and a published version never gets another content."""
+    if stable.get("channel") != "stable":
+        raise ValueError("The last stable release is not a stable suite")
+    if precedence(suite["version"]) <= precedence(stable["version"]):
+        raise ValueError(f"suite {suite['version']} is not above the last stable release {stable['version']}")
+    for app, package in sorted(suite["platforms"]["amd64"]["packages"].items()):
+        last = stable["platforms"]["amd64"]["packages"][app]
+        if precedence(package["version"]) < precedence(last["version"]):
+            raise ValueError(f"{app} {package['version']} is not above the last stable version {last['version']}")
+        # By precedence, not as text: 1.00.0 is 1.0.0 too.
+        if precedence(package["version"]) == precedence(last["version"]) and package["digest"] != last["digest"]:
+            raise ValueError(f"{app} {package['version']} is published with another content; it needs a higher version")
 
 
 def main():
@@ -26,6 +52,8 @@ def main():
     parser.add_argument("inputs", type=Path, help="Suite version and per-architecture infrastructure and Registry package metadata")
     parser.add_argument("artifacts", type=Path, help="Directory containing amd64 and arm64 OCI archive directories")
     parser.add_argument("--amd64-only", action="store_true", help="AMD64 release: development before 1.0, or stable (#246)")
+    parser.add_argument("--after", type=Path, metavar="SUITE",
+                        help="The verified suite.json of the last stable release, which this release must be newer than")
     args = parser.parse_args()
     architectures = ("amd64",) if args.amd64_only else ARCHITECTURES
     metadata = json.loads(args.inputs.read_text())
@@ -88,6 +116,11 @@ def main():
     for app in APPLICATIONS:
         if len({result["platforms"][arch]["packages"][app]["version"] for arch in architectures}) != 1:
             parser.error(f"Application versions differ by architecture for {app}")
+    if args.after:
+        try:
+            check_after(result, json.loads(args.after.read_text()))
+        except (KeyError, ValueError) as error:
+            parser.error(f"Refused after the last stable release: {error}")
     print(json.dumps(result, sort_keys=True, indent=2))
 
 

@@ -235,6 +235,29 @@ Delivering the runtime credential on Kubernetes needs controller workload
 enrollment (increment 3) and until then fails with
 `DATABASE_PROVISIONING_FAILED`.
 
+On Compose, the controller adds a missing `databaseUrl` to a workload's
+`application.json` before each start. There, `DATABASE_PROVISIONING_FAILED`
+can also mean one of the following. The controller then leaves the workload
+and its files as they are.
+
+- **The file cannot be parsed.** Run `suite.sh stop` and correct the JSON. If
+  the controller wrote the bundle (it contains `controller-enrollment`), you
+  can instead delete the whole `fp.workload.<hash>` directory. Then run
+  `suite.sh start`. Without the stop, a running container would keep keys
+  that are no longer valid. Never delete only `application.json`: the other
+  files make the bundle count as complete, so its remaining settings would
+  not be written again.
+- **The stored `runtime-password` is missing or damaged.** The steps above do
+  not repair this. Keep the damaged file. Only a backup can supply the
+  password, and it must hold the one that the database role has now. A backup from before the plugin was purged and installed again, or
+  from before the password was reset, holds an old one. The controller would
+  write a wrong URL from it, and later starts would keep that URL. With a
+  suitable backup, run `suite.sh stop`, put the file back
+  (`runtime/application-inputs/fp-database-<16 hex>/runtime-password` in its
+  `installation.tar.gz`) with owner 999:999 and mode 0440, and run
+  `suite.sh start`. Do not write another password into the file. There is no
+  tested repair without such a backup.
+
 Operator commands:
 
 - `provision TARGET ORG REQUEST FENCE` provisions one fence and reports to

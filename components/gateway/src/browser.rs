@@ -84,6 +84,16 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(result)).into_response())
 }
 
+/// The provider reads and writes its database, hashes the password and creates the session at Identity. That can take
+/// longer than an access check on a busy host, and a sign-in that is given up may have spent a single-use code.
+const SIGN_IN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Requests that sign in at the credential provider. Identity checks the provider's policy again for each session.
+fn signs_in(path: &str) -> bool {
+    matches!(path, "/api/v1/auth/local/login" | "/api/v1/auth/local/recover"
+        | "/api/v1/auth/local/passkeys/begin" | "/api/v1/auth/local/passkeys/finish")
+}
+
 pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     // PRD 0041: without a native provider every native-credential route is absent.
     if app.local_auth.is_none() { return Err(StatusCode::NOT_FOUND); }
@@ -109,8 +119,7 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
     // Do not send a password or consume a recovery code at a disabled provider.
     // Identity independently checks the current policy before issuing a session.
     if let Some(id) = &app.local_provider_id
-        && matches!(parts.uri.path(), "/api/v1/auth/local/login" | "/api/v1/auth/local/recover"
-            | "/api/v1/auth/local/passkeys/begin" | "/api/v1/auth/local/passkeys/finish")
+        && signs_in(parts.uri.path())
         && !enabled_providers(&app).await.contains(id) {
         return Err(DENIED);
     }
@@ -152,7 +161,12 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
             outbound = outbound.header(header::COOKIE, format!("__Host-fp_passkey={cookie}"));
         }
     }
-    timeout(CHECK_TIMEOUT, async {
+    let limit = if signs_in(parts.uri.path()) { SIGN_IN_TIMEOUT } else { CHECK_TIMEOUT };
+    provider_reply(outbound, limit).await
+}
+
+async fn provider_reply(outbound: reqwest::RequestBuilder, limit: std::time::Duration) -> Result<Response> {
+    timeout(limit, async {
         let mut upstream = outbound.send().await.map_err(|_| UNAVAILABLE)?;
         if upstream.status().is_redirection() { return Err(UNAVAILABLE); }
         let mut response = Response::builder().status(upstream.status())
@@ -1272,6 +1286,8 @@ struct InstallPluginInput {
     architecture: String,
     grants: Vec<String>,
     frontend: bool,
+    #[serde(rename="approvedInputs")]
+    approved_inputs: Option<Vec<String>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1552,8 +1568,10 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     app.controller_input_key.as_deref())?)
             } else if release.is_some() {
                 let value: InstallPluginInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
-                Some(json!({"candidate":value.candidate,"architecture":value.architecture,"grants":value.grants,
-                    "frontend":value.frontend,"generation":revision,"requestId":request_id.to_string()}))
+                let mut change = json!({"candidate":value.candidate,"architecture":value.architecture,"grants":value.grants,
+                    "frontend":value.frontend,"generation":revision,"requestId":request_id.to_string()});
+                if let Some(inputs) = value.approved_inputs { change["approvedInputs"] = json!(inputs); }
+                Some(change)
             } else if action==PURGE_PLUGIN {
                 let mut command: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 let object = command.as_object_mut().ok_or(INVALID)?;
@@ -2007,6 +2025,41 @@ mod available_tests {
         assert_eq!(available_change(input(review), false, "o", "r", 1, Some(&key)).err(), Some(INVALID));
         let refresh = available_change(input(json!({"operation":"refresh"})), false, "o", "r", 3, None).unwrap();
         assert_eq!(refresh, json!({"operation":"refresh","revision":3,"requestId":"r"}));
+    }
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    #[test]
+    fn only_sign_in_requests_get_the_longer_limit() {
+        for path in ["login", "recover", "passkeys/begin", "passkeys/finish"] {
+            assert!(signs_in(&format!("/api/v1/auth/local/{path}")), "{path}");
+        }
+        for path in ["logout", "devices", "password/change", "recovery-codes/rotate", "authenticator/replace",
+            "authenticator/replace/confirm", "passkeys/list", "passkeys/remove", "passkeys/enroll", "login/", "enrollment/finish"] {
+            assert!(!signs_in(&format!("/api/v1/auth/local/{path}")), "{path}");
+        }
+        assert!(!signs_in("/api/v1/admin/accounts/administrators"));
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_slower_than_a_check_still_gets_its_session() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let router = axum::Router::new().fallback(|| async {
+            tokio::time::sleep(CHECK_TIMEOUT + std::time::Duration::from_millis(500)).await;
+            ([(header::SET_COOKIE, "__Host-fp_session=fixture")], "{}")
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (slow, given_up) = tokio::join!(provider_reply(client.post(&url), SIGN_IN_TIMEOUT),
+            provider_reply(client.post(&url), CHECK_TIMEOUT));
+        let slow = slow.unwrap();
+        assert_eq!(slow.status(), StatusCode::OK);
+        assert_eq!(slow.headers()[header::SET_COOKIE], "__Host-fp_session=fixture");
+        assert_eq!(given_up.err(), Some(UNAVAILABLE));
     }
 }
 

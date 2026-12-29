@@ -51,6 +51,109 @@ pub(crate) fn workload_name(organization: &str, request: &str, fence: &str, serv
     format!("fp-{}", fingerprint(&[&execution, service]))
 }
 
+// The reads that a Shell waits for. `keep_planned` uses the same text, so a request finds the plan on its connection.
+const ROUTE: &str = "SELECT p.route, r.target, i.snapshot, r.request_id, f.nonce::text AS fence
+     FROM registry_serving_activation a
+     JOIN registry_runtime_activation r USING (organization,plugin)
+     JOIN registry_intent i ON i.organization=r.organization AND i.request_id=r.request_id
+     JOIN registry_execution_fence f ON f.organization=r.organization AND f.request_id=r.request_id
+     JOIN registry_controller_key k ON k.issuer=$4 AND k.organization=a.organization
+         AND k.key_id=$5 AND k.public_key=$6 AND k.allow_route_lookup AND NOT k.withdrawn
+     CROSS JOIN LATERAL jsonb_array_elements(i.snapshot->'routingPlans') AS p(route)
+     WHERE a.organization=$1 AND a.plugin=split_part($3,'/',5) AND p.route->'methods' ? $2
+       AND ($3=(p.route->>'prefix') OR
+            left($3, char_length(p.route->>'prefix')+1)=(p.route->>'prefix') || '/')
+       AND extract(epoch FROM clock_timestamp()) < $7
+       AND NOT EXISTS (
+           SELECT 1 FROM jsonb_each(i.snapshot->'bindings') AS binding
+           WHERE NOT EXISTS (
+               SELECT 1 FROM registry_runtime_optional_bindings optional
+               WHERE optional.organization=i.organization AND optional.request_id=i.request_id
+                 AND optional.capability=binding.key
+           ) AND NOT EXISTS (
+               SELECT 1 FROM registry_serving_activation e
+               WHERE e.organization=a.organization AND e.architecture=a.architecture
+                 AND e.plugin=binding.value->>'plugin' AND e.candidate=binding.value->>'candidate'
+           )
+       )
+     ORDER BY char_length(p.route->>'prefix') DESC
+     LIMIT 2";
+const APPLICATIONS: &str = "SELECT a.plugin,a.label,a.path,a.candidate,a.frontend,a.configuration,a.navigation,
+        EXISTS (SELECT FROM registry_browser_settings s
+            WHERE s.organization=a.organization AND s.plugin=a.plugin AND s.candidate=a.candidate)
+     FROM registry_browser_applications a
+     JOIN registry_controller_key k ON k.organization=a.organization AND k.issuer=$2
+        AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
+     WHERE a.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5
+     ORDER BY a.plugin,a.path LIMIT 101";
+const OPTIONAL_ROUTES: &str = "SELECT r.plugin,r.candidate,r.capability,r.version_range,r.version,r.provider,r.provider_candidate,r.path
+     FROM registry_live_optional_routes r
+     JOIN registry_controller_key k ON k.organization=r.organization AND k.issuer=$2
+         AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
+     WHERE r.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5 LIMIT 257";
+const ACTIONS: &str = "SELECT c.provider,c.provider_candidate,c.contribution,c.permission_path,c.host,c.host_candidate,c.point
+     FROM registry_live_contributions c
+     JOIN registry_controller_key k ON k.organization=c.organization AND k.issuer=$2
+         AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
+     WHERE c.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5
+     ORDER BY c.provider,c.contribution->>'id' LIMIT 257";
+const SETTINGS: &str = "SELECT s.declarations FROM registry_browser_settings s
+     JOIN registry_controller_key k ON k.organization=s.organization AND k.issuer=$4
+        AND k.key_id=$5 AND k.public_key=$6 AND k.allow_route_lookup AND NOT k.withdrawn
+     WHERE s.organization=$1 AND s.plugin=$2 AND s.candidate=$3
+       AND extract(epoch FROM clock_timestamp()) < $7";
+
+/// Longer than the other lookups, because a list can be the first request after every plan was discarded. The Gateway
+/// waits two seconds.
+const LIST_TIMEOUT: Duration = Duration::from_millis(1800);
+
+/// PostgreSQL plans these reads once for each connection, in about 0.3 s together and much longer on a small busy host.
+/// It discards the plans when it has analysed a table again, as it does after installations. A request that met a
+/// connection without plans could exceed its limit, and the settings pages then showed no application. This runs the
+/// reads on every connection in the background instead. No organization has an empty ID, so they return nothing.
+pub(crate) async fn keep_planned(db: PgPool) {
+    loop {
+        if let Err(error) = plan(&db).await { eprintln!("Registry could not prepare its serving reads: {error}"); }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+/// PostgreSQL ends each of the five reads after 2.5 seconds itself. Only a server that vanished takes longer.
+const PLAN_TIMEOUT: Duration = Duration::from_secs(15);
+
+async fn plan(db: &PgPool) -> Result<(), sqlx::Error> {
+    use crate::catalog::SERVING_CONNECTIONS;
+    if db.size() < SERVING_CONNECTIONS {
+        // The pool opens a connection only when every other one is taken.
+        let mut opened = Vec::new();
+        for _ in 0..SERVING_CONNECTIONS { opened.push(db.acquire().await?); }
+    }
+    // It hands out the connection that has been idle longest, so this reaches each of them.
+    for _ in 0..SERVING_CONNECTIONS {
+        let mut connection = db.acquire().await?;
+        match tokio::time::timeout(PLAN_TIMEOUT, plan_reads(&mut connection)).await {
+            Ok(planned) => planned?,
+            Err(_) => {
+                // Returned to the pool, it would keep its place until TCP gives up. Detached, it is closed at once.
+                drop(connection.detach());
+                return Err(sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer to a serving read")));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn plan_reads(connection: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+    for read in [APPLICATIONS, OPTIONAL_ROUTES, ACTIONS] {
+        sqlx::query(read).bind("").bind("").bind("").bind("").bind(0_i64).execute(&mut *connection).await?;
+    }
+    for read in [ROUTE, SETTINGS] {
+        sqlx::query(read).bind("").bind("").bind("").bind("").bind("").bind("").bind(0_i64)
+            .execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
 async fn lookup(db: &PgPool, headers: &HeaderMap, query: &Query) -> Result<Option<Vec<ResolvedRoute>>, sqlx::Error> {
     let hash = digest(&SHA256, query.path.as_bytes());
     let request = Request {
@@ -64,33 +167,7 @@ async fn lookup(db: &PgPool, headers: &HeaderMap, query: &Query) -> Result<Optio
     // Manifest validation keeps every prefix beneath /api/v<major>/plugins/<plugin>, so the path names the only plugin
     // that can serve it. The Gateway resolves each request and catalog entry twice; checking one plugin instead of
     // all of them takes a quarter of the time.
-    let routes = sqlx::query_as(
-        "SELECT p.route, r.target, i.snapshot, r.request_id, f.nonce::text AS fence
-         FROM registry_serving_activation a
-         JOIN registry_runtime_activation r USING (organization,plugin)
-         JOIN registry_intent i ON i.organization=r.organization AND i.request_id=r.request_id
-         JOIN registry_execution_fence f ON f.organization=r.organization AND f.request_id=r.request_id
-         JOIN registry_controller_key k ON k.issuer=$4 AND k.organization=a.organization
-             AND k.key_id=$5 AND k.public_key=$6 AND k.allow_route_lookup AND NOT k.withdrawn
-         CROSS JOIN LATERAL jsonb_array_elements(i.snapshot->'routingPlans') AS p(route)
-         WHERE a.organization=$1 AND a.plugin=split_part($3,'/',5) AND p.route->'methods' ? $2
-           AND ($3=(p.route->>'prefix') OR
-                left($3, char_length(p.route->>'prefix')+1)=(p.route->>'prefix') || '/')
-           AND extract(epoch FROM clock_timestamp()) < $7
-           AND NOT EXISTS (
-               SELECT 1 FROM jsonb_each(i.snapshot->'bindings') AS binding
-               WHERE NOT EXISTS (
-                   SELECT 1 FROM registry_runtime_optional_bindings optional
-                   WHERE optional.organization=i.organization AND optional.request_id=i.request_id
-                     AND optional.capability=binding.key
-               ) AND NOT EXISTS (
-                   SELECT 1 FROM registry_serving_activation e
-                   WHERE e.organization=a.organization AND e.architecture=a.architecture
-                     AND e.plugin=binding.value->>'plugin' AND e.candidate=binding.value->>'candidate'
-               )
-           )
-         ORDER BY char_length(p.route->>'prefix') DESC
-         LIMIT 2")
+    let routes = sqlx::query_as(ROUTE)
         .bind(&query.organization).bind(&query.method).bind(&query.path)
         .bind(signer.issuer).bind(signer.key_id).bind(signer.public_key)
         .bind(i64::try_from(signer.expires).unwrap_or(0))
@@ -154,18 +231,10 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
     let Ok(Json(query)) = supplied else { return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_REQUEST"})); };
     if id(&query.organization).is_err() { return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_REQUEST"})); }
     let request = Request { organization:query.organization, request:"applications".into(), fence:"v1".into() };
-    let result = tokio::time::timeout(Duration::from_millis(1250), async {
+    let result = tokio::time::timeout(LIST_TIMEOUT, async {
         let Some(key) = authenticate(&db, &headers, &request, "registry:list-applications").await?
             else { return Ok::<_, sqlx::Error>(None) };
-        let routes = sqlx::query_as::<_, (String,String,String,String,Option<Value>,bool,Option<Value>,bool)>(
-            "SELECT a.plugin,a.label,a.path,a.candidate,a.frontend,a.configuration,a.navigation,
-                EXISTS (SELECT FROM registry_browser_settings s
-                    WHERE s.organization=a.organization AND s.plugin=a.plugin AND s.candidate=a.candidate)
-             FROM registry_browser_applications a
-             JOIN registry_controller_key k ON k.organization=a.organization AND k.issuer=$2
-                AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
-             WHERE a.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5
-             ORDER BY a.plugin,a.path LIMIT 101")
+        let routes = sqlx::query_as::<_, (String,String,String,String,Option<Value>,bool,Option<Value>,bool)>(APPLICATIONS)
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
         let version = semver::Version::new(1, 0, 0);
@@ -186,22 +255,11 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
             if has_settings && !configuration { summary["hasSettings"] = json!(true); }
             summary
         }).collect();
-        let rows = sqlx::query_as::<_, OptionalRoute>(
-            "SELECT r.plugin,r.candidate,r.capability,r.version_range,r.version,r.provider,r.provider_candidate,r.path
-             FROM registry_live_optional_routes r
-             JOIN registry_controller_key k ON k.organization=r.organization AND k.issuer=$2
-                 AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
-             WHERE r.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5 LIMIT 257")
+        let rows = sqlx::query_as::<_, OptionalRoute>(OPTIONAL_ROUTES)
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
         let optional = resolve_optional(rows).0;
-        let offers = sqlx::query_as::<_, crate::actions::Offer>(
-            "SELECT c.provider,c.provider_candidate,c.contribution,c.permission_path,c.host,c.host_candidate,c.point
-             FROM registry_live_contributions c
-             JOIN registry_controller_key k ON k.organization=c.organization AND k.issuer=$2
-                 AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
-             WHERE c.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5
-             ORDER BY c.provider,c.contribution->>'id' LIMIT 257")
+        let offers = sqlx::query_as::<_, crate::actions::Offer>(ACTIONS)
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
         let actions = tokio::task::block_in_place(|| crate::actions::resolve(offers, crate::actions::stored_profile));
@@ -239,12 +297,7 @@ pub(crate) async fn application_settings(State(db): State<PgPool>, headers: Head
     let result = tokio::time::timeout(Duration::from_millis(1250), async {
         let Some(key) = authenticate(&db, &headers, &request, "registry:list-applications").await?
             else { return Ok(None) };
-        sqlx::query_scalar::<_,Value>(
-            "SELECT s.declarations FROM registry_browser_settings s
-             JOIN registry_controller_key k ON k.organization=s.organization AND k.issuer=$4
-                AND k.key_id=$5 AND k.public_key=$6 AND k.allow_route_lookup AND NOT k.withdrawn
-             WHERE s.organization=$1 AND s.plugin=$2 AND s.candidate=$3
-               AND extract(epoch FROM clock_timestamp()) < $7")
+        sqlx::query_scalar::<_,Value>(SETTINGS)
             .bind(&request.organization).bind(&request.request).bind(&request.fence)
             .bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_optional(&db).await
