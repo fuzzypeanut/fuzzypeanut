@@ -486,10 +486,10 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
     if !degraded.is_empty() {
         // One unavailable application is left out instead of hiding every other one (architecture gap D-4).
         eprintln!("Gateway catalog for {organization} omits unavailable applications: {}",
-            degraded.into_iter().collect::<Vec<_>>().join(", "));
+            degraded.iter().cloned().collect::<Vec<_>>().join(", "));
     }
     if only_plugin.is_some() {
-        return Ok(Catalog { visible, optional: OptionalCapabilities::new(), actions: Vec::new(),
+        return Ok(Catalog { visible, unfinished: degraded, optional: OptionalCapabilities::new(), actions: Vec::new(),
             points: serde_json::Map::new() });
     }
     let claims = serde_json::from_value::<Vec<OptionalRoute>>(catalog["optional"].clone()).unwrap_or_default();
@@ -503,11 +503,13 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                 authorized_optional(app.clone(), handle, organization, &visible, claims)).await.unwrap_or_default()
         },
         authorized_actions(app.clone(), handle, organization, &visible, offers));
-    Ok(Catalog { visible, optional, actions, points })
+    Ok(Catalog { visible, unfinished: degraded, optional, actions, points })
 }
 
 struct Catalog {
     visible: Applications,
+    /// Applications that are left out because a check of theirs did not finish.
+    unfinished: std::collections::BTreeSet<String>,
     optional: OptionalCapabilities,
     actions: Vec<ActionOffer>,
     points: serde_json::Map<String, serde_json::Value>,
@@ -534,8 +536,10 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
-    let Catalog { visible: applications, mut optional, actions, points } =
-        authorized_catalog(app, &handle, organization, None).await?;
+    let open = crate::opened::named(request.headers())?;
+    let Catalog { visible: applications, unfinished, mut optional, actions, points } =
+        authorized_catalog(app.clone(), &handle, organization, None).await?;
+    let unchecked = app.opened.unchecked(&handle, organization, open, |plugin| applications.contains_key(plugin), &unfinished);
     let available = std::env::var_os("FP_FRONTEND_BLOBS").is_some();
     let launchable = |route: &CandidateRoute| available && route.entry_digest.as_deref()
         .and_then(|digest| digest.strip_prefix("sha256:")).is_some_and(super::hex_digest);
@@ -554,8 +558,9 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
         if let Some(parent) = parent { item["navigationParent"] = json!(parent); }
         item
     }).collect();
-    Ok(([(header::CACHE_CONTROL, "no-store")],
-        axum::Json(json!({"applications":summary,"actions":actions,"points":points}))).into_response())
+    let mut reply = json!({"applications":summary,"actions":actions,"points":points});
+    if !unchecked.is_empty() { reply["unchecked"] = json!(unchecked); }
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(reply)).into_response())
 }
 
 async fn declarations(app: &App, organization: &str, route: &CandidateRoute) -> Result<Vec<serde_json::Value>> {

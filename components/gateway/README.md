@@ -165,6 +165,15 @@ does not read `X-Forwarded-For` or a similar header. It also passes on the cooki
 `__Host-fp_browser`, by which fp_auth recognizes a browser that an account has
 signed in on. A malformed or repeated one is left out.
 
+The catalog (`GET /api/v1/registry/contributions`) leaves out an application when
+one of its checks does not finish, for example while it restarts. A page that has
+applications open names them in `X-FP-Open-Applications` (at most 16), and the
+gateway lists those that it could not check in `unchecked`. It names only what the
+same session could use within the last ten minutes, which it keeps in memory, for
+at most 8,192 entries. In every other case, also after a restart of the gateway,
+the application is left out without a word, as one that is refused or does not
+exist.
+
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for
 reading a request stops uploads on slow connections. Let the proxy close an idle

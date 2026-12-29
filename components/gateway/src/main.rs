@@ -3,6 +3,7 @@ mod browser;
 mod capability;
 mod connection;
 mod held;
+mod opened;
 mod places;
 mod readiness;
 mod sealed;
@@ -302,6 +303,7 @@ struct App {
     workloads: BTreeMap<String, Arc<Workload>>,
     dynamic: Option<DynamicWorkloads>,
     places: places::Places,
+    opened: opened::Opened,
     streams: Streams,
     uploads: Streams,
     answers: Streams,
@@ -430,7 +432,7 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
+            workloads, dynamic, places: places::Places::new(), opened: opened::Opened::default(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
             exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages, modules: held::Modules::default(),
             readiness: readiness::Checks::default(), pace: PACE })
     }
