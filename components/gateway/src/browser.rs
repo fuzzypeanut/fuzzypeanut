@@ -1197,7 +1197,7 @@ pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page
         if let Some(sequence) = next { reply = reply.header("fp-audit-next-sequence", sequence); }
         // The upstream reply has ended; what is left of the export is in BODY.
         reply.body(super::stream_body(Transfer { authority: Authority::Audit(reader), binding: serde_json::Value::Null, upstream,
-            confirmed, buffered: body.into(), refusal: super::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE)
+            confirmed, buffered: body.into(), refusal: super::refusal(&parts), slots })).map_err(|_| UNAVAILABLE)
     }).await.map_err(|_| UNAVAILABLE)?
 }
 

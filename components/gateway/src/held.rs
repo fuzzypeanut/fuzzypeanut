@@ -4,11 +4,14 @@ use super::*;
 use axum::{body::{HttpBody, to_bytes}, middleware::Next};
 use std::path::Path;
 
-/// A smaller answer costs no more than the request it belongs to, and goes out as it is.
-const SMALL: u64 = 16 * 1024;
+/// A smaller answer goes out as it is, without a slot of its own.
+const SMALL: u64 = 4 * 1024;
 /// Requests to the platform itself with their answers for one member, such as lists and settings. Most answers are below
-/// 300 KiB, and none is above 4 MiB. A page sends at most 16 requests at once. Exports have limits of their own.
-pub(crate) const HELD: Limits = Limits { all: 96, organization: 96, account: 32, device: 0 };
+/// 300 KiB, and none is above 4 MiB. A browser has one connection for all its pages, with at most 16 requests at once.
+/// Exports have limits of their own.
+pub(crate) const HELD: Limits = Limits { all: 96, organization: 96, account: 16, device: 0 };
+/// How long a client can take for such an answer in all.
+const TIME: Duration = Duration::from_secs(120);
 /// All files of the Shell, and one module, are not larger than this.
 const FILES: u64 = 4 * 1024 * 1024;
 
@@ -27,7 +30,7 @@ pub(crate) async fn bounded(State(app): State<Arc<App>>, request: Request, next:
     let refused = || (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store")]).into_response();
     let mut held = Vec::new();
     if let Some(account) = account() {
-        let Ok(slots) = app.held.wait(account, "").await else { return refused() };
+        let Ok(slots) = app.held.wait(None, account, "").await else { return refused() };
         held = slots;
     }
     let (mut parts, body) = next.run(request).await.into_parts();
@@ -37,15 +40,16 @@ pub(crate) async fn bounded(State(app): State<Arc<App>>, request: Request, next:
         held.clear();
     } else if member && held.is_empty() {
         // The first request of a session is what makes its account known.
-        let Ok(slots) = app.held.wait(account().unwrap_or_default(), "").await else { return refused() };
+        let Ok(slots) = app.held.wait(None, account().unwrap_or_default(), "").await else { return refused() };
         held = slots;
     }
     let Ok(data) = to_bytes(body, usize::MAX).await else { return refused() };
     parts.headers.insert(header::CONTENT_LENGTH, size.into());
     let now = Instant::now();
-    Response::from_parts(parts, stream_body(Transfer { authority: Authority::Held { until: now + app.pace.held, shared },
+    let until = now + if shared { app.pace.held } else { TIME };
+    Response::from_parts(parts, stream_body(Transfer { authority: Authority::Held { until, shared },
         binding: Value::Null, upstream: axum::http::Response::new("").into(), confirmed: Confirmation::new(now), buffered: data,
-        refusal, _slots: held }))
+        refusal, slots: held }))
 }
 
 /// The files of the Shell, read once when the Gateway starts. An update of the Shell comes with a new container.

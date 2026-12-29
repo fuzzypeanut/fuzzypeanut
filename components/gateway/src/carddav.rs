@@ -453,7 +453,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
         let (upstream, confirmed) = dispatch(outbound, body, confirmed, || admission.check(&binding)).await?;
         let response = reply(&upstream, dav)?;
         return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
-            buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE);
+            buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE);
     }
     let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
     let Some(Admitted { mut proof, workload, namespace, mut admission, binding }) = admitted else { return Ok(authenticate(dav)) };
@@ -469,7 +469,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     // Like an answer for the browser: in a slot of its own, taken before the application gets the request, and passed on
     // as the device takes it.
     let waiting = Instant::now();
-    let answer = app.answers.wait(account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org).await?;
+    let answer = app.answers.wait(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org).await?;
     if waiting.elapsed() > Duration::from_millis(100) { (proof, confirmed) = admission.check(&binding).await?; }
     if small { slots.clear(); }
     slots.extend(answer);
@@ -480,7 +480,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     admission.until = Some(Instant::now() + app.pace.held);
     if let Some(size) = upstream.content_length().filter(|size| *size > 0) { response = response.header(header::CONTENT_LENGTH, size); }
     response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
-        buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE)
+        buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE)
 }
 
 /// A COPY or MOVE Destination must name this service's own namespace of the same protocol (RFC 4918 §10.3). Another

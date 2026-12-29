@@ -22,10 +22,13 @@ pub(crate) struct Pace {
     total: Duration,
     /// How long a client can take for an answer that is held whole.
     pub(crate) held: Duration,
+    /// How long an application can work before its answer begins. The longest known work, an assistant's in Mail, takes
+    /// up to four minutes.
+    pub(crate) answer: Duration,
 }
 
 pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(20), idle: IDLE_LIMIT, total: Duration::from_secs(300),
-    held: Duration::from_secs(600) };
+    held: Duration::from_secs(600), answer: Duration::from_secs(300) };
 
 pub(crate) struct Upload {
     pace: Pace,
@@ -174,6 +177,7 @@ mod tests {
                 let proof = unique_header(request.headers(), "authorization").unwrap().rsplit('.').nth(1).unwrap().to_owned();
                 let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof).unwrap()).unwrap();
                 serving.served.fetch_add(1, Ordering::AcqRel);
+                if request.uri().path().ends_with("/silent") { std::future::pending::<()>().await; }
                 if request.uri().path().ends_with("/large") { return vec![b'x'; EXPORT].into_response(); }
                 let body = to_bytes(request.into_body(), REQUEST_LIMIT).await.unwrap();
                 Json(json!({"size":body.len(),"proof":claims["number"]})).into_response()
@@ -238,7 +242,7 @@ mod tests {
 
     /// Real sockets need real time, so the limits are shorter here.
     const TEST: Pace = Pace { unknown: PACE.unknown, idle: Duration::from_secs(1), total: Duration::from_secs(4),
-        held: PACE.held };
+        held: PACE.held, answer: Duration::from_secs(4) };
     const TICK: Duration = Duration::from_millis(100);
     /// What Files sends for one part of a file.
     const PART: usize = 4_128_768;
@@ -381,6 +385,17 @@ mod tests {
         world.withdrawn.store(true, Ordering::Release);
         assert_eq!(sending.await.unwrap().unwrap_err(), DENIED);
         assert_eq!((world.served.load(Ordering::Acquire), app.uploads.all.available_permits()), (served, UPLOADS.all));
+    }
+
+    #[tokio::test]
+    async fn an_application_that_never_answers_loses_its_slot() {
+        let (_, app) = members(1).await;
+        let start = Instant::now();
+        let mut silent = request(&handle(0), Body::empty());
+        *silent.uri_mut() = "/api/v1/plugins/org.example.files/silent".parse().unwrap();
+        assert_eq!(proxy(State(app.clone()), silent).await.status(), StatusCode::GATEWAY_TIMEOUT);
+        assert!((TEST.answer..TEST.answer * 2).contains(&start.elapsed()), "{:?}", start.elapsed());
+        assert_eq!(app.answers.all.available_permits(), ANSWERS.all);
     }
 
     #[tokio::test]
@@ -688,6 +703,13 @@ mod tests {
                 .header("authorization", format!("Basic {login}")).body(Body::from("small")).unwrap()).await.unwrap());
         }
         assert_eq!(app.answers.all.available_permits(), ANSWERS.all - 32);
+        // The phone has its share, and the page would have too.
+        let more = serve(app.clone(), Dav::Contacts, Request::builder().uri("/dav/carddav/books/personal/a.vcf")
+            .header("authorization", format!("Basic {login}")).body(Body::empty()).unwrap()).await;
+        assert_eq!(more.unwrap_err(), UNAVAILABLE);
+        open.truncate(30);
+        tokio::time::sleep(TICK).await;
+        assert_eq!(proxy(State(app.clone()), request(&handle(0), Body::from("small"))).await.status(), StatusCode::OK);
         for response in open {
             assert_eq!(response.status(), StatusCode::OK);
             assert!(!to_bytes(response.into_body(), 4096).await.unwrap().is_empty());
@@ -708,7 +730,7 @@ mod tests {
                 stream_body(Transfer { authority: Authority::Fixture(Arc::new(AtomicBool::new(true))), binding: Value::Null,
                     upstream: axum::http::Response::new("").into(), confirmed: Confirmation::new(Instant::now()),
                     buffered: Bytes::from_owner(Whole(vec![7; EXPORT], gone)), refusal: None,
-                    _slots: vec![slots.try_acquire_owned().unwrap()] })
+                    slots: vec![slots.try_acquire_owned().unwrap()] })
             }
         });
         let address = listen(router);
