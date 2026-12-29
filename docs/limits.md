@@ -135,6 +135,12 @@ Each of the three kinds has a share for each item: up to 1 GiB, less when the hi
 
 A copy of a document, workbook or presentation that a member attaches to a message has at most 8 MiB.
 
+## Memory of the database
+
+One PostgreSQL serves the platform and all applications, with at most 1536 MiB. Documents, Spreadsheets and Presentations each let it build one large content at a time. The largest, 3 MiB of dense content, can take about 280 MiB there. **(open)** If PostgreSQL runs out of memory, all applications stop until it has recovered.
+
+The limit is meant for one instance of each application, and the installer runs no more. A second instance of the three editors would need about 1 GiB more. See [Kubernetes and Helm](../INSTALL.md#14-kubernetes-and-helm).
+
 ## Sign-in
 
 An address can fail 60 times in a minute, and an account 8 times. After that, people wait a minute. **(open: takes effect with the next version of fp-auth)** See [Clients that share one address](../INSTALL.md#clients-that-share-one-address).
