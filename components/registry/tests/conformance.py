@@ -284,6 +284,15 @@ with tempfile.TemporaryDirectory() as tmp:
             path.write_text(json.dumps(variant))
             catalog("stage", path, blobs, "amd64", error=expected)
         print("PASS signed SDK compatibility ranges rejected at admission before intent")
+        # The manifest contract says that the platform range is not compared. Change both together.
+        variant = copy.deepcopy(manifest)
+        variant["version"], variant["platform"] = "12.1.0", ">=99.0.0 <100.0.0"
+        del variant["integrity"]["signature"]
+        variant["integrity"]["signature"] = encoded(key.sign(
+            json.dumps(variant, separators=(",", ":"), sort_keys=True).encode("ascii")))
+        path.write_text(json.dumps(variant))
+        catalog("stage", path, blobs, "amd64")
+        print("PASS a platform range is signed but not compared, as the manifest contract says")
         replacement = copy.deepcopy(manifest)
         replacement["version"] = replacement["version"].split("+", 1)[0] + "+replacement"
         del replacement["integrity"]["signature"]
