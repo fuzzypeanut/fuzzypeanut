@@ -11,6 +11,15 @@ candidate_digest() {
     [[ "sha256:$(sha256sum "$1" | cut -d' ' -f1)" == "$FP_TEST_CANDIDATE" ]] ||
         { echo "$1 does not have the digest $FP_TEST_CANDIDATE" >&2; return 1; }
 }
+# install.sh of the release, kept in $work, is the one that the checked suite.json names: it runs before anything can verify it.
+candidate_installer() {
+    local expected
+    expected=$(jq -er '.installer["install.sh"] | select(test("^sha256:[0-9a-f]{64}$"))' "$work/candidate.json") ||
+        { echo 'suite.json names no install.sh' >&2; return 1; }
+    curl -fsSL -o "$work/install.sh" "${url}install.sh"
+    [[ "sha256:$(sha256sum "$work/install.sh" | cut -d' ' -f1)" == "$expected" ]] ||
+        { echo "${url}install.sh is not the one that suite.json names" >&2; return 1; }
+}
 # The seven applications on Compose: the reference that each container was started with, and the image it runs, are the ones the
 # verified index names, by the index of the image or by its manifest for this architecture.
 check_compose_applications() {
@@ -45,7 +54,8 @@ candidate() {
     FP_TEST_SUITE=$suite FP_TEST_KUBECONFIG=${KUBECONFIG:-} FP_TEST_KEEP=1 FP_TEST_PHASES=$phases FP_EVIDENCE=$evidence/applications \
         bash "$harness/foundation-applications.sh"
     [[ " $phases " != *' caldav '* ]] || pass "G-6, CalDAV ($target): shared-calendar writes passed on release $version"
-    # Nothing replaced an image during the tests.
+    # Nothing replaced the release or an image during the tests, which run the installer again.
+    candidate_digest "$FP_HOME/installers/$version/suite.json"
     check_compose_images
     check_compose_applications
     check_helm_images
