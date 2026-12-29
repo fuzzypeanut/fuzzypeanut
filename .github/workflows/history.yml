@@ -67,3 +67,6 @@ jobs:
             echo "::error::Commits use a blocked address: $(printf '%s ' "$found"). Recommit them with your public identity."
             exit 1
           fi
+      # Here because it must run for a change to any workflow. It is the last step and gets no secret.
+      - name: Check that no repository variable chooses the scanner of a release (PRD 0095 R-9)
+        run: python3 -B tools/distribution/tests/scanner.py

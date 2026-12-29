@@ -10,6 +10,7 @@ on:
       - '.github/workflows/infrastructure-findings.yml'
       - 'docs/infrastructure-findings.tsv'
       - 'tools/distribution/scan-infrastructure.sh'
+      - 'tools/distribution/scanner.sh'
       - 'tools/distribution/tests/scan-infrastructure.sh'
       - 'tools/installer/*'
       - 'components/deploy/compose.yaml'

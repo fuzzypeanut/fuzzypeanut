@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The vulnerability scanner of every candidate and release. Sourced by scan-image.sh, scan-infrastructure.sh and
 # release.sh. The digest is here and nowhere else, except in plugin-candidate.yml, whose pinned tools are older than this
-# file; tests/channels.py compares the two. A change needs a reviewed commit: no repository variable selects a scanner,
+# file; tests/scanner.py compares the two. A change needs a reviewed commit: no repository variable selects a scanner,
 # because whoever can write one could otherwise hide a finding from the owner who approves the release.
 #
 # Trivy 0.77.0 (revision 4443afac), multi-architecture index. Its keyless signature was verified with cosign against the
