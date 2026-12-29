@@ -137,9 +137,9 @@ A copy of a document, workbook or presentation that a member attaches to a messa
 
 ## Memory of the database
 
-One PostgreSQL serves the platform and all applications, with at most 2560 MiB **(open)**. This is a limit, not a reservation. Documents, Spreadsheets and Presentations each let it build one large content at a time **(open)**. Storing the largest workbook can take up to 962 MiB there. If PostgreSQL runs out of memory, all applications stop until it has recovered.
+One PostgreSQL serves the platform and all applications, with at most 2560 MiB **(open)**. This is a limit, not a reservation. Documents, Spreadsheets and Presentations each let it build one large content at a time **(open)**. In a test, storing one full workbook took 940 MiB there, and the most demanding content about 1.5 GiB. If PostgreSQL runs out of memory, all applications stop until it has recovered.
 
-The limit is meant for one instance of each application, and the installer runs no more. A second instance of Spreadsheets alone could need almost 1 GiB more. See [Kubernetes and Helm](../INSTALL.md#14-kubernetes-and-helm).
+The limit is meant for one instance of each application, and the installer runs no more. A second instance of Spreadsheets alone could need about 1.5 GiB more. See [Kubernetes and Helm](../INSTALL.md#14-kubernetes-and-helm).
 
 ## Sign-in
 
