@@ -15,6 +15,8 @@ project=fp-backup-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 work=$(mktemp -d)
 home=$work/home
 export target installer postgres_image project work home
+# A busy machine can take most of the usual minute. The tests of the limit set their own.
+export FP_BACKUP_PAUSE_LIMIT=300
 pass() { printf 'PASS %s\n' "$*"; }
 broken() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
@@ -374,6 +376,41 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
     running 'KILL before the pause'
     rm -rf "$work/refused.partial"
     pass 'SIGKILL after the controllers were stopped and before the pause: they run again'
+    # The next command finds them running, and what it stops then stays stopped.
+    rm -f "$work/stopped"
+    hook=: SLOW_READ=20 drive backup "$work/refused" >"$work/out" 2>&1 &
+    stopping=$!
+    for _ in $(seq 1 600); do [[ -e "$work/stopped" ]] && break; sleep 0.2; done
+    kill -KILL "$(pgrep -P "$stopping" -f "$work/suite.sh" || echo "$stopping")"
+    drive eval 'stopped_controllers=$(running_controllers)
+        [[ -n "$stopped_controllers" ]] || fail "the controllers do not run yet"
+        stop_controllers; sleep 20
+        [[ -z "$(running_controllers)" ]] || fail "the controllers were started again"
+        start_controllers' || broken 'KILL and the next command at once'
+    wait "$stopping" || true
+    rm -rf "$work/refused.partial"
+    running 'KILL and the next command at once'
+    pass 'SIGKILL: the next command waits until the controllers run, and nothing starts them behind it'
+
+    # Ctrl-C and, while the backup is being ended, Ctrl-Z.
+    interrupted_twice() {
+        local job driver status=0
+        rm -f "$work/copying"
+        hook='sleep 6' drive backup "$work/refused" >"$work/out" 2>&1 &
+        job=$!
+        for _ in $(seq 1 300); do [[ -e "$work/copying" ]] && break; sleep 0.2; done
+        driver=$(pgrep -P "$job" -f "$work/suite.sh" || echo "$job")
+        kill -TERM "$driver"
+        # The services continue in the first step of ending it.
+        for _ in $(seq 1 150); do [[ "$(states)" == *paused* ]] || break; sleep 0.1; done
+        for _ in $(seq 1 50); do kill -TSTP "$driver" 2>/dev/null || break; sleep 0.2; done
+        ! grep -q '^State:.*stopped' "/proc/$driver/status" 2>/dev/null || broken 'a backup that is being ended was suspended'
+        wait "$job" || status=$?
+        [[ $status != 0 && ! -e "$work/refused.partial" ]] || broken "TERM, then TSTP: status $status"
+    }
+    interrupted_twice
+    running 'TERM, then TSTP'
+    pass 'Ctrl-Z while an interrupted backup is being ended does not suspend it'
 
     # Ctrl-Z in a terminal suspends the command, its copies and everything else in its process group.
     rm -f "$work/copying"
@@ -438,7 +475,7 @@ TERMINAL
     grep -q 'could not be copied within 5 seconds' "$work/out" || broken 'the limit is not named'
     SLOW_PAUSE=8 hook=: refused 'services that take longer than the limit to pause'
     grep -q 'could not be copied within 5 seconds' "$work/out" || broken 'the limit is not named for a slow pause'
-    unset FP_BACKUP_PAUSE_LIMIT
+    export FP_BACKUP_PAUSE_LIMIT=300
     # The guard ends the pause itself while the copy still hangs.
     rm -f "$work/copying"
     hook='sleep 25' FP_BACKUP_PAUSE_LIMIT=5 drive backup "$work/refused" >"$work/out" 2>&1 &
