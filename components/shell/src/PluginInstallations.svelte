@@ -30,16 +30,20 @@
   const scope = new AbortController()
 
   async function load() {
+    // All lists are shown at once: a row that arrives later would move the others under the pointer.
+    const next = {...catalogs}
+    let failed = false
     await Promise.all(operations.map(async operation => {
       try {
-        const result = await administration.pluginInstallations(organization,scope.signal,operation)
-        if (!scope.signal.aborted) catalogs[operation] = result
+        next[operation] = await administration.pluginInstallations(organization,scope.signal,operation)
       } catch (failure) {
-        if (scope.signal.aborted) return
-        if (failure instanceof ApiError && failure.status===403) delete catalogs[operation]
-        else if (!busy) error = 'Plugin lifecycle status could not be loaded.'
+        if (failure instanceof ApiError && failure.status===403) delete next[operation]
+        else failed = true
       }
     }))
+    if (scope.signal.aborted) return
+    catalogs = next
+    if (failed && !busy) error = 'Plugin lifecycle status could not be loaded.'
   }
 
   onMount(() => {
@@ -93,7 +97,8 @@
 
 {#if error && !open}<Status kind="error">{error}</Status>{/if}
 {#if packages.length}
-  <Table caption="Available plugin releases" columns={['Plugin','Publisher','Release','Actions']} rows={packages}>
+  <Table caption="Available plugin releases" columns={['Plugin','Publisher','Release','Actions']} rows={packages}
+    key={({pkg,operation}) => JSON.stringify([operation,pkg.pluginId,pkg.candidate,pkg.architecture])}>
     {#snippet row(option)}
       {@const {pkg,operation} = option}
       <th scope="row">{pkg.name}</th><td>{pkg.publisher}</td><td>{pkg.version}</td>

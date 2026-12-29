@@ -110,6 +110,39 @@ function watchReleaseChanges(page, plugin) {
   }
 }
 
+// What a page did, for a failure that a call log alone does not explain: its loads, its refused and failed API requests,
+// and at the end its open dialogs and a picture. Paths without queries, states and visible names only.
+function watchPage(page) {
+  const start = Date.now()
+  const events = []
+  const note = text => events.push(`${Date.now() - start} ms ${text}`)
+  const path = url => { try { return new URL(url).pathname } catch { return 'an address without a path' } }
+  const loaded = frame => { if (frame === page.mainFrame()) note('page loaded ' + path(frame.url())) }
+  const failed = request => note(`failed ${request.method()} ${path(request.url())} ${request.failure()?.errorText ?? ''}`)
+  const answered = response => {
+    if (response.status() >= 400) note(`${response.status()} ${response.request().method()} ${path(response.url())}`)
+  }
+  page.on('framenavigated', loaded)
+  page.on('requestfailed', failed)
+  page.on('response', answered)
+  return {
+    stop() {
+      page.off('framenavigated', loaded)
+      page.off('requestfailed', failed)
+      page.off('response', answered)
+    },
+    async explain(label) {
+      const texts = locator => locator.evaluateAll(all => all.map(item => (item.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 600)))
+        .catch(failure => [String(failure).slice(0, 200)])
+      const dialogs = await texts(page.locator('dialog[open]'))
+      const messages = await texts(page.locator('#content .fp-status'))
+      await page.screenshot({path: `/evidence/${label}-failure.png`}).catch(() => {})
+      return `${label}: page ${path(page.url())}\nopen dialogs: ${JSON.stringify(dialogs)}\nmessages: ${JSON.stringify(messages)}\n`
+        + events.slice(-40).join('\n')
+    },
+  }
+}
+
 // Open an application in the workspace Shell and return the first response its page receives that `accepts` (a
 // plugin API response through the Gateway). Any other outcome fails within 60 s with the page's API responses, failed
 // requests and console. The browser runs off the host network (browser.sh), so a workload's link appearing on the
@@ -1901,31 +1934,38 @@ try {
     if (phase === 'enable') assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
     else assert.equal(await status(), 200)
     const releaseChange = watchReleaseChanges(tab, plugin)
-    await tab.goto(admin)
-    const nav = tab.getByRole('navigation', {name: 'Workspace'})
-    const organizations = nav.getByRole('combobox', {name: 'Organization'})
-    if (await organizations.count()) await organizations.selectOption(organization)
-    await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
-    if (phase !== 'enable') {
-      await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
-      await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
-      await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
-      assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
-    }
-    if (phase !== 'disable') {
-      await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
-      const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
-      await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
-      await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
-      await dialog.waitFor({state: 'hidden'})
-      if (await tab.getByText('The release change was rejected. Review the available packages.').count())
-        assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
-      const deadline = Date.now() + 180000
-      while (await status() !== 200) {
-        assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
-        await tab.waitForTimeout(1000)
+    const watched = watchPage(tab)
+    try {
+      await tab.goto(admin)
+      const nav = tab.getByRole('navigation', {name: 'Workspace'})
+      const organizations = nav.getByRole('combobox', {name: 'Organization'})
+      if (await organizations.count()) await organizations.selectOption(organization)
+      await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+      if (phase !== 'enable') {
+        await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+        await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+        await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
+        assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
       }
-    }
+      if (phase !== 'disable') {
+        await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
+        const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
+        await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+        await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+        await dialog.waitFor({state: 'hidden'})
+        if (await tab.getByText('The release change was rejected. Review the available packages.').count())
+          assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
+        const deadline = Date.now() + 180000
+        while (await status() !== 200) {
+          assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
+          await tab.waitForTimeout(1000)
+        }
+      }
+    } catch (error) {
+      console.error(await watched.explain(phase + '-' + process.argv[3]))
+      console.error('release changes: ' + await releaseChange())
+      throw error
+    } finally { watched.stop() }
     pass(phase === 'replaced' ? 'the administrator disabled and re-enabled the installer replacement for ' + name
       : `the administrator ${phase}d ${name} in the Administrative Shell`)
   } else if (phase === 'apps') {

@@ -205,7 +205,8 @@
       {/if}
     {/each}
     {#if rows.length}
-      <Table caption="Available plugins" columns={['Plugin', 'Publisher', 'Version', 'Installed', 'Actions']} {rows}>
+      <Table caption="Available plugins" columns={['Plugin', 'Publisher', 'Version', 'Installed', 'Actions']} {rows}
+        key={plugin => JSON.stringify([plugin.source, plugin.pluginId, plugin.operation, plugin.version])}>
         {#snippet row(plugin)}
           <th scope="row">{plugin.name ?? plugin.pluginId}<br><small><code>{plugin.pluginId}</code> · {plugin.source}</small></th>
           <td>{plugin.publisher}{#if !plugin.trusted}<br><small>Publisher not trusted</small>{/if}</td>

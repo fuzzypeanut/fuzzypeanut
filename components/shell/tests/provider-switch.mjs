@@ -150,6 +150,38 @@ try {
     await review.waitFor({state:'hidden'})
     await page.unroute(origin + path)
   }
+  // The page reads four lists of releases. A click belongs to the row it began on, whatever the lists do meanwhile:
+  // the dialogs of all releases have the same title, so a wrong one is easy to confirm.
+  const lists = {install:[], upgrade:[], rollback:[], enable:[{...release, name:'Fixture disabled', reselection:[], candidate:'sha256:' + 'c'.repeat(64),
+    activeVersion:'1.0.0', providers:[], architecture:'amd64', permissions:[], frontend:false}]}
+  const other = {...lists.enable[0], pluginId:native, name:'Fixture other', candidate:'sha256:' + 'd'.repeat(64)}
+  let answer
+  const withheld = new Promise(resolve => { answer = resolve })
+  for (const operation of Object.keys(lists)) {
+    await page.route(origin + '/api/v1/admin/plugins/' + operation, async route => {
+      if (operation === 'upgrade') await withheld
+      await route.fulfill({json:{generation:1, installations:[], packages:lists[operation]}})
+    })
+  }
+  const answered = page.waitForResponse(origin + '/api/v1/admin/plugins/enable')
+  await nav.getByRole('button', {name:'Manage plugins', exact:true}).click()
+  await answered
+  await page.waitForTimeout(500)
+  const reenable = page.getByRole('button', {name:'Re-enable Fixture disabled 9.0.0', exact:true})
+  assert.equal(await reenable.count(), 0, 'a release is offered while a list that can move it is missing')
+  answer()
+  await reenable.hover()
+  await page.mouse.down()
+  lists.upgrade.push(other)
+  await page.getByRole('button', {name:'Upgrade Fixture other 9.0.0', exact:true}).waitFor()
+  await page.mouse.up()
+  await page.waitForTimeout(500)
+  assert.equal(await page.getByRole('dialog').count(), 0, 'a click that began on one release opened the dialog of another')
+  await reenable.click()
+  await page.getByRole('dialog', {name:'Review plugin release change'}).getByText('Re-enable Fixture disabled 9.0.0?').waitFor()
+  await page.keyboard.press('Escape')
+  for (const operation of Object.keys(lists)) await page.unroute(origin + '/api/v1/admin/plugins/' + operation)
+  console.log('PASS a release list that arrives late or changes under the pointer never opens the dialog of another release')
   await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
   await row('Fixture mirror').getByText('(in use)').waitFor()
   console.log('PASS both upgrade dialogs name the capability that an upgrade of its selected provider makes unavailable')
