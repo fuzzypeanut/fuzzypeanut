@@ -263,9 +263,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
         # Every variant is signed and refers to the same verified OCI bytes.
         for case, (language, sdk_range, expected) in enumerate((
-            ("typescript", "=0.1.1", None),
-            ("typescript", ">=0.1.0 <=0.1.1", None),
-            ("typescript", ">0.1.1 <0.2.0", "SDK_INCOMPATIBLE"),
+            ("typescript", "=0.1.2", None),
+            ("typescript", ">=0.1.2 <0.2.0", None),
+            ("typescript", ">=0.1.3 <0.2.0", "SDK_INCOMPATIBLE"),
             ("typescript", ">=0.0.1 <0.1.0", "SDK_INCOMPATIBLE"),
             ("typescript", ">=99.0.0 <100.0.0", "SDK_INCOMPATIBLE"),
             ("rust", ">=0.1.0 <0.2.0", None),
