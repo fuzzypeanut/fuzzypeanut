@@ -495,7 +495,10 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     slots.extend(answer);
     let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(upload.into_data());
     let (upstream, confirmed) = timeout(CHECK_TIMEOUT, dispatch(outbound, None, confirmed, || admission.distinct_check(&binding))).await
-        .map_err(|_| UNAVAILABLE)??;
+        .unwrap_or_else(|_| {
+            eprintln!("Gateway gave up a request of a device: the application did not answer within {} ms", CHECK_TIMEOUT.as_millis());
+            Err(UNAVAILABLE)
+        })?;
     let mut response = reply(&upstream, dav)?;
     admission.until = Some(Instant::now() + app.pace.held);
     if let Some(size) = upstream.content_length().filter(|size| *size > 0) { response = response.header(header::CONTENT_LENGTH, size); }

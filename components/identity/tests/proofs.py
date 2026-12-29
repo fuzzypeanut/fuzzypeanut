@@ -235,7 +235,8 @@ def main():
             assert answers[-1] == 409, answers
             print("PASS a used sign-in proof is refused after PostgreSQL was killed")
 
-            # While the disk is slow, a check of a connected device answers unless it has something to record.
+            # While the disk is slow, a check of a connected device answers unless it has something to record, and so does
+            # one of a workload. A sign-in waits.
             device, password = str(uuid4()), encode(os.urandom(32)).decode()
             sql("INSERT INTO device_credential (id,secret_digest,account,account_generation,provider,provider_revision,issuer,"
                 "subject,organization,protocol,books,name) SELECT %s,%s,u.id,u.session_generation,p.id,p.revision,%s,'subject',"
@@ -255,20 +256,35 @@ def main():
                     time.sleep(.25)
                 raise AssertionError("run.sh did not change PostgreSQL's setting")
 
+            def readiness(_):
+                began, challenge = time.monotonic(), str(uuid4())
+                token = proof(workload, 5, sub=workload, jti=challenge)[0]
+                body = {"workload": workload, "challenge": challenge}
+                first = post("identity/workloads/readiness-proof", token, body)
+                took = time.monotonic() - began
+                assert post("identity/workloads/readiness-proof", token, body) == 409
+                return first, took
+
+            def establish(_):
+                began = time.monotonic()
+                return post("identity/sessions", sign_in()[0]), time.monotonic() - began
+
             print("HOLD", flush=True)
             held(True)
-            with ThreadPoolExecutor(max_workers=3) as pool:
+            with ThreadPoolExecutor(max_workers=5) as pool:
                 asked = {"first": pool.submit(access, first), "again": pool.submit(access, {**use, "recheck": True}),
-                         "use": pool.submit(access, use)}
+                         "use": pool.submit(access, use), "workload": pool.submit(readiness, None),
+                         "sign-in": pool.submit(establish, None)}
                 time.sleep(3)
                 print("RELEASE", flush=True)
                 held(False)
                 answers = {name: answer.result() for name, answer in asked.items()}
-            assert [status for status, _ in answers.values()] == [200] * 3, answers
-            assert answers["first"][1] < 1 and answers["again"][1] < 1 and answers["use"][1] > 2, answers
+            assert [status for status, _ in answers.values()] == [200, 200, 200, 200, 201], answers
+            quick = [answers[name][1] for name in ("first", "again", "workload")]
+            assert max(quick) < 1 and answers["use"][1] > 2 and answers["sign-in"][1] > 2, answers
             assert sql("SELECT action FROM device_credential_event WHERE credential=%s", device) == [("use",)]
-            print(f"PASS device checks without a record answered in {answers['first'][1] * 1000:.0f} and "
-                  f"{answers['again'][1] * 1000:.0f} ms while commits waited, and a new use waited {answers['use'][1]:.1f} s")
+            print(f"PASS while commits waited, device checks without a record and a workload's readiness took at most "
+                  f"{max(quick) * 1000:.0f} ms, and a new use and a sign-in waited {answers['use'][1]:.1f} s")
 
             # 160 open connections ask without a pause, 96 for a session and 64 again for the open transfer of a device
             # that no longer exists. Every look at a key takes 20 ms more.
