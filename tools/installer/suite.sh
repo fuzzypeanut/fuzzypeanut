@@ -996,7 +996,7 @@ reconcile_connected() {
         if answer=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 >/dev/null); then return 0; fi
         # Kubernetes gives the Pods of a removed workload 30 seconds to end.
         [[ "$answer" != *ADAPTER_WORKLOAD_DELETING* ]] || limit=15
-        [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED|WORKLOAD_DELETING) ]] &&
+        [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED|CLEANUP_FAILED|WORKLOAD_DELETING) ]] &&
             (( attempt < limit )) || break
         sleep 3
     done
