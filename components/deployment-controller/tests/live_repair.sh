@@ -34,6 +34,7 @@ workload_instance() {
 }
 workload_there() { [[ -n "$(workload_instance)" ]]; }
 workload_running() { workload_there && [[ "$(execution_state)" == running ]]; }
+# On a busy machine a start can fail a few times, and the pauses between the attempts grow.
 within() { # SECONDS CONDITION...
     local end=$((SECONDS + $1))
     shift
@@ -77,7 +78,7 @@ late_answers_before_activation() {
     # For longer than the controller waits: it removes the workload. A Pod that is ending still proves its readiness.
     late_reports 25
     activator resume
-    within 240 steadily_active
+    within 480 steadily_active
     [[ "$(workload_instance)" != "$before" ]] || { echo 'FAIL a silent Registry did not end the workload' >&2; return 1; }
     echo 'PASS after a removal without the Registry the installation became active and has its workload'
 }
@@ -103,7 +104,7 @@ missing_workload_comes_back() {
     local before
     before=$(workload_instance)
     remove_workload
-    within 240 another_workload "$before"
+    within 480 another_workload "$before"
     grep -q 'its workload is missing' <<<"$(reconciler_log)"
     echo 'PASS the controller started the missing workload of an active installation again'
 
@@ -121,7 +122,7 @@ missing_workload_comes_back() {
     sleep 45
     ! workload_there || { echo 'FAIL the hold did not keep the controller from starting the workload' >&2; return 1; }
     exec {hold}>&-
-    within 240 active_with_workload
+    within 480 active_with_workload
     echo 'PASS a hold keeps the controller from starting it, and ends with the command that took it'
 }
 

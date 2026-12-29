@@ -39,7 +39,7 @@ Catalog mutations take the publisher-authority lock before any organization lock
 
 ### Private controller transport
 
-The serving Registry keeps its four database connections open and runs the reads that a Shell waits for on each of them every 30 seconds, for an organization that does not exist. PostgreSQL then has their plans ready. Planning them takes about 0.3 seconds on each new connection, and more than the limit of a request on a small busy host. When PostgreSQL does not answer them within 15 seconds, the Registry closes that connection and opens another one.
+The serving Registry keeps its four database connections open and runs the reads that a Shell waits for on each of them every 30 seconds, for an organization that does not exist. PostgreSQL then has their plans ready. Planning them takes about 0.3 seconds on each new connection, and more than the limit of a request on a small busy host. When PostgreSQL does not answer them within 15 seconds, the Registry closes that connection and opens another one. In `pg_stat_activity` such a connection has the application name `serving reads planned` from the first time on. Its latest statement is always `BEGIN; ROLLBACK`: the pool sends that when a connection comes back, to end a transaction that a cancelled request left open.
 
 The Registry reads its database credential only when it starts. After a change of the password, restart it. A connection lives for up to 30 minutes, so without a restart the Registry fails only when it opens the next one.
 
