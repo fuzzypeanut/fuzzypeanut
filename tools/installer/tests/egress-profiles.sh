@@ -37,12 +37,15 @@ done
 kubectl create namespace fp-workloads >/dev/null
 kubectl label namespace fp-workloads fuzzypeanut.io/connected-workloads=true >/dev/null
 kubectl apply -f - <components/deployment-controller/kubernetes/connected-admission.yaml >/dev/null
-# A new admission policy takes effect a moment after it is stored.
+# A new admission policy takes effect a moment after it is stored. Only its own message counts: another failure of the
+# request, such as one without any text while the policy is loaded, says nothing about the policy.
+refused=
 for ((attempt = 0; attempt < 60; attempt++)); do
-    if ! kubectl apply --dry-run=server -f - <"$work/refused.yaml" >/dev/null 2>"$work/refused.err"; then break; fi
+    if ! kubectl apply --dry-run=server -f - <"$work/refused.yaml" >/dev/null 2>"$work/refused.err" &&
+        grep -q 'An egress profile policy selects only its profile label' "$work/refused.err"; then refused=1; break; fi
     sleep 1
 done
-grep -q 'An egress profile policy selects only its profile label' "$work/refused.err" ||
+[[ -n "$refused" ]] ||
     { cat "$work/refused.err" >&2; echo 'the admission policy did not refuse a selector destination' >&2; exit 1; }
 kubectl apply --dry-run=server -f - <"$work/profiles.yaml"
 echo 'PASS the admission policy accepts every egress profile the chart renders and refuses a selector destination'
