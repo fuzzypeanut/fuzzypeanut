@@ -287,6 +287,7 @@ struct App {
     streams: Streams,
     uploads: Streams,
     answers: Streams,
+    exports: Streams,
     pace: Pace,
     local_auth: Option<Peer>,
     local_provider_id: Option<String>,
@@ -400,7 +401,8 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: PACE })
+            workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
+            exports: Streams::new(EXPORTS), pace: PACE })
     }
 }
 
@@ -666,6 +668,10 @@ const UPLOADS: Limits = Limits { all: 24, organization: 16, account: 6, device: 
 /// Answers of applications that are open or awaited. A slow download holds one as long as the client takes data.
 const ANSWERS: Limits = Limits { all: 128, organization: 96, account: 32, device: 0 };
 
+/// Audit exports. The Gateway holds each of them whole, up to AUDIT_EXPORT_LIMIT, until the browser has taken it. An
+/// administrator has one at a time.
+const EXPORTS: Limits = Limits { all: 4, organization: 4, account: 1, device: 0 };
+
 impl Limits {
     fn of(&self, share: &Share) -> usize {
         match share {
@@ -711,11 +717,12 @@ impl Streams {
     }
 }
 
-/// What an open transfer still depends on. Both kinds are checked again every CHECK_INTERVAL until it ends.
+/// What an open transfer still depends on. Every kind is checked again every CHECK_INTERVAL until it ends.
 enum Authority {
     Session(Access),
     /// A connected device's credential and the route it was admitted to.
     Device(carddav::Admission),
+    Audit(browser::AuditReader),
     #[cfg(test)]
     Fixture(Arc<std::sync::atomic::AtomicBool>),
     /// Reads the authority at once and answers after the current delay in milliseconds.
@@ -728,6 +735,7 @@ impl Authority {
         match self {
             Self::Session(access) => access.check(binding).await,
             Self::Device(admission) => admission.check(binding).await,
+            Self::Audit(reader) => reader.check().await,
             #[cfg(test)]
             Self::Fixture(valid) => if valid.load(std::sync::atomic::Ordering::Acquire) {
                 Ok((String::new(), Confirmation::new(Instant::now())))

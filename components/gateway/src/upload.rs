@@ -102,7 +102,11 @@ mod tests {
         proofs: AtomicU64,
         /// Requests that reached the application.
         served: AtomicU64,
+        /// Audit has as many exports as it allows.
+        full: AtomicBool,
     }
+
+    const EXPORT: usize = 8 * 1024 * 1024;
 
     fn handle(seed: u8) -> String { URL_SAFE_NO_PAD.encode([seed; 32]) }
 
@@ -120,7 +124,7 @@ mod tests {
 
     async fn services(world: Arc<World>) -> SocketAddr {
         let (delegating, looking, admitting) = (world.clone(), world.clone(), world.clone());
-        let (checking, serving) = (world.clone(), world);
+        let (checking, exporting, serving) = (world.clone(), world.clone(), world);
         let router = Router::new()
             .route("/internal/v1/registry/routes/resolve", post(|| async { Json(binding()) }))
             .route("/internal/v1/identity/delegations", post(move |Json(input): Json<Value>| async move {
@@ -156,6 +160,11 @@ mod tests {
                 Json(json!({"decision":if checking.withdrawn.load(Ordering::Acquire) { "deny" } else { "allow" }}))
             }))
             .route("/.well-known/fp/readiness", post(|| async { Json(json!({"proof":"ready"})) }))
+            .route("/api/v1/audit/records/export", axum::routing::get(move || async move {
+                exporting.served.fetch_add(1, Ordering::AcqRel);
+                if exporting.full.load(Ordering::Acquire) { return StatusCode::TOO_MANY_REQUESTS.into_response(); }
+                vec![b'\n'; EXPORT].into_response()
+            }))
             .route("/internal/v1/identity/workloads/readiness-proof", post(|Json(input): Json<Value>| async { Json(input) }))
             // The application answers with what it received, and the number of the proof it came with.
             .fallback(move |request: Request| async move {
@@ -182,7 +191,8 @@ mod tests {
             identity: peer(), authorization: peer(), registry_key: signer(), identity_key: signer(),
             workloads: BTreeMap::from([(text("workloadIdentity"), Arc::new(workload))]), dynamic: None,
             places: places::Places::new(),
-            streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: TEST, local_auth: None, local_provider_id: None,
+            streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
+            exports: Streams::new(EXPORTS), pace: TEST, local_auth: None, local_provider_id: None,
             federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
             federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
             session_revocation_key: Some(signer()), membership_key: None, account_administration_key: None, local_enrollment: false,
@@ -429,6 +439,71 @@ mod tests {
         assert_eq!(answer(&app, 0, Body::from("small")).await, (StatusCode::OK, json!({"size":5,"proof":1})));
         assert_eq!(answer(&app, 0, parts(1, REQUEST_LIMIT, Duration::ZERO, false)).await.0, StatusCode::OK);
         assert_eq!(answer(&app, 0, parts(1, REQUEST_LIMIT + 1, Duration::ZERO, false)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    async fn administration(count: u8) -> (Arc<World>, Arc<App>) {
+        let (world, _) = members(count).await;
+        let mut app = app(world.clone()).await;
+        app.administration_only = true;
+        app.audit = Some((Peer { origin: app.registry.origin.clone(), client: app.registry.client.clone() }, signer()));
+        (world, Arc::new(app))
+    }
+
+    async fn export(app: &Arc<App>, seed: u8) -> Response {
+        let request = Request::builder().uri("/api/v1/admin/audit/export").header("x-fp-organization", "one")
+            .header("cookie", format!("__Host-fp_session={}", handle(seed))).body(Body::empty()).unwrap();
+        let page = axum::extract::Query::try_from_uri(request.uri()).unwrap();
+        crate::browser::export_audit(State(app.clone()), page, request).await.into_response()
+    }
+
+    async fn refused(response: Response) {
+        assert_eq!(response.status(), UNAVAILABLE);
+        assert_eq!(to_bytes(response.into_body(), 100).await.unwrap(), r#"{"code":"EXPORT_LIMIT"}"#);
+    }
+
+    #[tokio::test]
+    async fn an_export_keeps_its_place_until_the_browser_has_everything() {
+        let (world, app) = administration(6).await;
+        let free = || app.exports.all.available_permits();
+        let first = export(&app, 0).await;
+        assert_eq!((first.status(), free()), (StatusCode::OK, EXPORTS.all - 1));
+        // The same administrator has to finish it first. Audit is not asked.
+        refused(export(&app, 0).await).await;
+        assert_eq!(world.served.load(Ordering::Acquire), 1);
+        let mut others = Vec::new();
+        for seed in 1..EXPORTS.all as u8 { others.push(export(&app, seed).await); }
+        assert_eq!(free(), 0);
+        refused(export(&app, 4).await).await;
+        assert_eq!(world.served.load(Ordering::Acquire), EXPORTS.all as u64);
+        assert_eq!(to_bytes(first.into_body(), EXPORT).await.unwrap().len(), EXPORT);
+        tokio::time::sleep(TICK).await;
+        assert_eq!(free(), 1);
+        // A browser that goes away frees its place too, and Audit's own limit reads the same.
+        others.pop();
+        tokio::time::sleep(TICK).await;
+        assert_eq!(free(), 2);
+        world.full.store(true, Ordering::Release);
+        refused(export(&app, 0).await).await;
+        assert_eq!(free(), 2);
+        // An administrator who may no longer read does not get the rest.
+        world.withdrawn.store(true, Ordering::Release);
+        tokio::time::sleep(CHECK_INTERVAL * 3 / 2).await;
+        assert_eq!(free(), EXPORTS.all);
+        assert!(to_bytes(others.pop().unwrap().into_body(), EXPORT).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_export_that_the_browser_stops_reading_ends_and_frees_its_place() {
+        let (_, app) = administration(1).await;
+        let start = Instant::now();
+        let mut body = export(&app, 0).await.into_body().into_data_stream();
+        assert!(futures_util::StreamExt::next(&mut body).await.unwrap().is_ok());
+        tokio::time::sleep(IDLE_LIMIT - Duration::from_secs(1) - start.elapsed()).await;
+        assert_eq!(app.exports.all.available_permits(), EXPORTS.all - 1);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(app.exports.all.available_permits(), EXPORTS.all);
+        assert!(futures_util::StreamExt::next(&mut body).await.unwrap().is_err());
+        assert_eq!(export(&app, 0).await.status(), StatusCode::OK);
     }
 
     #[test]

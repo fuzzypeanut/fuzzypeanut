@@ -2702,6 +2702,9 @@ try {
     assert.ok(lines.length >= 1 && lines.every(line => line.organizationId === 'org-household' && line.action === 'fixture.verified'))
     await page.getByText('Export complete.').waitFor()
     assert.equal(await page.getByRole('button',{name:'Continue export'}).count(), 0)
+    await page.route('**/api/v1/admin/audit/export*', route => route.fulfill({status:503, json:{code:'EXPORT_LIMIT'}}), {times:1})
+    await page.getByRole('button',{name:'Export records'}).click()
+    await page.getByText('Another export is still running. Wait until it has finished, then try again.').waitFor()
     const exported = await page.evaluate(async () => {
       const response = await fetch('/api/v1/admin/audit/export?action=fixture.verified', {headers:{'X-FP-Organization':'org-household'}})
       return {status:response.status, type:response.headers.get('content-type'), disposition:response.headers.get('content-disposition'),

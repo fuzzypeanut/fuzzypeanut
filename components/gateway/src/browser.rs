@@ -1,6 +1,7 @@
 pub(crate) mod settings;
 use crate::upload::Upload;
-use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
+use super::{App, Authority, CHECK_TIMEOUT, Confirmation, DENIED, INVALID, REQUEST_LIMIT, Result, Transfer, UNAVAILABLE, session,
+    unique_header};
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
 use serde_json::json;
@@ -1108,21 +1109,42 @@ impl AuditPage {
     }
 }
 
-/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors.
-async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::header::HeaderMap, Vec<u8>)> {
+/// The session behind an open export. Its permission is checked until the browser has the whole export.
+pub(super) struct AuditReader { app: Arc<App>, handle: String, organization: String, actor: String }
+
+impl AuditReader {
+    pub(super) async fn check(&self) -> Result<(String, Confirmation)> {
+        let started = tokio::time::Instant::now();
+        let actor = timeout(CHECK_TIMEOUT, audit_actor(&self.app, &self.handle, &self.organization)).await.map_err(|_| UNAVAILABLE)??;
+        if actor != self.actor { return Err(DENIED); }
+        Ok((String::new(), Confirmation::new(started)))
+    }
+}
+
+/// Too many exports are open. The page tells this apart from a failure.
+fn export_limit() -> Response {
+    (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store")], axum::Json(json!({"code":"EXPORT_LIMIT"}))).into_response()
+}
+
+/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors, and so does its limit
+/// on exports.
+async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::Response, Vec<u8>)> {
     let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
     match response.status().as_u16() {
         200 => {}
         400 => return Err(INVALID),
         401 | 403 | 404 | 409 => return Err(DENIED),
+        429 => return Err(StatusCode::TOO_MANY_REQUESTS),
         _ => return Err(UNAVAILABLE),
     }
-    let mut body = Vec::new();
+    let size = response.content_length().unwrap_or(0);
+    if size > limit as u64 { return Err(UNAVAILABLE); }
+    let mut body = Vec::with_capacity(size as usize);
     while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
         if body.len() + chunk.len() > limit { return Err(UNAVAILABLE); }
         body.extend_from_slice(&chunk);
     }
-    Ok((response.headers().clone(), body))
+    Ok((response, body))
 }
 
 pub async fn audit_access(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -1157,7 +1179,8 @@ pub async fn read_audit(State(app): State<Arc<App>>, axum::extract::Query(page):
 }
 
 /// Scoped JSON Lines download on the administrative origin only. Authorization is checked before and after
-/// the upstream read, and the record cursor to resume from is relayed when Audit capped the export.
+/// the upstream read and until the browser has everything, and the record cursor to resume from is relayed when Audit
+/// capped the export. An export keeps its place until then, and ends when the browser takes nothing for IDLE_LIMIT.
 pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page): axum::extract::Query<AuditPage>,
     request: Request) -> Result<Response>
 {
@@ -1174,23 +1197,31 @@ pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page
     let query = page.query(organization)?;
     timeout(AUDIT_EXPORT_TIMEOUT, async {
         let actor = audit_actor(&app, &handle, organization).await?;
+        let account = Uuid::parse_str(&actor).map_err(|_| UNAVAILABLE)?;
+        let Ok(slots) = app.exports.open(None, account, organization) else { return Ok(export_limit()) };
         let proof = signer.proof("fp.audit", "audit:read",
             json!({"jti":Uuid::new_v4().to_string(),"sub":actor,"organization_id":organization}))?;
         let upstream = peer.client.get(peer.url("/api/v1/audit/records/export", None)).bearer_auth(proof).query(&query);
-        let (headers, body) = audit_reply(upstream, AUDIT_EXPORT_LIMIT).await?;
-        let next = match headers.get("fp-audit-next-sequence") {
+        let (upstream, body) = match audit_reply(upstream, AUDIT_EXPORT_LIMIT).await {
+            Err(StatusCode::TOO_MANY_REQUESTS) => return Ok(export_limit()),
+            reply => reply?,
+        };
+        let next = match upstream.headers().get("fp-audit-next-sequence") {
             None => None,
             Some(value) => Some(value.to_str().ok().and_then(|text| text.parse::<u64>().ok())
                 .filter(|sequence| *sequence <= 9_007_199_254_740_991).ok_or(UNAVAILABLE)?),
         };
-        if audit_actor(&app, &handle, organization).await? != actor { return Err(DENIED); }
+        let reader = AuditReader { app: app.clone(), handle, organization: organization.to_owned(), actor };
+        let (_, confirmed) = reader.check().await?;
         let mut reply = Response::builder()
             .header(header::CONTENT_TYPE, "application/x-ndjson")
             .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"audit-{organization}.jsonl\""))
             .header(header::CACHE_CONTROL, "no-store")
             .header("x-content-type-options", "nosniff");
         if let Some(sequence) = next { reply = reply.header("fp-audit-next-sequence", sequence); }
-        reply.body(Body::from(body)).map_err(|_| UNAVAILABLE)
+        // The upstream reply has ended; what is left of the export is in BODY.
+        reply.body(super::stream_body(Transfer { authority: Authority::Audit(reader), binding: serde_json::Value::Null, upstream,
+            confirmed, buffered: body.into(), refusal: super::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE)
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
