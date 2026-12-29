@@ -69,7 +69,9 @@ cleanup() {
           docker exec "$node" kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].lastState}{"\n"}'
           docker exec "$node" kubectl -n fuzzypeanut-system logs postgres-0 --previous --tail 30
           docker exec "$node" sh -c 'for pod in $(kubectl -n fuzzypeanut-system get pods -o name); do
-              echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 60 --all-containers; done'
+              echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 60 --all-containers; done
+              for pod in $(kubectl -n fp-workloads get pods -o name); do
+              echo "== $pod"; kubectl -n fp-workloads logs "$pod" --tail 60 --all-containers; done'
         } >"$evidence/diagnostics.txt" 2>&1 || true
     fi
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
@@ -242,8 +244,11 @@ pass 'every replica denied the withdrawn permission within five seconds of its c
 cp "$work/with-download.json" "$work/observer/replicas.json"
 head -c 201326592 /dev/zero >"$work/observer/download.bin"
 device=$(jq -r '"\(.device.username):\(.device.password)"' "$work/observer/replicas.json")
-curl -sf --cacert "$FP_HOME/runtime/operator/ca.crt" --resolve "fp-app.localhost:$app_port:127.0.0.1" -K - \
-    -T "$work/observer/download.bin" "https://fp-app.localhost:$app_port/dav/webdav/replica-download.bin" <<<"user = \"$device\""
+uploaded=$(curl -sS -o "$work/upload-answer.txt" -w '%{http_code} after %{time_total} s and %{size_upload} bytes' \
+    --cacert "$FP_HOME/runtime/operator/ca.crt" --resolve "fp-app.localhost:$app_port:127.0.0.1" -K - \
+    -T "$work/observer/download.bin" "https://fp-app.localhost:$app_port/dav/webdav/replica-download.bin" <<<"user = \"$device\"") ||
+    uploaded="no answer: $uploaded"
+[[ "$uploaded" == 201* ]] || fail "the upload of the file for the open downloads: $uploaded: $(head -c 500 "$work/upload-answer.txt")"
 rm "$work/observer/download.bin"
 jq --arg actor "$actor" '.members[$actor].scopes.deny += ["org.fuzzypeanut.files.workspace"]' "$work/policy.json" >"$work/withdrawn.json"
 observe_start watch /state/samples.json
