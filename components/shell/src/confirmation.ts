@@ -1,0 +1,190 @@
+import {ApiError} from '../../sdk-typescript/src/transport.ts'
+
+/**
+ * How long a "yes" counts, from the START of its question. The answer was found after that moment, so a withdrawal that
+ * was committed later shows within this time. It leaves half a second of the five that docs/security.md promises.
+ */
+export const confirmedFor = 4500
+/** A question without an answer gets one more beside it after this time, and one that failed is repeated after it. */
+export const askAgainAfter = 1000
+/** The first question of a page, before anything is shown, has this long. */
+export const firstLimit = 1800
+/** Past the deadline by more than this, the page did not run: the computer slept, or the browser held a hidden page. */
+export const asleepAfter = 500
+/** The clock is looked at this often, because timers stand still while a computer sleeps. */
+const tick = 500
+
+/**
+ * A clock that only goes forward and also counts the time in which the computer slept. Browsers differ in whether
+ * performance.now() does.
+ */
+export function wakingClock(steady = () => performance.now(), wall = () => Date.now()): () => number {
+  let last = steady(), date = wall(), total = 0
+  return () => {
+    const now = steady(), today = wall()
+    const passed = now - last, slept = today - date
+    total += slept > passed + 100 ? slept : passed
+    last = now
+    date = today
+    return total
+  }
+}
+
+/** Whether a failed question got no answer. Everything else is an answer, an unreadable one included. */
+export function unanswered(failure: unknown): boolean {
+  if (failure instanceof ApiError) return failure.status >= 500
+  return failure instanceof TypeError ||
+    failure instanceof DOMException && ['TimeoutError', 'AbortError', 'NetworkError'].includes(failure.name)
+}
+
+export interface Rules<T> {
+  ask: (signal: AbortSignal) => Promise<T>
+  /** What an answer means. "unknown" counts like no answer. */
+  judge: (value: T) => 'yes' | 'no' | 'unknown'
+  /** The pause between the start of an answered question and the next one. */
+  interval: () => number
+  yes: (value: T) => void
+  /** Refused, never confirmed, or not confirmed in time. The caller withdraws what the question stood for, at once. */
+  lost: (failure: unknown) => void
+  /** Takes the page out of sight, and returns what brings it back. Used only after a sleep. */
+  putAway: () => () => void
+  now?: () => number
+}
+
+interface Question { start: number; end: AbortController }
+
+/**
+ * Asks again and again whether something may stay open, with one deadline: `confirmedFor` after the start of the last
+ * question that was answered with yes. A refusal acts at once. No answer waits for the deadline, while at most two
+ * questions are open.
+ */
+export class Confirmation<T> {
+  readonly #rules: Rules<T>
+  readonly #now: () => number
+  #open: Question[] = []
+  /** The start of the last question that was answered with yes. */
+  #confirmed: number | undefined
+  #next: number
+  /** The server refused for want of a place: until it has answered again, no question goes out beside another. */
+  #full = false
+  /** Not before this time, as such a server demanded. */
+  #hold = 0
+  #away: {since: number; back: () => void} | undefined
+  #timer: ReturnType<typeof setTimeout> | undefined
+  #stopped = false
+
+  constructor(rules: Rules<T>) {
+    this.#rules = rules
+    this.#now = rules.now ?? wakingClock()
+    this.#next = this.#now()
+  }
+
+  /** Does what is due now. Also called when the page is shown again. */
+  run = (): void => {
+    if (this.#stopped) return
+    clearTimeout(this.#timer)
+    const now = this.#now()
+    if (this.#overdue(now)) return
+    if (now >= this.#next && this.#room()) this.#ask(now)
+    this.#timer = setTimeout(this.run, Math.max(0, Math.min(tick, this.#due() - now)))
+  }
+
+  /** Whether the time was up and the page lost. After a sleep the page is only put out of sight. */
+  #overdue(now: number): boolean {
+    if (this.#away) {
+      if (now < this.#away.since + confirmedFor) return false
+    } else if (this.#confirmed !== undefined && now >= this.#confirmed + confirmedFor) {
+      if (now >= this.#confirmed + confirmedFor + asleepAfter) {
+        // Nobody asked in time. Out of sight first, then ask: what was open may have been withdrawn long ago.
+        this.#drop()
+        this.#away = {since: now, back: this.#rules.putAway()}
+        this.#next = now
+        return false
+      }
+    } else if (this.#confirmed !== undefined || !this.#open.length || now < this.#open[0].start + firstLimit) return false
+    this.#lose(timedOut())
+    return true
+  }
+
+  stop(): void {
+    this.#stopped = true
+    clearTimeout(this.#timer)
+    this.#drop()
+    this.#return()
+  }
+
+  #room(): boolean { return this.#open.length < (this.#confirmed === undefined || this.#full ? 1 : 2) }
+
+  #due(): number {
+    const due = [Infinity]
+    if (this.#away) due.push(this.#away.since + confirmedFor)
+    else if (this.#confirmed !== undefined) due.push(this.#confirmed + confirmedFor)
+    else if (this.#open.length) due.push(this.#open[0].start + firstLimit)
+    if (this.#room()) due.push(this.#next)
+    return Math.min(...due)
+  }
+
+  #ask(now: number): void {
+    const question = {start: now, end: new AbortController()}
+    this.#open.push(question)
+    this.#next = now + askAgainAfter
+    this.#rules.ask(question.end.signal).then(value => this.#answered(question, {value}), failure => this.#answered(question, {failure}))
+  }
+
+  #answered(question: Question, result: {value: T} | {failure: unknown}): void {
+    // First what the time demands: after a sleep an old answer can come before any timer.
+    const now = this.#now()
+    if (this.#stopped || this.#overdue(now)) return
+    if (!this.#open.includes(question)) return this.run()
+    let verdict: 'yes' | 'no' | 'unknown'
+    if ('value' in result) verdict = this.#rules.judge(result.value)
+    else verdict = unanswered(result.failure) ? 'unknown' : 'no'
+    // Before the first yes nothing is open that could wait for a better answer.
+    if (verdict === 'no' || verdict === 'unknown' && this.#confirmed === undefined) {
+      return this.#lose('failure' in result ? result.failure : undefined)
+    }
+    if (verdict === 'yes' && now < question.start + confirmedFor && 'value' in result) {
+      this.#confirmed = question.start
+      // An older question can only bring an older answer. A younger one goes on: it is the next question already.
+      for (const other of this.#open) if (other.start < question.start) other.end.abort()
+      this.#open = this.#open.filter(other => other.start > question.start)
+      const newest = this.#open.at(-1)?.start ?? question.start
+      this.#full = false
+      this.#next = Math.max(this.#hold, now + (this.#open.length ? 0 : askAgainAfter), newest + this.#rules.interval())
+      this.#rules.yes(result.value)
+      this.#return()
+    } else {
+      this.#open = this.#open.filter(other => other !== question)
+      const pause = 'failure' in result && result.failure instanceof ApiError ? result.failure.retryAfter : undefined
+      if (pause !== undefined) {
+        this.#full = true
+        this.#hold = now + pause * 1000
+      }
+      this.#next = Math.max(this.#next, this.#hold, now + askAgainAfter)
+    }
+    this.run()
+  }
+
+  #lose(failure: unknown): void {
+    this.#drop()
+    this.#confirmed = undefined
+    this.#next = this.#now() + this.#rules.interval()
+    this.#rules.lost(failure)
+    this.#return()
+    this.run()
+  }
+
+  #drop(): void {
+    const open = this.#open
+    this.#open = []
+    for (const question of open) question.end.abort()
+  }
+
+  #return(): void {
+    const away = this.#away
+    this.#away = undefined
+    away?.back()
+  }
+}
+
+const timedOut = () => new DOMException('No answer in time', 'TimeoutError')

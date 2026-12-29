@@ -1,0 +1,5 @@
+/* For away.ts. content-visibility also hides shadow roots, frames, open dialogs and elements whose own style makes them
+   visible. */
+html[data-fp-away] body > *:not(.fp-away) { content-visibility: hidden !important; }
+html[data-fp-away] body *:not(.fp-away) { visibility: hidden !important; }
+.fp-away { position: fixed; inset: 0; padding: 1rem; background: var(--canvas, Canvas); color: var(--text, CanvasText); }

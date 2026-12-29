@@ -57,7 +57,9 @@
   import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
-  import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
+  import {judgeCatalog} from './catalog-refresh'
+  import {Confirmation} from './confirmation'
+  import {putAway} from './away'
   import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
   import {importApplication} from './application-module'
   import {reloadWhenClosed} from './reload'
@@ -308,6 +310,17 @@
   // Random, so that pages which were opened or reloaded together do not keep asking in the same moment. Never more than
   // two seconds: a withdrawal has to show in time.
   const refreshInterval = () => 1500 + Math.random() * 500
+  /** Starts QUESTION outside of the running effect, so that nothing it reads starts the effect again. */
+  function keepAsking(question: {run: () => void; stop: () => void}) {
+    // A page that comes back into sight asks before a timer would.
+    const seen = ['visibilitychange', 'pageshow', 'focus', 'online']
+    for (const name of seen) window.addEventListener(name, question.run)
+    untrack(question.run)
+    return () => {
+      for (const name of seen) window.removeEventListener(name, question.run)
+      question.stop()
+    }
+  }
   function refreshSignal(parent: AbortSignal) {
     return AbortSignal.any([parent, AbortSignal.timeout(1800)])
   }
@@ -456,13 +469,9 @@
   })
   $effect(() => {
     if (!session) return
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
-    async function refreshMembership() {
-      try {
-        const {organizations: allowed, organizationLabels: labels, multipleOrganizations} =
-          await retryTransportOnce(signal => discovery.organizations(signal), refreshSignal(controller.signal))
-        if (controller.signal.aborted) return
+    const question = new Confirmation({
+      ask: signal => discovery.organizations(signal), judge: () => 'yes', interval: refreshInterval, putAway,
+      yes: ({organizations: allowed, organizationLabels: labels, multipleOrganizations}) => {
         organizations = allowed
         organizationLabels = labels ?? {}
         // A single visible membership does not establish a single-organization installation.
@@ -476,8 +485,8 @@
           changeOrganization(allowed.includes(preferred) ? preferred : allowed[0] ?? '')
         }
         membershipStatus = 'ready'
-      } catch (failure) {
-        if (controller.signal.aborted) return
+      },
+      lost: failure => {
         organizations = []
         organizationLabels = {}
         singleOrganization = false
@@ -485,11 +494,9 @@
         if (failure instanceof ApiError && failure.status === 401) session = undefined
         membershipStatus = 'unavailable'
       }
-      if (!controller.signal.aborted) timer = setTimeout(refreshMembership, refreshInterval())
-    }
+    })
     membershipStatus = 'loading'
-    void refreshMembership()
-    return () => { controller.abort(); clearTimeout(timer) }
+    return keepAsking(question)
   })
 
   $effect(() => {
@@ -499,28 +506,24 @@
     catalogOrganization = ''
     catalogStatus = 'loading'
     if (!session || !selected || administration) return
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
-    async function refreshApplications() {
-      const refresh = await refreshCatalog(signal => discovery.applications(selected, signal),
-        refreshSignal(controller.signal), loaded)
-      if (controller.signal.aborted) return
-      if (refresh.status === 'ready') {
-        catalog = refresh.catalog.applications
-        actionCatalog = catalogActions(refresh.catalog)
+    const question = new Confirmation({
+      ask: signal => discovery.applications(selected, signal, [...loaded.keys()].reverse()),
+      judge: answer => judgeCatalog(answer, loaded), interval: refreshInterval, putAway,
+      yes: answer => {
+        catalog = answer.applications
+        actionCatalog = catalogActions(answer)
         catalogOrganization = selected
         catalogStatus = 'ready'
-      } else {
+      },
+      lost: failure => {
         catalog = []
         actionCatalog = noActions
-        if (refresh.status === 'reload') { reloadPage(); return }
-        if (refresh.failure instanceof ApiError && refresh.failure.status === 401) session = undefined
+        if (loaded.size) { question.stop(); reloadPage(); return }
+        if (failure instanceof ApiError && failure.status === 401) session = undefined
         catalogStatus = 'unavailable'
       }
-      if (!controller.signal.aborted) timer = setTimeout(refreshApplications, refreshInterval())
-    }
-    void refreshApplications()
-    return () => { controller.abort(); clearTimeout(timer) }
+    })
+    return keepAsking(question)
   })
 
   $effect(() => {
