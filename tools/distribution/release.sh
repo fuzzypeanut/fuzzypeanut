@@ -29,7 +29,7 @@
 #   promote DESTINATION RECORD DEVELOPMENT STABLE OUT
 #       Make a stable release from a development release of DESTINATION without rebuilding anything (PRD 0095 R-8).
 #       RECORD, docs/releases/X.Y.Z.json, names both, and every gate must have passed in it (release-gates.py). Verify the
-#       candidate against DEVELOPMENT, refuse one older than 30 days, scan its images again (FP_TRIVY_IMAGE), then sign
+#       candidate against DEVELOPMENT, refuse one older than 30 days, scan its images again (scanner.sh), then sign
 #       the same images, frontends and installer files with the keys of the release description STABLE and stage them as
 #       stage does. `publish` then publishes OUT. These checks come before a key is read; with FP_CHECK_ONLY=1 the
 #       command ends after them. Only the comparison with the last stable release needs the new packages.
@@ -68,6 +68,8 @@ mounts=(-v "$repo:$repo:ro")
 source tools/installer/components.sh
 # shellcheck source=tools/distribution/oci.sh
 source tools/distribution/oci.sh
+# shellcheck source=tools/distribution/mail-gate.sh
+source tools/distribution/mail-gate.sh
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -101,8 +103,8 @@ verify_file() {
         "-sigfile", sys.argv[2] + ".sig", "-in", sys.argv[2]], check=True, stdout=subprocess.DEVNULL)' "$1" "$2" ||
         fail "$2: the signature does not verify with the committed publisher key"
 }
-# load_keys [index|stable]: the keys in FP_RELEASE_KEYS, or with `index` only the index key.
-load_keys() {
+# check_keys [index|stable]: that this release may be made and that its keys are there. Reads no key.
+check_keys() {
     local expected=development
     [[ "${1:-}" != stable ]] || expected=stable
     keys=$(realpath "${FP_RELEASE_KEYS:?Set FP_RELEASE_KEYS to the private key directory}")
@@ -110,6 +112,10 @@ load_keys() {
     [[ "${1:-}" == index || "$(jq -er .channel "$official")" == "$expected" ]] ||
         fail "This command makes only $expected releases; the release description names another channel"
     [[ -f "$keys/index/index.key" && ( "${1:-}" == index || -f "$keys/publisher/publisher.key" ) ]] || fail 'FP_RELEASE_KEYS lacks a key'
+}
+# load_keys [index|stable]: the keys in FP_RELEASE_KEYS, or with `index` only the index key.
+load_keys() {
+    check_keys "$@"
     mounts+=(-v "$keys:$keys:ro")
     # Refuses the committed placeholders and any key whose public part differs from the committed one (R-4, R-5).
     if [[ "${1:-}" == index ]]; then
@@ -291,6 +297,15 @@ stage() {
     out=$(realpath "$4")
     [[ ! -e "$out/site" ]] || fail "$out already holds a release"
     mounts+=(-v "$artifacts:$artifacts:ro" -v "$official:$official:ro" -v "$out:$out")
+    check_keys
+    # Before any key is read: no hosting engine for Mail that is not cleared.
+    say 'Checking Mail against its hosting engine gate'
+    (
+        gate=$(mktemp -d) || exit 1
+        trap 'rm -rf -- "$gate"' EXIT
+        mounts+=(-v "$gate:$gate:ro")
+        for arch in "${architectures[@]}"; do mail_engine_gate "$artifacts" "$arch" "$gate"; done
+    ) || exit 1
     load_keys
     local revision name arch tag digest app suite_version repository source_revision
     revision=$(git rev-parse HEAD)
@@ -697,6 +712,10 @@ promote() {
     local record candidate candidate_digest development name amd64 version index tag revision
     local -a receipts=() last=()
     local -A tags=()
+    # shellcheck source=tools/distribution/scanner.sh
+    source tools/distribution/scanner.sh
+    [[ "$1" == localhost:* || "$scanner" == "$trivy_image" ]] ||
+        fail "A promotion in $1 uses only the committed scanner (tools/distribution/scanner.sh), not $scanner"
     [[ -f "$2" ]] || fail "There is no gate record $2 (PRD 0095 R-14)"
     record=$(realpath "$2") development=$(realpath "$3") official=$(realpath "$4")
     mounts+=(-v "$record:$record:ro")
@@ -705,7 +724,6 @@ promote() {
     [[ "$release_arches" == amd64 ]] || fail 'A stable release supports only AMD64 (#246): set FP_RELEASE_ARCHITECTURES=amd64'
     [[ "$(jq -er .channel "$development") $(jq -er .channel "$official")" == 'development stable' ]] ||
         fail 'Name the development release description, then the stable one'
-    : "${FP_TRIVY_IMAGE:?Provide a reviewed digest-pinned Trivy scanner image}"
     published_trees "$1" "$5"
     [[ ! -e "$out/site" && ! -e "$out/candidate" ]] || fail "$out already holds a release"
 
@@ -768,6 +786,10 @@ promote() {
     rm "$out/scan.tar"
     if [[ "${FP_CHECK_ONLY:-0}" == 1 ]]; then
         say "$candidate can become $suite_version. Nothing was signed."
+        # What the owner sees before approving the signature.
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] ||
+            printf '%s\n' "\`$candidate\` can become \`$suite_version\`. Nothing was signed yet." '' \
+                "- Candidate's suite.json: \`$candidate_digest\`" "- Scanner: \`$scanner\`" >>"$GITHUB_STEP_SUMMARY"
         return 0
     fi
 

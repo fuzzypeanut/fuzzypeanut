@@ -10,6 +10,7 @@ jsonschema = { version = "=0.64.1", default-features = false }
 base64 = "=0.22.1"
 axum = "=0.8.8"
 axum-server = { version = "=0.8.0", features = ["tls-rustls-no-provider"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
 libc = "=0.2.191"
 jsonwebtoken = { version = "=10.3.0", default-features = false, features = ["use_pem", "rust_crypto"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

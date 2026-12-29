@@ -2,7 +2,9 @@ mod carddav;
 mod browser;
 mod capability;
 mod connection;
+mod held;
 mod places;
+mod readiness;
 mod sealed;
 mod upload;
 
@@ -303,11 +305,17 @@ struct App {
     streams: Streams,
     uploads: Streams,
     answers: Streams,
+    exports: Streams,
+    held: Streams,
+    pages: held::Pages,
+    modules: held::Modules,
+    readiness: readiness::Checks,
     pace: Pace,
     local_auth: Option<Peer>,
     local_provider_id: Option<String>,
     /// Configured OIDC adapters by provider ID, each with its approved authorization origin.
     federation: BTreeMap<String, (Peer, Url)>,
+    adapters: places::Adapters,
     federated_account_linking: bool,
     federated_account_migration: bool,
     federated_account_unlinking: bool,
@@ -328,6 +336,13 @@ struct App {
 
 impl App {
     fn load(config: Config) -> Result<Self> {
+        let pages = match env::var("FP_SHELL_DIST") {
+            Ok(root) => held::Pages::load(root.as_ref()).map_err(|error| {
+                eprintln!("Gateway cannot read the files of the Shell: {error}");
+                UNAVAILABLE
+            })?,
+            Err(_) => held::Pages::default(),
+        };
         let public_url = origin_url(&config.public_origin)?;
         let application_origin = if config.administration_only {
             let application = origin_url(config.application_origin.as_deref().ok_or(INVALID)?)?;
@@ -416,7 +431,9 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: PACE })
+            workloads, dynamic, places: places::Places::new(), adapters: places::Adapters::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
+            exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages, modules: held::Modules::default(),
+            readiness: readiness::Checks::default(), pace: PACE })
     }
 }
 
@@ -460,6 +477,22 @@ async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
 }
 
 async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
+    distinct_reply(request, limit).await.map_err(plain)
+}
+
+/// Identity's answer to a check. Its refusal for want of a place is BUSY, which a catalog check does not repeat.
+/// Every caller turns BUSY into UNAVAILABLE with `plain` before anything else sees it.
+async fn identity_reply(request: reqwest::RequestBuilder) -> Result<Value> {
+    distinct_reply(request, PROOF_REPLY_LIMIT).await
+}
+
+const BUSY: StatusCode = StatusCode::TOO_MANY_REQUESTS;
+
+fn plain(error: StatusCode) -> StatusCode {
+    if error == BUSY { UNAVAILABLE } else { error }
+}
+
+async fn distinct_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
     let (client, request) = request.build_split();
     let request = request.map_err(|_| UNAVAILABLE)?;
     let mut call = UpstreamCall::new(request.url());
@@ -468,6 +501,7 @@ async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> R
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
             401 | 403 | 404 | 409 => { call.answered = true; DENIED }
+            503 if response.headers().contains_key(header::RETRY_AFTER) => { call.failed("had no free place"); BUSY }
             status => call.failed(&format!("answered {status}")),
         });
     }
@@ -508,6 +542,15 @@ impl Drop for UpstreamCall {
     fn drop(&mut self) {
         if !self.answered && self.started.elapsed() >= Duration::from_secs(1) { self.failed("gave no answer"); }
     }
+}
+
+/// Everything that `checks` asks other services, within CHECK_TIMEOUT for all of it. Each call can be quick enough and
+/// all together too slow, and then no call has a line in the log.
+async fn within_limit<T>(checks: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(CHECK_TIMEOUT, checks).await.unwrap_or_else(|_| {
+        eprintln!("Gateway gave up a request: its checks together took longer than {} ms", CHECK_TIMEOUT.as_millis());
+        Err(UNAVAILABLE)
+    })
 }
 
 struct Access {
@@ -554,7 +597,8 @@ impl Access {
         Ok((dynamic.peer(identity, destination)?, identity.to_owned()))
     }
 
-    async fn authorize(&self, binding: &Value) -> Result<String> {
+    /// The delegated proof, and when the readiness check that it rests on began.
+    async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> {
         let identity = &self.app.identity;
         let route = &binding["route"];
         let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
@@ -562,13 +606,13 @@ impl Access {
         let action = route["permission"].as_str().ok_or(UNAVAILABLE)?;
         let delegate = self.app.identity_key.proof("fp.identity", "identity:delegate",
             json!({"jti":Uuid::new_v4().to_string()}))?;
-        let delegated = json_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
+        let delegated = identity_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
             .bearer_auth(delegate).json(&json!({"handle":self.handle, "organizationId":self.org,
                 "action":action,"resourceOwner":owner,"resourceType":"platform.route",
                 "resourceId":id,"capabilityVersion":"1.0.0"}))).await?;
         let delegated = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
-        self.check_delegation(binding,delegated).await?;
-        Ok(delegated.to_owned())
+        let ready = self.check_delegation(binding,delegated).await?;
+        Ok((delegated.to_owned(), ready))
     }
 
     fn route_check(&self, binding: &Value) -> Result<Value> {
@@ -581,50 +625,64 @@ impl Access {
                     "id":id,"capabilityVersion":"1.0.0"}}))
     }
 
-    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<()> {
+    /// Permission, then the workload's readiness, then the route again. Returns when the readiness check began.
+    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<Instant> {
         let authority = &self.app.authorization;
         let decision = json_reply(authority.client.post(authority.url("/api/v1/authorization/check", None))
             .bearer_auth(delegated).json(&self.route_check(binding)?)).await?;
         if decision["decision"] != "allow" {
             return Err(DENIED);
         }
-        self.ready(binding).await?;
+        let (workload, principal) = self.peer(binding)?;
+        let app = self.app.clone();
+        let subject = readiness::Subject::new(&principal, &workload);
+        let ready = self.app.readiness.ready(subject, move || async move { proven(&app, &workload, &principal).await }).await?;
         if self.route().await? != *binding {
             return Err(DENIED);
         }
-        Ok(())
+        Ok(ready)
     }
 
-    /// Whether the bound workload answers a new challenge with its own identity.
+    /// Whether the bound workload answers a new challenge with its own identity. This never uses a shared check.
     async fn ready(&self, binding: &Value) -> Result<()> {
         let (workload,principal) = self.peer(binding)?;
-        let identity = &self.app.identity;
-        let challenge = Uuid::new_v4().to_string();
-        let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
-            .json(&json!({"challenge":challenge}))).await?;
-        let proof = readiness["proof"].as_str().ok_or(UNAVAILABLE)?;
-        let ready = json_reply(identity.client.post(identity.url("/internal/v1/identity/workloads/readiness-proof", None))
-            .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;
-        if ready["workload"] != principal || ready["challenge"] != challenge {
-            return Err(UNAVAILABLE);
-        }
-        Ok(())
+        proven(&self.app, &workload, &principal).await.map_err(plain)
     }
 
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
+        self.distinct_check(binding).await.map_err(plain)
+    }
+
+    /// Like `check`, but BUSY when Identity had no free place. For `recheck`.
+    async fn distinct_check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
-        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?;
+        let checked = within_limit(self.authorize(binding)).await;
         match &checked {
-            Ok(proof) => self.app.places.note(&self.handle, account(proof)),
+            Ok((proof, _)) => self.app.places.note(&self.handle, account(proof)),
             Err(DENIED) => self.app.places.note(&self.handle, None),
             Err(_) => {}
         }
-        let proof = checked?;
-        Ok((proof, Confirmation::new(started)))
+        let (proof, ready) = checked?;
+        Ok((proof, Confirmation::new(started).resting_on(ready)))
     }
 }
 
-/// When the last successful check began, and when the next one is due.
+/// Whether WORKLOAD answers a new challenge with a proof of its own identity that Identity accepts.
+async fn proven(app: &App, workload: &Workload, principal: &str) -> Result<()> {
+    let identity = &app.identity;
+    let challenge = Uuid::new_v4().to_string();
+    let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
+        .json(&json!({"challenge":challenge}))).await?;
+    let proof = readiness["proof"].as_str().ok_or(UNAVAILABLE)?;
+    let ready = identity_reply(identity.client.post(identity.url("/internal/v1/identity/workloads/readiness-proof", None))
+        .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;
+    if ready["workload"] != principal || ready["challenge"] != challenge {
+        return Err(UNAVAILABLE);
+    }
+    Ok(())
+}
+
+/// When the last successful check, or the shared readiness check it rests on, began, and when the next one is due.
 #[derive(Clone, Copy)]
 struct Confirmation {
     since: Instant,
@@ -636,17 +694,29 @@ impl Confirmation {
         // A check slower than the interval still leaves a moment to move data before the next one.
         Self { since, due: (since + CHECK_INTERVAL).max(Instant::now() + Duration::from_millis(50)) }
     }
+
+    /// CONFIRMATION_LIMIT counts from the older of the two; the next check is due as before.
+    fn resting_on(self, ready: Instant) -> Self {
+        Self { since: self.since.min(ready), ..self }
+    }
 }
 
-/// Check again. A refusal ends at once; a check without an answer is repeated until CONFIRMATION_LIMIT.
+/// How long an open transfer leaves Identity alone after it had no free place.
+const BUSY_PAUSE: Duration = Duration::from_secs(1);
+
+/// Check again. A refusal ends at once; a check without an answer is repeated until CONFIRMATION_LIMIT, and one for
+/// which Identity was BUSY after a longer pause. This never returns BUSY.
 async fn recheck<F: Future<Output = Result<(String, Confirmation)>>>(last: Confirmation, check: impl Fn() -> F) -> Result<Confirmation> {
     let limit = last.since + CONFIRMATION_LIMIT;
     loop {
-        match timeout_at(limit, check()).await.map_err(|_| UNAVAILABLE)? {
+        let pause = match timeout_at(limit, check()).await.map_err(|_| UNAVAILABLE)? {
             Ok((_, next)) => return Ok(next),
-            Err(UNAVAILABLE) if Instant::now() < limit => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(BUSY) => BUSY_PAUSE,
+            Err(UNAVAILABLE) => Duration::from_millis(100),
             Err(refused) => return Err(refused),
-        }
+        };
+        tokio::time::sleep_until((Instant::now() + pause).min(limit)).await;
+        if Instant::now() >= limit { return Err(UNAVAILABLE); }
     }
 }
 
@@ -680,7 +750,12 @@ const WEBDAV: Limits = Limits { all: 64, organization: 48, account: 32, device: 
 const UPLOADS: Limits = Limits { all: 24, organization: 16, account: 6, device: 0 };
 
 /// Answers of applications that are open or awaited. A slow download holds one as long as the client takes data.
-const ANSWERS: Limits = Limits { all: 128, organization: 96, account: 32, device: 0 };
+/// A connected device has half of its account's, so that the member's pages still work.
+const ANSWERS: Limits = Limits { all: 128, organization: 96, account: 32, device: 16 };
+
+/// Audit exports. The Gateway holds each of them whole, up to AUDIT_EXPORT_LIMIT, until the browser has taken it. An
+/// administrator has one at a time.
+const EXPORTS: Limits = Limits { all: 4, organization: 4, account: 1, device: 0 };
 
 impl Limits {
     fn of(&self, share: &Share) -> usize {
@@ -697,7 +772,7 @@ impl Streams {
         Self { limits, all: Arc::new(Semaphore::new(limits.all)), shares: Mutex::new(BTreeMap::new()) }
     }
 
-    /// What a request needs a slot of. DEVICE is none for a member's session.
+    /// What a request needs a slot of. DEVICE is a connected device or a member's session, where those have a limit.
     fn shares(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<Arc<Semaphore>>> {
         let mut shares = self.shares.lock().map_err(|_| UNAVAILABLE)?;
         shares.retain(|_, slots| slots.strong_count() > 0);
@@ -717,8 +792,8 @@ impl Streams {
     }
 
     /// For requests that are over soon, such as many small ones of one page.
-    async fn wait(&self, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
-        let shares = self.shares(None, account, organization)?;
+    async fn wait(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+        let shares = self.shares(device, account, organization)?;
         timeout(Duration::from_secs(1), async {
             let mut permits = Vec::with_capacity(shares.len());
             for slots in shares { permits.push(slots.acquire_owned().await.map_err(|_| UNAVAILABLE)?); }
@@ -727,11 +802,14 @@ impl Streams {
     }
 }
 
-/// What an open transfer still depends on. Both kinds are checked again every CHECK_INTERVAL until it ends.
+/// What an open transfer still depends on. Every kind is checked again every CHECK_INTERVAL until it ends.
 enum Authority {
     Session(Access),
     /// A connected device's credential and the route it was admitted to.
     Device(carddav::Admission),
+    Audit(browser::AuditReader),
+    /// An answer that was complete when it was authorized. Every client gets the same bytes if it is SHARED.
+    Held { until: Instant, shared: bool },
     #[cfg(test)]
     Fixture(Arc<std::sync::atomic::AtomicBool>),
     /// Reads the authority at once and answers after the current delay in milliseconds.
@@ -740,10 +818,16 @@ enum Authority {
 }
 
 impl Authority {
+    /// May be BUSY, so it is for `recheck` only.
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         match self {
-            Self::Session(access) => access.check(binding).await,
-            Self::Device(admission) => admission.check(binding).await,
+            Self::Session(access) => access.distinct_check(binding).await,
+            Self::Device(admission) => admission.distinct_check(binding).await,
+            Self::Audit(reader) => reader.check().await,
+            Self::Held { until, .. } => {
+                let now = Instant::now();
+                if now < *until { Ok((String::new(), Confirmation::new(now))) } else { Err(StatusCode::REQUEST_TIMEOUT) }
+            }
             #[cfg(test)]
             Self::Fixture(valid) => if valid.load(std::sync::atomic::Ordering::Acquire) {
                 Ok((String::new(), Confirmation::new(Instant::now())))
@@ -776,7 +860,7 @@ struct Transfer {
     buffered: Bytes,
     /// Of the client's connection, when it carries nothing but this response.
     refusal: Option<connection::Refusal>,
-    _slots: Vec<OwnedSemaphorePermit>,
+    slots: Vec<OwnedSemaphorePermit>,
 }
 
 /// The refusal that a transfer may reset. An HTTP/2 connection carries other responses too.
@@ -787,6 +871,10 @@ fn refusal(parts: &axum::http::request::Parts) -> Option<connection::Refusal> {
 /// How long an authorized client may leave one chunk waiting, or send nothing of an upload, before its transfer, and
 /// the slots it holds, end.
 const IDLE_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long an application may send nothing in the middle of an answer. Files gives its object storage 30 seconds for a
+/// request and 20 for repeating it, and no application waits longer for a service while it sends.
+const SILENCE_LIMIT: Duration = Duration::from_secs(120);
 
 /// Until when a transfer's authority was last confirmed. `None`: it ended.
 type Confirmed = watch::Sender<Option<Instant>>;
@@ -811,15 +899,23 @@ impl Transfer {
     }
 
     async fn chunk(&mut self, confirmed: &Confirmed) -> Result<Option<Bytes>> {
+        let silence = Instant::now() + SILENCE_LIMIT;
         loop {
+            if self.buffered.is_empty() && Instant::now() >= silence {
+                self.reset(confirmed);
+                return Err(StatusCode::GATEWAY_TIMEOUT);
+            }
             if Instant::now() >= self.confirmed.due {
                 self.renew(confirmed).await?;
             }
             if !self.buffered.is_empty() {
                 let max = self.buffered.len().min(16 * 1024);
-                return Ok(Some(self.buffered.split_to(max)));
+                let piece = self.buffered.split_to(max);
+                if matches!(self.authority, Authority::Held { shared: true, .. }) { return Ok(Some(piece)); }
+                // A copy, because a piece that waits for the client would keep all of BUFFERED, also after the slots are free.
+                return Ok(Some(Bytes::copy_from_slice(&piece)));
             }
-            match timeout_at(self.confirmed.due, self.upstream.chunk()).await {
+            match timeout_at(self.confirmed.due.min(silence), self.upstream.chunk()).await {
                 Ok(Ok(Some(chunk))) => self.buffered = chunk,
                 Ok(Ok(None)) => return Ok(None),
                 Ok(Err(_)) => return Err(UNAVAILABLE),
@@ -866,8 +962,21 @@ impl Transfer {
     }
 }
 
+/// A part of an answer on its way through the connection, which may queue it. WAITING ends when the last one is gone.
+struct Piece {
+    data: Bytes,
+    _waiting: Option<mpsc::Sender<()>>,
+}
+
+impl AsRef<[u8]> for Piece {
+    fn as_ref(&self) -> &[u8] { &self.data }
+}
+
 fn stream_body(mut transfer: Transfer) -> Body {
     let (sender, receiver) = mpsc::channel(1);
+    let (waiting, mut sent) = mpsc::channel(1);
+    // Only the parts count, so a client that stopped asking for them does not keep the slots after a refusal.
+    let queue = waiting.downgrade();
     let (confirmed, authority) = watch::channel(Some(transfer.confirmed.due));
     tokio::spawn(async move {
         // On an error the upstream is dropped even when the client has stopped polling the body.
@@ -876,16 +985,22 @@ fn stream_body(mut transfer: Transfer) -> Body {
         if transfer.run(&mut sender, &confirmed).await.is_err() {
             confirmed.send_replace(None);
         }
+        // The answer has ended for the server, but its last parts can wait in the queue of the connection.
+        let slots = std::mem::take(&mut transfer.slots);
+        drop((sender, transfer, waiting));
+        let _ = timeout(IDLE_LIMIT, sent.recv()).await;
+        drop(slots);
     });
-    Body::from_stream(stream::unfold(Some((receiver, authority)), |state| async move {
-        let (mut receiver, mut authority) = state?;
+    Body::from_stream(stream::unfold(Some((receiver, authority, queue)), |state| async move {
+        let (mut receiver, mut authority, queue) = state?;
         let chunk = receiver.recv().await;
         loop {
             let until = *authority.borrow_and_update();
             match until {
                 None => break,
                 Some(until) if chunk.is_none() || Instant::now() < until => {
-                    return chunk.map(|bytes| (Ok(bytes), Some((receiver, authority))));
+                    return chunk.map(|data| (Ok(Bytes::from_owner(Piece { data, _waiting: queue.upgrade() })),
+                        Some((receiver, authority, queue))));
                 }
                 // The chunk is ready but its check is due: hold it until the authority is confirmed again.
                 Some(_) => if authority.changed().await.is_err() { break },
@@ -965,7 +1080,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let mut slots = app.places.open(&handle).await?;
     let (path, capability) = match addressed {
         Some((capability, suffix)) => {
-            let bound = timeout(CHECK_TIMEOUT, capability.resolve(&app, org)).await.map_err(|_| UNAVAILABLE)??;
+            let bound = within_limit(capability.resolve(&app, org)).await?;
             let path = format!("{}{suffix}", bound.path);
             if !canonical_path(&path) { return Err(INVALID.into()); }
             (path, Some(capability))
@@ -974,7 +1089,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     };
     let refusal = refusal(&parts);
     let access = Access { app, org: org.into(), method: parts.method, path, handle, capability };
-    let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
+    let binding = within_limit(access.route()).await?;
     let mut upload = Upload::new(body, access.app.pace, REQUEST_LIMIT);
     let small = upload.small().await?;
     if !small {
@@ -989,7 +1104,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let (mut proof, mut confirmed) = access.check(&binding).await?;
     // The answer's slot is taken before the application gets the request, so no answer is lost for want of one.
     let waiting = Instant::now();
-    let answer = access.app.answers.wait(account(&proof).ok_or(UNAVAILABLE)?, org).await?;
+    let answer = access.app.answers.wait(None, account(&proof).ok_or(UNAVAILABLE)?, org).await?;
     // The application needs most of the proof's few seconds, so a request that had to wait gets a new one.
     if waiting.elapsed() > Duration::from_millis(100) { (proof, confirmed) = access.check(&binding).await?; }
     if small { slots.clear(); }
@@ -1007,11 +1122,13 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         }
     }
     let mut in_flight = Box::pin(upstream.send());
+    let late = Instant::now() + access.app.pace.answer;
     let upstream = loop {
         tokio::select! {
             biased;
+            _ = tokio::time::sleep_until(late) => return Err(ForwardFailure::after_dispatch(StatusCode::GATEWAY_TIMEOUT)),
             _ = tokio::time::sleep_until(confirmed.due) => {
-                confirmed = recheck(confirmed, || access.check(&binding)).await.map_err(ForwardFailure::after_dispatch)?;
+                confirmed = recheck(confirmed, || access.distinct_check(&binding)).await.map_err(ForwardFailure::after_dispatch)?;
             }
             result = &mut in_flight => break result.map_err(|_| ForwardFailure::after_dispatch(StatusCode::BAD_GATEWAY))?,
         }
@@ -1030,7 +1147,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         }
     }
     let body = stream_body(Transfer { authority: Authority::Session(access), binding, upstream,
-        confirmed, buffered: Bytes::new(), refusal, _slots: slots });
+        confirmed, buffered: Bytes::new(), refusal, slots });
     response.body(body).map_err(|_| ForwardFailure::after_dispatch(UNAVAILABLE))
 }
 
@@ -1054,18 +1171,8 @@ fn listener(address: impl ToSocketAddrs) -> std::result::Result<SocketAddr, &'st
     Ok(first)
 }
 
-async fn serve() -> Result<()> {
-    rustls::crypto::ring::default_provider().install_default().map_err(|_| UNAVAILABLE)?;
-    let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
-    let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
-    let app = Arc::new(App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?);
-    let addr = listener(env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))
-        .map_err(|reason| {
-            eprintln!("FP_GATEWAY_LISTEN {reason}");
-            INVALID
-        })?;
-    let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await.map_err(|_| INVALID)?;
-    let router = Router::new()
+fn router(app: Arc<App>) -> Router {
+    Router::new()
         .route("/", axum::routing::get(browser::shell))
         .route("/apps/{organization}/{plugin}", axum::routing::get(browser::workspace))
         .route("/apps/{organization}/{plugin}/{*tail}", axum::routing::get(browser::workspace))
@@ -1161,11 +1268,28 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/finish", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
-        .fallback(proxy).layer(axum::middleware::from_fn(connection::bounded))
-        .layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app);
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), held::bounded))
+        .fallback(proxy)
+        // Nothing outside of this layer may answer a request itself: it counts the request as begun, and a request that
+        // is not counted looks like a head that never ends.
+        .layer(axum::middleware::from_fn(connection::bounded))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app)
+}
+
+async fn serve() -> Result<()> {
+    rustls::crypto::ring::default_provider().install_default().map_err(|_| UNAVAILABLE)?;
+    let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
+    let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
+    let app = Arc::new(App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?);
+    let addr = listener(env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))
+        .map_err(|reason| {
+            eprintln!("FP_GATEWAY_LISTEN {reason}");
+            INVALID
+        })?;
+    let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await.map_err(|_| INVALID)?;
     let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::default()));
     connection::limit(server.http_builder(), connection::KEPT_TIME);
-    server.serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
+    server.serve(router(app).into_make_service()).await.map_err(|_| UNAVAILABLE)
 }
 
 #[tokio::main]
@@ -1249,7 +1373,7 @@ mod tests {
         let upstream = reqwest::Response::from(axum::http::Response::new(vec![7_u8; SIZE]));
         stream_body(Transfer { authority: Authority::Fixture(valid.clone()), binding: Value::Null, upstream,
             confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: None,
-            _slots: vec![slots.clone().try_acquire_owned().unwrap()] }).into_data_stream()
+            slots: vec![slots.clone().try_acquire_owned().unwrap()] }).into_data_stream()
     }
 
     #[tokio::test]
@@ -1281,6 +1405,58 @@ mod tests {
         assert!(body.next().await.is_none());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_keeps_its_slot_while_the_connection_queues_it() {
+        for sent in [true, false] {
+            let (valid, slots) = (Arc::new(AtomicBool::new(true)), Arc::new(Semaphore::new(1)));
+            let queued: Vec<_> = transfer(&valid, &slots).map(|piece| piece.unwrap()).collect().await;
+            assert_eq!(queued.iter().map(Bytes::len).sum::<usize>(), SIZE);
+            tokio::time::sleep(IDLE_LIMIT / 2).await;
+            assert_eq!(slots.available_permits(), 0);
+            // It ends when everything is sent, or when the client takes nothing.
+            if sent { drop(queued); } else { tokio::time::sleep(IDLE_LIMIT / 2).await; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(slots.available_permits(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_answer_keeps_its_slot_while_the_connection_queues_it() {
+        let (valid, slots) = (Arc::new(AtomicBool::new(true)), Arc::new(Semaphore::new(1)));
+        let mut body = transfer(&valid, &slots);
+        let queued = body.next().await.unwrap().unwrap();
+        valid.store(false, Ordering::Release);
+        tokio::time::sleep(CHECK_INTERVAL * 3 / 2).await;
+        assert_eq!(slots.available_permits(), 0);
+        // The client learns of it at once.
+        assert!(body.next().await.unwrap().is_err());
+        drop(queued);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(slots.available_permits(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_application_that_falls_silent_loses_its_slot_and_a_slow_one_does_not() {
+        let slots = Arc::new(Semaphore::new(1));
+        for (pause, whole) in [(SILENCE_LIMIT * 3 / 4, true), (SILENCE_LIMIT * 5 / 4, false)] {
+            let parts = stream::unfold(0, move |sent| async move {
+                if sent == 4 { return None; }
+                if sent > 0 { tokio::time::sleep(pause).await; }
+                Some((Ok::<_, io::Error>(Bytes::from_static(b"part")), sent + 1))
+            });
+            let start = Instant::now();
+            let body = stream_body(Transfer { authority: Authority::Fixture(Arc::new(AtomicBool::new(true))), binding: Value::Null,
+                upstream: axum::http::Response::new(reqwest::Body::wrap_stream(parts)).into(),
+                confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: None,
+                slots: vec![slots.clone().try_acquire_owned().unwrap()] });
+            let received: Vec<_> = body.into_data_stream().map(|part| part.is_ok()).collect().await;
+            assert_eq!((received.len(), received.iter().all(|part| *part)), if whole { (4, true) } else { (2, false) });
+            assert_eq!(start.elapsed().as_secs(), if whole { pause.as_secs() * 3 } else { SILENCE_LIMIT.as_secs() });
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(slots.available_permits(), 1);
+        }
+    }
+
     #[tokio::test]
     async fn an_unanswered_check_is_repeated_until_the_limit_and_a_refusal_is_not() {
         let attempts = std::sync::atomic::AtomicUsize::new(0);
@@ -1302,6 +1478,21 @@ mod tests {
         assert_eq!(recheck(last, std::future::pending).await.err(), Some(UNAVAILABLE));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_busy_identity_is_left_alone_for_a_second_and_never_longer_than_the_limit() {
+        for (error, attempts) in [(BUSY, 5), (UNAVAILABLE, 45)] {
+            let (asked, start) = (std::sync::atomic::AtomicUsize::new(0), Instant::now());
+            let check = || { asked.fetch_add(1, Ordering::Relaxed); async move { Err(error) } };
+            assert_eq!(recheck(Confirmation::new(start), check).await.err(), Some(UNAVAILABLE));
+            assert_eq!((asked.load(Ordering::Relaxed), start.elapsed().as_millis() / 10), (attempts, 450));
+        }
+        // It answers again before the limit.
+        let start = Instant::now();
+        let check = || async move { if start.elapsed() < BUSY_PAUSE { Err(BUSY) } else { Ok((String::new(), Confirmation::new(Instant::now()))) } };
+        assert!(recheck(Confirmation::new(start), check).await.is_ok());
+        assert_eq!(start.elapsed().as_secs(), 1);
+    }
+
     /// Serves one endless download on real sockets, to a client that takes 16 MiB at full speed, so that every queue
     /// grows, and then 400 KiB each second. The client's own receive buffer is small: what is in there has arrived.
     /// Returns how long after the withdrawal it still received data, how much, and how the connection ended.
@@ -1317,7 +1508,7 @@ mod tests {
                 let upstream = axum::http::Response::new(reqwest::Body::wrap_stream(endless)).into();
                 stream_body(Transfer { authority: Authority::Slow(valid, delay), binding: Value::Null, upstream,
                     confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(),
-                    refusal: if reset { refusal(&parts) } else { None }, _slots: Vec::new() })
+                    refusal: if reset { refusal(&parts) } else { None }, slots: Vec::new() })
             }
         });
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1362,7 +1553,7 @@ mod tests {
         let authority = Authority::Slow(Arc::new(AtomicBool::new(valid)), Arc::new(delay.into()));
         (stream_body(Transfer { authority, binding: Value::Null, upstream: axum::http::Response::new(upstream).into(),
             confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: Some(refusal.clone()),
-            _slots: Vec::new() }), refusal)
+            slots: Vec::new() }), refusal)
     }
 
     #[tokio::test(start_paused = true)]
@@ -1388,7 +1579,7 @@ mod tests {
             // The check begins after 1 s and refuses after 1.8 s.
             let transfer = Transfer { authority: Authority::Slow(Arc::new(AtomicBool::new(false)), Arc::new(800.into())),
                 binding: Value::Null, upstream: axum::http::Response::new("whole").into(),
-                confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: refusal(&parts), _slots: Vec::new() };
+                confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: refusal(&parts), slots: Vec::new() };
             assert!(transfer.refusal.is_some());
             let body = stream_body(transfer).into_data_stream();
             // The end of the answer leaves after 1.3 s, like that of an answer that waited for its client.

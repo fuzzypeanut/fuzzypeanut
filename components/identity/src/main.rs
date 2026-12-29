@@ -1,4 +1,5 @@
 mod audit;
+mod connections;
 mod membership;
 mod appearance;
 mod devices;
@@ -8,6 +9,8 @@ mod accounts;
 mod federation;
 mod sharing;
 mod workload_keys;
+mod capacity;
+mod proofs;
 
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -33,7 +36,7 @@ use uuid::Uuid;
 struct App {
     db: PgPool,
     trust: Trust,
-    capacity: tokio::sync::Semaphore,
+    capacity: capacity::Capacity,
     delegation: Option<(String, EncodingKey, Option<String>)>,
     enrollment_provider: Option<String>,
     membership_delivery: bool,
@@ -60,6 +63,13 @@ fn unavailable() -> Response {
     failure(StatusCode::SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE")
 }
 
+/// Too many checks at once. `Retry-After` tells the Gateway not to ask again right away, as it does without an answer.
+fn busy() -> Response {
+    let mut refused = unavailable();
+    refused.headers_mut().insert(header::RETRY_AFTER, axum::http::HeaderValue::from_static("1"));
+    refused
+}
+
 fn unauthorized() -> Response {
     failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED")
 }
@@ -84,8 +94,9 @@ async fn establish_session(db: &PgPool, claims: Claims) -> Result<Establishment>
     }
     let expiry = DateTime::from_timestamp(claims.exp, 0).context("invalid proof expiry")?;
     let mut tx = db.begin().await?;
+    // The database's clock decides too: a replica whose clock is behind must not accept a proof whose row is gone.
     let inserted = sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at)
-        VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
+        SELECT $1,$2,$3 WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
         .bind(&claims.iss).bind(&claims.jti).bind(expiry).execute(&mut *tx).await?;
     if Utc::now() >= expiry {
         return Ok(Establishment::Expired);
@@ -245,7 +256,7 @@ struct LookupBody {
 
 async fn lookup(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<LookupBody>, JsonRejection>) -> Response {
-    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return busy() };
     let claims = match app.trust.verify(&app.db, &headers, "identity:inspect").await {
         Ok(Some(claims)) => claims,
         Ok(None) => return unauthorized(),
@@ -375,7 +386,7 @@ struct MembershipTarget {
 
 async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<Delegation>,JsonRejection>) -> Response {
-    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return busy() };
     let claims = match app.trust.verify(&app.db, &headers, "identity:delegate").await {
         Ok(Some(claims)) => claims,
         Ok(None) => return unauthorized(),
@@ -447,7 +458,7 @@ struct WorkloadReadiness {
 async fn workload_readiness(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<WorkloadReadiness>, JsonRejection>) -> Response
 {
-    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return busy() };
     let Ok(Json(body)) = supplied else { return invalid() };
     let Some(digest) = body.workload.strip_prefix("fp.workload.") else { return invalid() };
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -469,8 +480,11 @@ async fn workload_readiness(State(app): State<Arc<App>>, headers: HeaderMap,
         return unauthorized();
     }
 
+    // This proof alone does not wait until the disk has it: it lives for at most five seconds, and the Gateway accepts
+    // only the answer to its own fresh challenge, so a crash that forgets it lets nobody in.
     let result = sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at)
-        SELECT $1,$2,$3 WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
+        SELECT $1,$2,$3 FROM set_config('synchronous_commit','off',true)
+        WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
         .bind(&claims.iss).bind(&claims.jti).bind(expires).execute(&app.db).await;
     match result {
         Ok(_) if expires <= Utc::now() => unauthorized(),
@@ -530,6 +544,7 @@ async fn main() -> Result<()> {
                 Some(delivery) => { tokio::spawn(delivery.run(db.clone())); }
                 None => eprintln!("Audit delivery is not configured; account security events stay in the outbox."),
             }
+            tokio::spawn(proofs::run(db.clone()));
             let app = Router::new()
                 .route("/health/live", get(|| async { response(StatusCode::OK, json!({"status":"live"})) }))
                 .route("/health/ready", get(ready))
@@ -567,10 +582,10 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/workloads/readiness-proof", post(workload_readiness))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: tokio::sync::Semaphore::new(64),
+                .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: capacity::Capacity::new(64, 56, 256),
                     enrollment_provider: env::var("FP_ENROLLMENT_PROVIDER_ID").ok().filter(|id| identifier(id)) }));
             let addr: SocketAddr = env::var("FP_IDENTITY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+            connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-identity [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|operator ACTOR COMMAND]"),
     }

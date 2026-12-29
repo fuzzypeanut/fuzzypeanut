@@ -5,49 +5,49 @@
       "image": "fp-auth",
       "repository": "https://github.com/fuzzypeanut/fp-auth",
       "version": "0.1.0",
-      "commit": "8542083b7da23502c4fe8a8209ae8f7f04cbbedb"
+      "commit": "c86a0381323edaf256bcea630a85bedb4a6defe3"
     },
     {
       "id": "org.fuzzypeanut.contacts",
       "repository": "https://github.com/fuzzypeanut/contacts",
-      "version": "1.0.0-dev.33",
-      "commit": "3ae6240791e6798ebf6716b3c4b7bffc5ebffef1"
+      "version": "1.0.0-dev.34",
+      "commit": "b871be689243e18f179530b91139a3ef1a4ac6f9"
     },
     {
       "id": "org.fuzzypeanut.files",
       "repository": "https://github.com/fuzzypeanut/files",
-      "version": "1.0.0-dev.18",
-      "commit": "8527ffad6f149df1ea63f3090df97768d83d2aa2"
+      "version": "1.0.0-dev.19",
+      "commit": "2aeb7201091f55af10ab9b71dd50b3b056fbc8e8"
     },
     {
       "id": "org.fuzzypeanut.mail",
       "repository": "https://github.com/fuzzypeanut/mail",
-      "version": "1.0.0-dev.12",
-      "commit": "96942a491738c2193c2ac012c5b377c7e7235fab"
+      "version": "1.0.0-dev.15",
+      "commit": "826d4555e2efad96a4c9babad6f6fdb740e9b2f1"
     },
     {
       "id": "org.fuzzypeanut.calendar",
       "repository": "https://github.com/fuzzypeanut/calendar",
-      "version": "1.0.0-dev.25",
-      "commit": "39cece807951e6e7f4aa99f234caed2a13bb8c83"
+      "version": "1.0.0-dev.26",
+      "commit": "be5a15ef661ea8a12f9ea080e87cbc247a2af838"
     },
     {
       "id": "org.fuzzypeanut.documents",
       "repository": "https://github.com/fuzzypeanut/documents",
-      "version": "1.0.0-dev.23",
-      "commit": "cc05ec81ac1a7f9fc5d26b175addcfc7271c6da9"
+      "version": "1.0.0-dev.25",
+      "commit": "889015cce494d7733fc0efbbcee835c92c83afc3"
     },
     {
       "id": "org.fuzzypeanut.spreadsheets",
       "repository": "https://github.com/fuzzypeanut/spreadsheets",
-      "version": "1.0.0-dev.20",
-      "commit": "3977a7155dad3eb81b3318aa60b54ad090b0c29c"
+      "version": "1.0.0-dev.21",
+      "commit": "5a5f7a767e9ea95ae6cb1fdea8a1c8834b7e1822"
     },
     {
       "id": "org.fuzzypeanut.presentations",
       "repository": "https://github.com/fuzzypeanut/presentations",
-      "version": "1.0.0-dev.16",
-      "commit": "011d3be2b389e1073a44465c7c8cccd4360261cf"
+      "version": "1.0.0-dev.17",
+      "commit": "989a276f87abef483a38fd59b8ec3f02fdddbb0d"
     }
   ]
 }

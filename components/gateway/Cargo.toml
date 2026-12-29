@@ -27,6 +27,7 @@ uuid = { version = "=1.21.0", features = ["v4"] }
 
 [dev-dependencies]
 tokio = { version = "=1.50.0", features = ["test-util"] }
+tower = { version = "=0.5.3", features = ["util"] }
 
 [profile.release]
 strip = true

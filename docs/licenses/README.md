@@ -28,6 +28,7 @@ Regenerate with `bash docs/licenses/generate.sh` after changing any lock file. T
 | `cssparser`, `dtoa-short` | Mail (HTML sanitizer) | MPL-2.0 | Same as above |
 | RabbitMQ (infrastructure image) | Optional infrastructure | MPL-2.0 | Runs as a separate, unmodified service |
 | `lightningcss` | Office frontend build tooling | MPL-2.0 | Build tool only. Not distributed. |
+| `axe-core` | Browser test image (`components/shell/tests/Dockerfile`), a dev dependency of the Shell | MPL-2.0 | Accessibility test engine, used unmodified. No permissive engine covers the WCAG rules as completely. Not distributed: the accessibility test fails if a script served by an installation contains it. |
 
 ### Dual licensed: we use the permissive option
 

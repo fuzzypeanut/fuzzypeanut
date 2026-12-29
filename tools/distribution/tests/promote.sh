@@ -5,7 +5,7 @@
 #   promote.sh DESTINATION CANDIDATE DEVELOPMENT WORK
 #       DESTINATION holds the published development release CANDIDATE, signed as DEVELOPMENT describes. WORK is a new
 #       directory; it keeps the stable release description, the keys and the promoted release for later steps.
-# Environment: FP_STAGING, FP_PLAIN_HTTP and FP_TRIVY_IMAGE as for release.sh. FP_STABLE_KEYS, optional: a directory
+# Environment: FP_STAGING and FP_PLAIN_HTTP as for release.sh; both registries are on localhost. FP_STABLE_KEYS, optional: a directory
 # with the test-only stable keys, publisher/publisher.key and index/index.key; otherwise they are generated.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -15,6 +15,7 @@ mkdir -p "$4"
 work=$(realpath "$4") repo=$PWD
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 staging=${FP_STAGING:-localhost:5000/fuzzypeanut}
+[[ "$destination" == localhost:* && "$staging" == localhost:* ]] || { echo 'This test writes only to registries on localhost.' >&2; exit 2; }
 export FP_RELEASE_ARCHITECTURES=amd64
 pass() { printf 'PASS %s\n' "$*"; }
 py() { docker run -i --rm --network none --user "$(id -u):$(id -g)" -v "$repo:$repo:ro" -v "$work:$work" -w "$repo" "$python_image" "$@"; }
@@ -79,6 +80,23 @@ docker push -q "$staging/seeded-scanner:test" >/dev/null
 seeded=$(docker image inspect "$staging/seeded-scanner:test" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -m1 "^$staging/seeded-scanner@")
 FP_TRIVY_IMAGE=$seeded refused 'CVE-0000-SEEDED' 'a seeded high vulnerability' "$suite_digest" 1.0.0
 docker image rm "$staging/seeded-scanner:test" >/dev/null
+# Another scanner: a stand-in for the official registry, and a foreign one anywhere.
+for case in "ghcr.io/fuzzypeanut $seeded uses:only:the:committed:scanner" \
+    "$destination aquasec/trivy@sha256:$(printf '%064d' 0) is:not:the:scanner"; do
+    read -r registry other message <<<"$case"
+    if FP_TRIVY_IMAGE=$other FP_RELEASE_KEYS=$work/no-keys bash tools/distribution/release.sh promote "$registry" \
+        "$work/records/1.0.0.json" "$development" "$work/official.json" "$work/other-scanner" >"$work/log" 2>&1 ||
+        [[ -e "$work/other-scanner" ]] || ! grep -qF "${message//:/ }" "$work/log"; then
+        cat "$work/log" >&2; echo "FAIL $registry accepted the scanner $other" >&2; exit 1
+    fi
+done
+# A scanner that finds nothing, for the later promotions here and in next-stable.sh: the check below scans the same image
+# digests with the real one, which takes four minutes each time.
+printf 'FROM %s\nENTRYPOINT ["echo", "{\\"Results\\": []}"]\n' "$python_image" >"$work/scanner/Dockerfile"
+docker build -q -t "$staging/clean-scanner:test" "$work/scanner" >/dev/null
+docker push -q "$staging/clean-scanner:test" >/dev/null
+docker image inspect "$staging/clean-scanner:test" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
+    grep -m1 "^$staging/clean-scanner@" >"$work/clean-scanner"
 # The age is that of the index made with the release. This check reads the tree that fetch_tree verified.
 aged() { # JQ-FILTER MESSAGE
     local status=0
@@ -98,6 +116,8 @@ grep -q 'Nothing was signed' "$work/log"
 [[ ! -e "$work/out$n/site" ]]
 rm -rf "$work/out$n"
 pass 'the check alone needs no key and signs nothing'
+FP_TRIVY_IMAGE=$(cat "$work/clean-scanner")
+export FP_TRIVY_IMAGE
 
 export FP_RELEASE_KEYS=$work/keys
 # This docker refuses every command that makes an image, so a promotion that builds something fails.
@@ -220,9 +240,9 @@ keytool add-publisher "$description" "$work/next/publisher/publisher.key" org.fu
 keytool sign-with "$description" org.fuzzypeanut.stable-release-2
 keytool revoke-publisher "$description" org.fuzzypeanut.stable-release-1
 keytool index-key "$description" "$work/next/index/index.key" org.fuzzypeanut.stable-index-2
-refused 'name the last release in the release description' 'a key change that does not name the last release' "$suite_digest" 1.0.1
+refused 'name the last release in the release description' 'a key change that does not name the last release' "$suite_digest" 1.1.0
 keytool previous "$description" "$previous/suite.json" "$previous/index.json"
-FP_RELEASE_KEYS=$work/next promote "$suite_digest" 1.0.1 || { tail -60 "$work/log" >&2; exit 1; }
+FP_RELEASE_KEYS=$work/next promote "$suite_digest" 1.1.0 || { tail -60 "$work/log" >&2; exit 1; }
 index=$work/out$n/site/index.json
 jq -e '.source.serial as $serial | [.plugins[].versions] | length == 7 and all(
     [.[] | {version, revoked, revokedReason}] == [{version: "1.0.0", revoked: false, revokedReason: null},
@@ -236,12 +256,13 @@ diff -r "$work/out$n/site" "$work/rotated/pages/stable"
 diff -r "$work/before/pages/dev" "$work/rotated/pages/dev"
 pass 'after a change of both stable keys the next release is promoted with the new ones: it carries the earlier revocations forward and revokes what the old publisher key signed'
 
-# 1.0.1 is withdrawn. The same candidate under a higher version would bring its packages back, so it is refused.
+# 1.1.0 is withdrawn. The same candidate under a higher version would bring its packages back, so it is refused.
 rm -rf "$work/index-only"
 install -d -m 700 "$work/index-only" "$work/index-only/index"
 cp "$work/next/index/index.key" "$work/index-only/index/"
 FP_PLAIN_HTTP=1 FP_RELEASE_KEYS=$work/index-only bash tools/distribution/release.sh revoke "$destination" "$(date -u +%s)" \
-    "$description" "$work/withdrawn" 1.0.1 'Does not start' >/dev/null
+    "$description" "$work/withdrawn" 1.1.0 'Does not start' >/dev/null
 jq -e '[.plugins[].versions[] | select(.version == "1.0.0" and .revoked)] | length == 7' "$work/withdrawn/site/index.json" >/dev/null
-refused 'was revoked. Raise the base version' 'the candidate of a withdrawn release' "$suite_digest" 1.0.2
+refused 'was revoked. Raise the base version' 'the candidate of a withdrawn release' "$suite_digest" 1.1.1
 pass 'the candidate of a withdrawn release cannot be promoted again: its application versions are revoked'
+docker image rm --no-prune "$staging/clean-scanner:test" >/dev/null

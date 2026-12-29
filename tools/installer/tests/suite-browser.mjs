@@ -1,9 +1,10 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | settings | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
+// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
 //   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
+//   accessibility  the machine-checkable accessibility gates of PRD 0061 (accessibility.mjs); needs the members phase
 //   settings  fresh-install server appearance through the administrative and workspace origins
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
 //   members an account the administrator creates and adds to `members` in the Administrative Shell opens every
@@ -514,6 +515,18 @@ try {
       await setMembership(true)
       pass('the administrator added the account to `members` in the Administrative Shell')
       await openApps(memberContext, member, 'member')
+      // PRD 0102: the installer gives a package's optional permissions to the first administrator only.
+      const calendar = 'org.fuzzypeanut.calendar', files = 'org.fuzzypeanut.files'
+      const room = {name: 'Meeting room ' + randomUUID().slice(0, 8), kind: 'room', open: true, maxMinutes: 120, advanceDays: 30,
+        maxOccurrences: 1}
+      await call(memberContext, 'POST', calendar, '/admin/resources', {operation: 'create', resource: room}, [403])
+      await call(memberContext, 'GET', calendar, '/admin/resources', undefined, [403])
+      await call(memberContext, 'GET', files, '/admin/quotas', undefined, [403])
+      await call(context, 'GET', files, '/admin/quotas')
+      await call(context, 'POST', calendar, '/admin/resources', {operation: 'create', resource: room})
+      assert.ok((await call(memberContext, 'GET', calendar, '/resources')).some(item => item.name === room.name),
+        'the member does not see the published room')
+      pass('the first administrator manages rooms and storage; a member sees the room and is refused both administrative routes')
       for (const [index, app] of sharing.entries()) {
         const id = resources[index]
         const found = (await app.search(id, displayName)).items.filter(item => item.id === accountId)
@@ -1973,6 +1986,8 @@ try {
       : `the administrator ${phase}d ${name} in the Administrative Shell`)
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
+  } else if (phase === 'accessibility') {
+    await (await import('./accessibility.mjs')).accessibility({browser, context, tab, signIn, api, origin, admin, organization, pass})
   } else if (phase === 'actions') {
     await contextualActions(false)
   } else if (phase === 'actions_withdraw') {

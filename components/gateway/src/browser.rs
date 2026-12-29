@@ -1,21 +1,27 @@
 pub(crate) mod settings;
 use crate::{connection::Refusal, upload::Upload};
-use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
+use super::{App, Authority, CHECK_TIMEOUT, Confirmation, DENIED, INVALID, REQUEST_LIMIT, Result, Transfer, UNAVAILABLE, session,
+    unique_header};
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
 use serde_json::json;
 use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
-use std::sync::Arc;
-use tokio::time::timeout;
+use std::{net::IpAddr, sync::Arc};
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<Option<serde_json::Value>> {
+    distinct_lookup(app, handle, organization).await.map_err(super::plain)
+}
+
+/// Like `lookup`, but BUSY when Identity had no free place.
+async fn distinct_lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<Option<serde_json::Value>> {
     let signer = app.session_key.as_ref().ok_or(UNAVAILABLE)?;
     let proof = signer.proof("fp.identity", "identity:inspect", json!({"jti":Uuid::new_v4().to_string()}))?;
     let authority = &app.identity;
     let upstream = authority.client.post(authority.url("/internal/v1/identity/sessions/lookup", None))
         .bearer_auth(proof).json(&json!({"handle":handle,"organization":organization}));
-    match super::json_reply(upstream).await {
+    match super::identity_reply(upstream).await {
         Ok(session) => {
             app.places.note(handle, session["actorId"].as_str().and_then(|id| Uuid::parse_str(id).ok()));
             Ok(Some(session))
@@ -85,8 +91,11 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
 }
 
 /// The provider reads and writes its database, hashes the password and creates the session at Identity. That can take
-/// longer than an access check on a busy host, and a sign-in that is given up may have spent a single-use code.
+/// longer than an access check on a busy host, and a sign-in that is given up may have spent a single-use code. The return
+/// from an external identity provider has as long: the adapter exchanges the code there and then asks Identity.
 const SIGN_IN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long such a return waits for a place at the adapters before that. The start of a sign-in waits within its own time.
+const ADAPTER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Requests that sign in at the credential provider. Identity checks the provider's policy again for each session.
 fn signs_in(path: &str) -> bool {
@@ -204,13 +213,13 @@ async fn provider_reply(outbound: reqwest::RequestBuilder, limit: std::time::Dur
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
-pub async fn workspace(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+pub async fn workspace(State(app): State<Arc<App>>) -> Result<Response> {
     if app.administration_only { return Err(StatusCode::NOT_FOUND); }
-    static_shell(request.uri().path(), true).await
+    page(&app.pages, "/index.html")
 }
 
-pub async fn shell(request: Request) -> Result<Response> {
-    static_shell(request.uri().path(), false).await
+pub async fn shell(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    page(&app.pages, match request.uri().path() { "/" => "/index.html", path => path })
 }
 
 /// The Shell's Content Security Policy. `media-src 'self' blob:` lets application modules play audio and video they
@@ -218,33 +227,14 @@ pub async fn shell(request: Request) -> Result<Response> {
 pub(crate) const SHELL_CSP: &str =
     "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
-async fn static_shell(path: &str, workspace: bool) -> Result<Response> {
-    let root = std::env::var("FP_SHELL_DIST").map_err(|_| StatusCode::NOT_FOUND)?;
-    serve_shell(&root, path, workspace).await
-}
-
-async fn serve_shell(root: &str, path: &str, workspace: bool) -> Result<Response> {
-    let (relative, mime) = if workspace || path == "/" {
-        ("index.html", "text/html; charset=utf-8")
-    } else {
-        let asset = path.strip_prefix("/assets/").ok_or(StatusCode::NOT_FOUND)?;
-        if asset.is_empty() || asset.len() > 128 || !asset.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
-            return Err(StatusCode::NOT_FOUND);
-        }
-        let mime = match asset.rsplit_once('.').map(|(_, ext)| ext) {
-            Some("js") => "text/javascript; charset=utf-8",
-            Some("css") => "text/css; charset=utf-8",
-            Some("png") => "image/png",
-            _ => return Err(StatusCode::NOT_FOUND),
-        };
-        (&path[1..], mime)
-    };
-    let bytes = tokio::fs::read(std::path::Path::new(root).join(relative)).await.map_err(|_| StatusCode::NOT_FOUND)?;
+fn page(pages: &super::held::Pages, path: &str) -> Result<Response> {
+    let (mime, bytes) = pages.get(path).ok_or(StatusCode::NOT_FOUND)?;
     Response::builder().header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
         .header("referrer-policy", "no-referrer")
         .header("content-security-policy", SHELL_CSP)
+        .extension(super::held::Shared)
         .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
@@ -436,8 +426,27 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
     Ok((visible_applications, degraded))
 }
 
+/// Until when after its start a catalog check without an answer is asked again. An application that is really away must
+/// not hold up the catalog of the others: the Shell waits 1.8 seconds for it.
+const REPEAT_UNTIL: std::time::Duration = std::time::Duration::from_millis(800);
+
+/// Asks CHECK once more when it got no answer, never after a refusal and never when Identity had no free place: more
+/// questions would only keep it busy. The pause is random, so that checks which failed
+/// together do not come back together. The caller's time limit covers all attempts.
+async fn repeated<T, F: Future<Output = Result<T>>>(check: impl Fn() -> F) -> Result<T> {
+    let started = tokio::time::Instant::now();
+    match check().await {
+        Err(UNAVAILABLE) if started.elapsed() < REPEAT_UNTIL => {
+            let random = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
+            tokio::time::sleep(std::time::Duration::from_millis(50 + random / 2)).await;
+            check().await
+        }
+        answer => answer,
+    }.map_err(super::plain)
+}
+
 async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(Vec<CandidateRoute>, serde_json::Value)> {
-    if timeout(CHECK_TIMEOUT, lookup(app, handle, Some(organization)))
+    if timeout(CHECK_TIMEOUT, repeated(|| distinct_lookup(app, handle, Some(organization))))
         .await.map_err(|_| UNAVAILABLE)??.is_none() {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -463,7 +472,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
             path:route.path.clone(), method:axum::http::Method::GET, capability:None };
         async move {
             if !super::canonical_path(&access.path) { return (route, RouteCheck::Unavailable); }
-            let checked = timeout(CHECK_TIMEOUT, async {
+            let checked = timeout(CHECK_TIMEOUT, repeated(|| async {
                 let binding = access.route().await?;
                 if binding["route"]["pluginId"] != route.plugin_id ||
                     binding["destination"]["candidate"] != route.candidate {
@@ -471,7 +480,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                 }
                 access.authorize(&binding).await?;
                 Ok(())
-            }).await.ok();
+            })).await.ok();
             (route, RouteCheck::of(checked))
         }
     }));
@@ -611,16 +620,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
         return Err(StatusCode::NOT_FOUND);
     }
     let root = std::env::var("FP_FRONTEND_BLOBS").map_err(|_| StatusCode::NOT_FOUND)?;
-    let path = std::path::Path::new(&root).join(&hash);
-    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 { return Err(StatusCode::NOT_FOUND); }
-    use tokio::io::AsyncReadExt;
-    let file = tokio::fs::File::open(path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    let mut bytes = Vec::new();
-    file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes).await.map_err(|_| UNAVAILABLE)?;
-    let observed: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
-        .as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-    if observed != hash { return Err(UNAVAILABLE); }
+    let bytes = app.modules.get(root.as_ref(), &hash).await?;
     let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await?.visible;
     if current.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
@@ -628,7 +628,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
     Response::builder().header(header::CONTENT_TYPE, "text/javascript; charset=utf-8")
         .header("cross-origin-resource-policy", "same-origin")
         .header(header::CACHE_CONTROL, "no-store").header("x-content-type-options", "nosniff")
-        .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+        .extension(super::held::Shared).body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
 /// Enabled provider IDs from Identity. The sign-in page offers only configured adapters whose provider is enabled;
@@ -679,6 +679,8 @@ fn link_session_digest(handle: &str) -> String {
         .map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn client_address(extensions: &axum::http::Extensions) -> Option<IpAddr> { extensions.get::<Refusal>()?.address() }
+
 /// Names the adapter that owns the pending browser flow, so the fixed callback reaches the same adapter.
 const PROVIDER_COOKIE: &str = "__Host-fp_oidc_provider";
 const CLEAR_FLOW: &str = "__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
@@ -719,10 +721,11 @@ pub async fn begin_federation(State(app): State<Arc<App>>, request: Request) -> 
         _ => None,
     };
     let link_handle = if binding_path.is_some() { Some(session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?) } else { None };
+    let address = client_address(request.extensions());
     let body = timeout(CHECK_TIMEOUT, to_bytes(request.into_body(), 256)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let (id, (peer, approved)) = chosen_provider(&app.federation, &body)?;
     let begin = match link_handle.zip(binding_path) { Some((handle,path)) => Begin::Bound(handle,path), None => Begin::SignIn };
-    forward_federation_begin(&app,id,peer,approved,begin).await
+    forward_federation_begin(&app,address,id,peer,approved,begin).await
 }
 
 
@@ -741,6 +744,7 @@ pub async fn begin_federated_invitation(State(app): State<Arc<App>>, request: Re
         return Err(DENIED);
     }
     if app.federation.is_empty() || app.local_auth.is_some() || !app.local_enrollment { return Err(StatusCode::NOT_FOUND); }
+    let address = client_address(request.extensions());
     let body = timeout(CHECK_TIMEOUT, to_bytes(request.into_body(), 512)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let choice: InvitationChoice = serde_json::from_slice(&body).map_err(|_| INVALID)?;
     if choice.token.len() != 43 || !choice.token.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)) {
@@ -751,7 +755,7 @@ pub async fn begin_federated_invitation(State(app): State<Arc<App>>, request: Re
         None => Vec::new(),
     };
     let (id, (peer, approved)) = chosen_provider(&app.federation, &selection)?;
-    forward_federation_begin(&app,id,peer,approved,Begin::Invitation(choice.token)).await
+    forward_federation_begin(&app,address,id,peer,approved,Begin::Invitation(choice.token)).await
 }
 
 #[derive(serde::Deserialize)]
@@ -783,7 +787,7 @@ pub async fn begin_administrator_step_up(State(app): State<Arc<App>>, request: R
     let command = serde_json::to_vec(&json!({"accountId":account.to_string(),"assigned":change.assigned,
         "revision":revision,"requestId":request_id.to_string()})).map_err(|_| UNAVAILABLE)?;
     let (id, (peer, approved)) = chosen_provider(&app.federation, &[])?;
-    forward_federation_begin(&app,id,peer,approved,Begin::StepUp(handle,command)).await
+    forward_federation_begin(&app,client_address(&parts.extensions),id,peer,approved,Begin::StepUp(handle,command)).await
 }
 
 /// What the adapter is asked to start.
@@ -798,9 +802,10 @@ enum Begin<'a> {
     StepUp(String, Vec<u8>),
 }
 
-async fn forward_federation_begin(app: &App, provider: &str, peer: &super::Peer, approved: &reqwest::Url,
-    begin: Begin<'_>) -> Result<Response> {
+async fn forward_federation_begin(app: &App, address: Option<IpAddr>, provider: &str, peer: &super::Peer,
+    approved: &reqwest::Url, begin: Begin<'_>) -> Result<Response> {
     timeout(CHECK_TIMEOUT, async {
+        let _place = app.adapters.open(address, CHECK_TIMEOUT).await?;
         let upstream = match begin {
             Begin::Bound(handle, path) => {
                 if lookup(app,&handle,None).await?.is_none() { return Err(StatusCode::UNAUTHORIZED); }
@@ -869,7 +874,14 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
         || (app.administration_only && app.authentication_policy_administration) {
         current_handle.as_deref().map(link_session_digest)
     } else { None };
-    timeout(CHECK_TIMEOUT, async {
+    let address = client_address(request.extensions());
+    // The browser shows the answer as a page, so also a failure leads to one of the Shell, which starts a new sign-in.
+    let ended = |result: &str| Response::builder().status(StatusCode::SEE_OTHER).header(header::CACHE_CONTROL, "no-store")
+        .header(header::REFERRER_POLICY, "no-referrer").header(header::LOCATION, format!("/?auth={result}"))
+        .header(header::SET_COOKIE, CLEAR_PROVIDER).header(header::SET_COOKIE, CLEAR_FLOW)
+        .body(Body::empty()).map_err(|_| UNAVAILABLE);
+    let Ok(_place) = app.adapters.open(address, ADAPTER_WAIT).await else { return ended("busy") };
+    let answer = timeout(SIGN_IN_TIMEOUT, async {
         let mut request_to_adapter = peer.client.get(peer.url("/api/v1/auth/oidc/callback", Some(query)))
             .header(header::COOKIE, format!("__Host-fp_oidc={cookie}"));
         if let Some(hash) = link_digest {
@@ -890,7 +902,11 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
                     Some("migrated") => "/?auth=migrate-failed",
                     _ => "/?auth=link-failed",
                 }
-            } else if stepped == Some("conflict") { "/?auth=administrator-conflict" }
+            } else if upstream.status()==StatusCode::GATEWAY_TIMEOUT { "/?auth=provider-slow" }
+            // The adapter got no answer from Identity, or this browser did not get the answer to the same return.
+            else if upstream.status()==StatusCode::BAD_GATEWAY
+                || unique_header(upstream.headers(),"x-fp-flow-result")==Some("used") { "/?auth=unconfirmed" }
+            else if stepped == Some("conflict") { "/?auth=administrator-conflict" }
             else if stepped == Some("refused") { "/?auth=step-up-required" }
             else if invitation == Some("refused") { "/?auth=invitation-failed" }
             else { "/?auth=failed" };
@@ -928,7 +944,9 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
         let mut response = response;
         for value in cookies { response = response.header(header::SET_COOKIE, value); }
         response.header(header::LOCATION, "/").body(Body::empty()).map_err(|_| UNAVAILABLE)
-    }).await.map_err(|_| UNAVAILABLE)?
+    }).await.unwrap_or(Err(UNAVAILABLE));
+    // Whether the sign-in or the change took effect is not known here.
+    if answer.as_ref().err() == Some(&UNAVAILABLE) { ended("unconfirmed") } else { answer }
 }
 
 pub async fn logout(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -1124,21 +1142,44 @@ impl AuditPage {
     }
 }
 
-/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors.
-async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::header::HeaderMap, Vec<u8>)> {
+/// The session behind an open export. Its permission is checked until the browser has the whole export.
+pub(super) struct AuditReader { app: Arc<App>, handle: String, organization: String, actor: String, until: Instant }
+
+impl AuditReader {
+    pub(super) async fn check(&self) -> Result<(String, Confirmation)> {
+        let started = Instant::now();
+        // A browser that takes a little now and then would keep the place for hours.
+        if started >= self.until { return Err(StatusCode::REQUEST_TIMEOUT); }
+        let actor = timeout(CHECK_TIMEOUT, audit_actor(&self.app, &self.handle, &self.organization)).await.map_err(|_| UNAVAILABLE)??;
+        if actor != self.actor { return Err(DENIED); }
+        Ok((String::new(), Confirmation::new(started)))
+    }
+}
+
+/// Too many exports are open. The page tells this apart from a failure.
+fn export_limit() -> Response {
+    (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store")], axum::Json(json!({"code":"EXPORT_LIMIT"}))).into_response()
+}
+
+/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors, and so does its limit
+/// on exports.
+async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::Response, Vec<u8>)> {
     let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
     match response.status().as_u16() {
         200 => {}
         400 => return Err(INVALID),
         401 | 403 | 404 | 409 => return Err(DENIED),
+        429 => return Err(StatusCode::TOO_MANY_REQUESTS),
         _ => return Err(UNAVAILABLE),
     }
-    let mut body = Vec::new();
+    let size = response.content_length().unwrap_or(0);
+    if size > limit as u64 { return Err(UNAVAILABLE); }
+    let mut body = Vec::with_capacity(size as usize);
     while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
         if body.len() + chunk.len() > limit { return Err(UNAVAILABLE); }
         body.extend_from_slice(&chunk);
     }
-    Ok((response.headers().clone(), body))
+    Ok((response, body))
 }
 
 pub async fn audit_access(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -1173,7 +1214,9 @@ pub async fn read_audit(State(app): State<Arc<App>>, axum::extract::Query(page):
 }
 
 /// Scoped JSON Lines download on the administrative origin only. Authorization is checked before and after
-/// the upstream read, and the record cursor to resume from is relayed when Audit capped the export.
+/// the upstream read and until the browser has everything, and the record cursor to resume from is relayed when Audit
+/// capped the export. An export keeps its place until then. It ends when the browser takes nothing for IDLE_LIMIT, or
+/// after the total time for an export.
 pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page): axum::extract::Query<AuditPage>,
     request: Request) -> Result<Response>
 {
@@ -1190,23 +1233,32 @@ pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page
     let query = page.query(organization)?;
     timeout(AUDIT_EXPORT_TIMEOUT, async {
         let actor = audit_actor(&app, &handle, organization).await?;
+        let account = Uuid::parse_str(&actor).map_err(|_| UNAVAILABLE)?;
+        let Ok(slots) = app.exports.open(None, account, organization) else { return Ok(export_limit()) };
         let proof = signer.proof("fp.audit", "audit:read",
             json!({"jti":Uuid::new_v4().to_string(),"sub":actor,"organization_id":organization}))?;
         let upstream = peer.client.get(peer.url("/api/v1/audit/records/export", None)).bearer_auth(proof).query(&query);
-        let (headers, body) = audit_reply(upstream, AUDIT_EXPORT_LIMIT).await?;
-        let next = match headers.get("fp-audit-next-sequence") {
+        let (upstream, body) = match audit_reply(upstream, AUDIT_EXPORT_LIMIT).await {
+            Err(StatusCode::TOO_MANY_REQUESTS) => return Ok(export_limit()),
+            reply => reply?,
+        };
+        let next = match upstream.headers().get("fp-audit-next-sequence") {
             None => None,
             Some(value) => Some(value.to_str().ok().and_then(|text| text.parse::<u64>().ok())
                 .filter(|sequence| *sequence <= 9_007_199_254_740_991).ok_or(UNAVAILABLE)?),
         };
-        if audit_actor(&app, &handle, organization).await? != actor { return Err(DENIED); }
+        let until = Instant::now() + app.pace.held;
+        let reader = AuditReader { app: app.clone(), handle, organization: organization.to_owned(), actor, until };
+        let (_, confirmed) = reader.check().await?;
         let mut reply = Response::builder()
             .header(header::CONTENT_TYPE, "application/x-ndjson")
             .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"audit-{organization}.jsonl\""))
             .header(header::CACHE_CONTROL, "no-store")
             .header("x-content-type-options", "nosniff");
         if let Some(sequence) = next { reply = reply.header("fp-audit-next-sequence", sequence); }
-        reply.body(Body::from(body)).map_err(|_| UNAVAILABLE)
+        // The upstream reply has ended; what is left of the export is in BODY.
+        reply.body(super::stream_body(Transfer { authority: Authority::Audit(reader), binding: serde_json::Value::Null, upstream,
+            confirmed, buffered: body.into(), refusal: super::refusal(&parts), slots })).map_err(|_| UNAVAILABLE)
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
@@ -1749,7 +1801,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         if test_sign_in && status == StatusCode::OK {
             let id = provider.ok_or(UNAVAILABLE)?;
             let (adapter, approved) = app.federation.get(id).ok_or(UNAVAILABLE)?;
-            return forward_federation_begin(&app,id,adapter,approved,
+            return forward_federation_begin(&app,client_address(&parts.extensions),id,adapter,approved,
                 Begin::Bound(handle,"/internal/v1/oidc/test-sign-in/begin")).await;
         }
         if discovery && status == StatusCode::OK {
@@ -2097,6 +2149,65 @@ mod sign_in_tests {
         }
     }
 
+    /// The browser shows what the return from the identity provider answers, so it is always a page of the Shell.
+    #[tokio::test]
+    async fn the_return_from_a_slow_identity_provider_ends_at_the_shell() {
+        let adapter = axum::Router::new().fallback(|request: Request| async move {
+            match request.uri().query() {
+                Some("slow") => {
+                    tokio::time::sleep(CHECK_TIMEOUT + std::time::Duration::from_secs(1)).await;
+                    ([(header::SET_COOKIE, "__Host-fp_session=fixture")], "{}").into_response()
+                }
+                Some("too-slow") => StatusCode::GATEWAY_TIMEOUT.into_response(),
+                Some("refused") => StatusCode::UNAUTHORIZED.into_response(),
+                Some("no-session") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                Some("no-identity") => StatusCode::BAD_GATEWAY.into_response(),
+                Some("again") => (StatusCode::UNAUTHORIZED, [("x-fp-flow-result", "used")]).into_response(),
+                Some("failed") => StatusCode::OK.into_response(),
+                _ => std::future::pending().await,
+            }
+        });
+        let mut app = crate::upload::tests::with_provider(adapter).await;
+        let peer = app.local_auth.take().unwrap();
+        app.federation.insert("fixture".into(), (peer, "https://provider.invalid".parse().unwrap()));
+        let app = Arc::new(app);
+        let back = |query: &str| {
+            let request = Request::get(format!("/api/v1/auth/oidc/callback?{query}"))
+                .header(header::COOKIE, format!("__Host-fp_oidc={}; __Host-fp_oidc_provider=fixture", "s".repeat(43)));
+            complete_federation(State(app.clone()), request.body(Body::empty()).unwrap())
+        };
+        let began = Instant::now();
+        let (slow, too_slow, refused, no_session, no_identity, again, failed, silent) = tokio::join!(back("slow"),
+            back("too-slow"), back("refused"), back("no-session"), back("no-identity"), back("again"), back("failed"),
+            back("silent"));
+        assert!(began.elapsed() < SIGN_IN_TIMEOUT + std::time::Duration::from_secs(2));
+        for (answer, destination, cookies) in [
+            (slow, "/", vec![CLEAR_PROVIDER, "__Host-fp_session=fixture"]),
+            (too_slow, "/?auth=provider-slow", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (refused, "/?auth=failed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (no_session, "/?auth=failed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (no_identity, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (again, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (failed, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (silent, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+        ] {
+            let answer = answer.unwrap();
+            assert_eq!((answer.status(), answer.headers()[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, destination));
+            assert_eq!(answer.headers().get_all(header::SET_COOKIE).iter().collect::<Vec<_>>(), cookies);
+        }
+
+        // Without a place it does not reach the adapter, and says so.
+        let limit = std::time::Duration::from_secs(60);
+        let mut held = Vec::new();
+        while let Ok(Ok(place)) = timeout(std::time::Duration::from_millis(50), app.adapters.open(None, limit)).await { held.push(place); }
+        let began = Instant::now();
+        let answer = back("refused").await.unwrap();
+        assert_eq!(answer.headers()[header::LOCATION], "/?auth=busy");
+        assert!(began.elapsed() < ADAPTER_WAIT + std::time::Duration::from_secs(1));
+        drop(held);
+        assert_eq!(back("refused").await.unwrap().headers()[header::LOCATION], "/?auth=failed");
+    }
+
     #[tokio::test]
     async fn a_sign_in_slower_than_a_check_still_gets_its_session() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2187,6 +2298,39 @@ mod catalog_tests {
         assert_eq!(served, json!({"contacts.contact-actions":{"fields":{"email":{"maxLength":254,"format":"email"}}}}));
     }
 
+    #[tokio::test]
+    async fn a_catalog_check_is_repeated_without_an_answer_and_never_after_a_refusal() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let asked = AtomicUsize::new(0);
+        let ask = |answers: &'static [Result<()>]| {
+            asked.store(0, Relaxed);
+            repeated(|| async { answers[asked.fetch_add(1, Relaxed).min(answers.len() - 1)] })
+        };
+        assert_eq!(ask(&[Err(UNAVAILABLE), Ok(())]).await, Ok(()));
+        assert_eq!(asked.load(Relaxed), 2);
+        assert_eq!(ask(&[Err(DENIED), Ok(())]).await, Err(DENIED));
+        assert_eq!(asked.load(Relaxed), 1, "a refusal is final");
+        assert_eq!(ask(&[Err(UNAVAILABLE), Err(DENIED), Ok(())]).await, Err(DENIED));
+        assert_eq!(asked.load(Relaxed), 2, "a refusal ends the repetition");
+
+        // An application that is away stays unavailable, and soon enough for the rest of the catalog.
+        let started = tokio::time::Instant::now();
+        assert_eq!(ask(&[Err(UNAVAILABLE)]).await, Err(UNAVAILABLE));
+        assert_eq!(asked.load(Relaxed), 2, "once more only");
+        assert_eq!(ask(&[Err(crate::BUSY), Ok(())]).await, Err(UNAVAILABLE));
+        assert_eq!(asked.load(Relaxed), 1, "Identity had no free place");
+        assert!(started.elapsed() < std::time::Duration::from_millis(1000));
+        // A check that failed late is not asked again.
+        asked.store(0, Relaxed);
+        let late = repeated(|| async {
+            asked.fetch_add(1, Relaxed);
+            tokio::time::sleep(REPEAT_UNTIL).await;
+            Err::<(), _>(UNAVAILABLE)
+        });
+        assert_eq!(late.await, Err(UNAVAILABLE));
+        assert_eq!(asked.load(Relaxed), 1);
+    }
+
     #[test]
     fn only_a_completed_allow_is_visible() {
         assert_eq!(RouteCheck::of(Some(Ok(()))), RouteCheck::Visible);
@@ -2263,15 +2407,17 @@ mod catalog_tests {
 mod shell_csp_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn the_shell_and_its_assets_carry_the_exact_policy() {
+    #[test]
+    fn the_shell_and_its_assets_carry_the_exact_policy() {
         let root = std::env::temp_dir().join(format!("fp-shell-csp-{}", std::process::id()));
         std::fs::create_dir_all(root.join("assets")).unwrap();
         std::fs::write(root.join("index.html"), "<!doctype html>").unwrap();
         std::fs::write(root.join("assets/app.js"), "export {}").unwrap();
-        let root = root.to_str().unwrap();
-        for (path, workspace) in [("/", false), ("/w/files", true), ("/assets/app.js", false)] {
-            let response = serve_shell(root, path, workspace).await.unwrap();
+        std::fs::write(root.join("assets/notes.txt"), "not a file of the Shell").unwrap();
+        let pages = crate::held::Pages::load(&root).unwrap();
+        assert_eq!(page(&pages, "/assets/notes.txt").unwrap_err(), StatusCode::NOT_FOUND);
+        for path in ["/index.html", "/assets/app.js"] {
+            let response = page(&pages, path).unwrap();
             assert_eq!(response.headers()["content-security-policy"],
                 "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
                 "{path}");

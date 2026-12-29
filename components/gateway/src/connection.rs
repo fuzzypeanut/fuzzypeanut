@@ -77,7 +77,8 @@ pub(crate) fn limit(builder: &mut Builder<TokioExecutor>, kept_time: Duration) {
         .max_header_list_size(8 * 1024).max_concurrent_streams(STREAMS)
         // Enough for 40 Mbit/s to a client 100 ms away.
         .initial_stream_window_size(512 * 1024).initial_connection_window_size(512 * 1024)
-        .max_send_buf_size(128 * 1024);
+        // For each request, on top of what the kernel keeps. Many answers can wait at once, and more makes none faster.
+        .max_send_buf_size(16 * 1024);
 }
 
 struct Stranger {
@@ -179,7 +180,7 @@ impl Default for Connections {
 }
 
 /// One client can have many IPv6 addresses, but they share a network of 64 bits.
-fn network(address: IpAddr) -> IpAddr {
+pub(crate) fn network(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
         IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() >> 64 << 64).into(),
         address => address,

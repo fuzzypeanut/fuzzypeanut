@@ -20,9 +20,15 @@ pub(crate) struct Pace {
     idle: Duration,
     /// How long a body can take in all. Five minutes are enough for the largest one at 14 KB each second.
     total: Duration,
+    /// How long a client can take for an answer that is held whole.
+    pub(crate) held: Duration,
+    /// How long an application can work before its answer begins. The longest known work, an assistant's in Mail, takes
+    /// up to four minutes.
+    pub(crate) answer: Duration,
 }
 
-pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(20), idle: IDLE_LIMIT, total: Duration::from_secs(300) };
+pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(20), idle: IDLE_LIMIT, total: Duration::from_secs(300),
+    held: Duration::from_secs(600), answer: Duration::from_secs(300) };
 
 pub(crate) struct Upload {
     pace: Pace,
@@ -102,7 +108,16 @@ pub(crate) mod tests {
         proofs: AtomicU64,
         /// Requests that reached the application.
         served: AtomicU64,
+        /// Audit has as many exports as it allows.
+        full: AtomicBool,
+        /// Readiness proofs that Identity was asked about, whether it has withdrawn the workload's key, and whether it
+        /// has stopped answering.
+        readiness: AtomicU64,
+        key_withdrawn: AtomicBool,
+        silent: AtomicBool,
     }
+
+    const EXPORT: usize = 8 * 1024 * 1024;
 
     fn handle(seed: u8) -> String { URL_SAFE_NO_PAD.encode([seed; 32]) }
 
@@ -120,10 +135,11 @@ pub(crate) mod tests {
 
     async fn services(world: Arc<World>) -> SocketAddr {
         let (delegating, looking, admitting) = (world.clone(), world.clone(), world.clone());
-        let (checking, serving) = (world.clone(), world);
+        let (checking, exporting, proving, serving) = (world.clone(), world.clone(), world.clone(), world);
         let router = Router::new()
             .route("/internal/v1/registry/routes/resolve", post(|| async { Json(binding()) }))
             .route("/internal/v1/identity/delegations", post(move |Json(input): Json<Value>| async move {
+                if delegating.silent.load(Ordering::Acquire) { std::future::pending::<()>().await; }
                 let account = delegating.accounts.lock().unwrap().get(input["handle"].as_str().unwrap()).copied();
                 let account = account.ok_or(StatusCode::UNAUTHORIZED)?;
                 let number = delegating.proofs.fetch_add(1, Ordering::AcqRel) + 1;
@@ -141,7 +157,10 @@ pub(crate) mod tests {
                     "candidate":binding["destination"]["candidate"]}))
             }))
             // A device's password is the handle of its member here. Each check is one of the proofs.
-            .route("/internal/v1/identity/devices/access", post(move |Json(input): Json<Value>| async move {
+            .route("/internal/v1/identity/devices/access", post(move |headers: HeaderMap, Json(input): Json<Value>| async move {
+                if admitting.silent.load(Ordering::Acquire) { std::future::pending::<()>().await; }
+                // Only a repeated check may say that it is one.
+                if headers.contains_key("x-fp-recheck") != (input["recheck"] == true) { return Err(StatusCode::BAD_REQUEST); }
                 let account = admitting.accounts.lock().unwrap().get(input["password"].as_str().unwrap()).copied();
                 let account = account.ok_or(StatusCode::UNAUTHORIZED)?;
                 if input["route"].is_null() { return Ok(Json(json!({"organization":"one"}))); }
@@ -156,14 +175,25 @@ pub(crate) mod tests {
                 Json(json!({"decision":if checking.withdrawn.load(Ordering::Acquire) { "deny" } else { "allow" }}))
             }))
             .route("/.well-known/fp/readiness", post(|| async { Json(json!({"proof":"ready"})) }))
-            .route("/internal/v1/identity/workloads/readiness-proof", post(|Json(input): Json<Value>| async { Json(input) }))
+            .route("/api/v1/audit/records/export", axum::routing::get(move || async move {
+                exporting.served.fetch_add(1, Ordering::AcqRel);
+                if exporting.full.load(Ordering::Acquire) { return StatusCode::TOO_MANY_REQUESTS.into_response(); }
+                vec![b'\n'; EXPORT].into_response()
+            }))
+            .route("/internal/v1/identity/workloads/readiness-proof", post(move |Json(input): Json<Value>| async move {
+                proving.readiness.fetch_add(1, Ordering::AcqRel);
+                if proving.silent.load(Ordering::Acquire) { std::future::pending::<()>().await; }
+                if proving.key_withdrawn.load(Ordering::Acquire) { Err(StatusCode::UNAUTHORIZED) } else { Ok(Json(input)) }
+            }))
             // The application answers with what it received, and the number of the proof it came with.
             .fallback(move |request: Request| async move {
                 let proof = unique_header(request.headers(), "authorization").unwrap().rsplit('.').nth(1).unwrap().to_owned();
                 let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof).unwrap()).unwrap();
                 serving.served.fetch_add(1, Ordering::AcqRel);
+                if request.uri().path().ends_with("/silent") { std::future::pending::<()>().await; }
+                if request.uri().path().ends_with("/large") { return vec![b'x'; EXPORT].into_response(); }
                 let body = to_bytes(request.into_body(), REQUEST_LIMIT).await.unwrap();
-                Json(json!({"size":body.len(),"proof":claims["number"]}))
+                Json(json!({"size":body.len(),"proof":claims["number"]})).into_response()
             })
             .layer(axum::extract::DefaultBodyLimit::disable());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -190,8 +220,10 @@ pub(crate) mod tests {
         App { public_origin: ORIGIN.into(), application_origin: None, administration_only: false, registry: peer(),
             identity: peer(), authorization: peer(), registry_key: signer(), identity_key: signer(),
             workloads: BTreeMap::from([(text("workloadIdentity"), Arc::new(workload))]), dynamic: None,
-            places: places::Places::new(),
-            streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: TEST, local_auth: None, local_provider_id: None,
+            places: places::Places::new(), adapters: places::Adapters::new(),
+            streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
+            exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages: held::Pages::default(),
+            modules: held::Modules::default(), readiness: readiness::Checks::default(), pace: TEST, local_auth: None, local_provider_id: None,
             federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
             federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
             session_revocation_key: Some(signer()), membership_key: None, account_administration_key: None, local_enrollment: false,
@@ -231,7 +263,8 @@ pub(crate) mod tests {
     }
 
     /// Real sockets need real time, so the limits are shorter here.
-    const TEST: Pace = Pace { unknown: PACE.unknown, idle: Duration::from_secs(1), total: Duration::from_secs(4) };
+    const TEST: Pace = Pace { unknown: PACE.unknown, idle: Duration::from_secs(1), total: Duration::from_secs(4),
+        held: PACE.held, answer: Duration::from_secs(4) };
     const TICK: Duration = Duration::from_millis(100);
     /// What Files sends for one part of a file.
     const PART: usize = 4_128_768;
@@ -250,6 +283,87 @@ pub(crate) mod tests {
         assert_eq!((before, &reply["proof"]), (1, &json!(2)));
         tokio::time::sleep(TICK).await;
         assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all));
+    }
+
+    fn access(app: &Arc<App>, seed: u8) -> Access {
+        Access { app: app.clone(), org: "one".into(), method: axum::http::Method::GET, handle: handle(seed), capability: None,
+            path: "/api/v1/plugins/org.example.files/x".into() }
+    }
+
+    #[tokio::test]
+    async fn members_share_the_readiness_check_and_nothing_else() {
+        let (world, app) = members(3).await;
+        let checks = (0..30).map(|number| { let app = app.clone(); async move { access(&app, number % 3).check(&binding()).await.map(|_| ()) } });
+        assert!(futures_util::future::join_all(checks).await.iter().all(Result::is_ok));
+        assert_eq!((world.readiness.load(Ordering::Acquire), world.proofs.load(Ordering::Acquire)), (1, 30));
+        // Neither a member without a session nor a withdrawn permission profits from it.
+        assert_eq!(access(&app, 99).check(&binding()).await.err(), Some(DENIED));
+        world.withdrawn.store(true, Ordering::Release);
+        assert_eq!(access(&app, 0).check(&binding()).await.err(), Some(DENIED));
+        world.withdrawn.store(false, Ordering::Release);
+        // The connection test of an administrator makes its own check.
+        assert_eq!(world.readiness.load(Ordering::Acquire), 1);
+        assert_eq!(access(&app, 0).ready(&binding()).await, Ok(()));
+        world.key_withdrawn.store(true, Ordering::Release);
+        assert_eq!((access(&app, 0).ready(&binding()).await, world.readiness.load(Ordering::Acquire)), (Err(DENIED), 3));
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_readiness_key_is_noticed_after_a_second() {
+        let (world, app) = members(1).await;
+        let start = Instant::now();
+        assert!(access(&app, 0).check(&binding()).await.is_ok());
+        world.key_withdrawn.store(true, Ordering::Release);
+        tokio::time::sleep_until(start + Duration::from_millis(1100)).await;
+        for _ in 0..2 { assert_eq!(access(&app, 0).check(&binding()).await.err(), Some(DENIED)); }
+        world.key_withdrawn.store(false, Ordering::Release);
+        assert!(access(&app, 0).check(&binding()).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_transfer_ends_in_five_seconds_when_the_key_is_withdrawn_and_identity_stops() {
+        let (world, app) = members(1).await;
+        assert!(access(&app, 0).check(&binding()).await.is_ok());
+        let withdrawn = Instant::now();
+        world.key_withdrawn.store(true, Ordering::Release);
+        // The transfer's last successful check uses the readiness from before the withdrawal, as late as it can.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let (_, last) = access(&app, 0).check(&binding()).await.unwrap();
+        assert!(last.since <= withdrawn && last.due > withdrawn + CHECK_INTERVAL);
+        world.silent.store(true, Ordering::Release);
+        tokio::time::sleep_until(last.due).await;
+        let (access, binding) = (access(&app, 0), binding());
+        assert_eq!(recheck(last, || access.check(&binding)).await.err(), Some(UNAVAILABLE));
+        assert!(withdrawn.elapsed() < Duration::from_secs(5), "{:?}", withdrawn.elapsed());
+        assert!(withdrawn.elapsed() > Duration::from_secs(4), "{:?}", withdrawn.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_device_transfer_admitted_on_a_shared_check_ends_in_five_seconds_too() {
+        use crate::carddav::{Dav, serve};
+        let ended = |dav: Dav, path: &'static str| async move {
+            let (world, app) = members(1).await;
+            assert!(access(&app, 0).check(&binding()).await.is_ok());
+            let withdrawn = Instant::now();
+            world.key_withdrawn.store(true, Ordering::Release);
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            let login = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", Uuid::new_v4(), handle(0)));
+            let response = serve(app.clone(), dav, Request::builder().uri(path).header("authorization", format!("Basic {login}"))
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!((response.status(), world.readiness.load(Ordering::Acquire)), (StatusCode::OK, 1), "the shared check admitted it");
+            world.silent.store(true, Ordering::Release);
+            // A client that takes the answer too slowly to have it all before the end.
+            let (mut body, mut size) = (response.into_body().into_data_stream(), 0);
+            while let Some(Ok(piece)) = futures_util::StreamExt::next(&mut body).await {
+                size += piece.len();
+                tokio::time::sleep(TICK / 2).await;
+            }
+            assert!(size < EXPORT, "the whole answer arrived");
+            withdrawn.elapsed()
+        };
+        // Files streams both ways from the start; Contacts takes the request first.
+        let (files, contacts) = tokio::join!(ended(Dav::Files, "/dav/webdav/large"), ended(Dav::Contacts, "/dav/carddav/books/large"));
+        for time in [files, contacts] { assert!((Duration::from_secs(4)..Duration::from_secs(5)).contains(&time), "{files:?} {contacts:?}"); }
     }
 
     #[tokio::test]
@@ -377,6 +491,17 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn an_application_that_never_answers_loses_its_slot() {
+        let (_, app) = members(1).await;
+        let start = Instant::now();
+        let mut silent = request(&handle(0), Body::empty());
+        *silent.uri_mut() = "/api/v1/plugins/org.example.files/silent".parse().unwrap();
+        assert_eq!(proxy(State(app.clone()), silent).await.status(), StatusCode::GATEWAY_TIMEOUT);
+        assert!((TEST.answer..TEST.answer * 2).contains(&start.elapsed()), "{:?}", start.elapsed());
+        assert_eq!(app.answers.all.available_permits(), ANSWERS.all);
+    }
+
+    #[tokio::test]
     async fn one_member_cannot_hold_every_answer() {
         let (world, app) = members(2).await;
         let mut open = Vec::new();
@@ -438,6 +563,314 @@ pub(crate) mod tests {
         assert_eq!(answer(&app, 0, Body::from("small")).await, (StatusCode::OK, json!({"size":5,"proof":1})));
         assert_eq!(answer(&app, 0, parts(1, REQUEST_LIMIT, Duration::ZERO, false)).await.0, StatusCode::OK);
         assert_eq!(answer(&app, 0, parts(1, REQUEST_LIMIT + 1, Duration::ZERO, false)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    async fn administration(count: u8, held: Duration) -> (Arc<World>, Arc<App>) {
+        let (world, _) = members(count).await;
+        let mut app = app(world.clone()).await;
+        app.administration_only = true;
+        app.pace.held = held;
+        app.audit = Some((Peer { origin: app.registry.origin.clone(), client: app.registry.client.clone() }, signer()));
+        (world, Arc::new(app))
+    }
+
+    async fn export(app: &Arc<App>, seed: u8) -> Response {
+        let request = Request::builder().uri("/api/v1/admin/audit/export").header("x-fp-organization", "one")
+            .header("cookie", format!("__Host-fp_session={}", handle(seed))).body(Body::empty()).unwrap();
+        let page = axum::extract::Query::try_from_uri(request.uri()).unwrap();
+        crate::browser::export_audit(State(app.clone()), page, request).await.into_response()
+    }
+
+    async fn refused(response: Response) {
+        assert_eq!(response.status(), UNAVAILABLE);
+        assert_eq!(to_bytes(response.into_body(), 100).await.unwrap(), r#"{"code":"EXPORT_LIMIT"}"#);
+    }
+
+    #[tokio::test]
+    async fn an_export_keeps_its_place_until_the_browser_has_everything() {
+        let (world, app) = administration(6, PACE.held).await;
+        let free = || app.exports.all.available_permits();
+        let first = export(&app, 0).await;
+        assert_eq!((first.status(), free()), (StatusCode::OK, EXPORTS.all - 1));
+        // The same administrator has to finish it first. Audit is not asked.
+        refused(export(&app, 0).await).await;
+        assert_eq!(world.served.load(Ordering::Acquire), 1);
+        let mut others = Vec::new();
+        for seed in 1..EXPORTS.all as u8 { others.push(export(&app, seed).await); }
+        assert_eq!(free(), 0);
+        refused(export(&app, 4).await).await;
+        assert_eq!(world.served.load(Ordering::Acquire), EXPORTS.all as u64);
+        assert_eq!(to_bytes(first.into_body(), EXPORT).await.unwrap().len(), EXPORT);
+        tokio::time::sleep(TICK).await;
+        assert_eq!(free(), 1);
+        // A browser that goes away frees its place too, and Audit's own limit reads the same.
+        others.pop();
+        tokio::time::sleep(TICK).await;
+        assert_eq!(free(), 2);
+        world.full.store(true, Ordering::Release);
+        refused(export(&app, 0).await).await;
+        assert_eq!(free(), 2);
+        // An administrator who may no longer read does not get the rest.
+        world.withdrawn.store(true, Ordering::Release);
+        tokio::time::sleep(CHECK_INTERVAL * 3 / 2).await;
+        assert_eq!(free(), EXPORTS.all);
+        assert!(to_bytes(others.pop().unwrap().into_body(), EXPORT).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_export_that_the_browser_stops_reading_ends_and_frees_its_place() {
+        let (_, app) = administration(1, PACE.held).await;
+        let start = Instant::now();
+        let mut body = export(&app, 0).await.into_body().into_data_stream();
+        assert!(futures_util::StreamExt::next(&mut body).await.unwrap().is_ok());
+        tokio::time::sleep(IDLE_LIMIT - Duration::from_secs(1) - start.elapsed()).await;
+        assert_eq!(app.exports.all.available_permits(), EXPORTS.all - 1);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(app.exports.all.available_permits(), EXPORTS.all);
+        assert!(futures_util::StreamExt::next(&mut body).await.unwrap().is_err());
+        assert_eq!(export(&app, 0).await.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn an_export_that_the_browser_takes_very_slowly_ends_after_its_total_time() {
+        let (_, app) = administration(1, Duration::from_secs(3)).await;
+        let start = Instant::now();
+        let mut body = export(&app, 0).await.into_body().into_data_stream();
+        while futures_util::StreamExt::next(&mut body).await.unwrap().is_ok() { tokio::time::sleep(TICK * 2).await; }
+        assert!((2..5).contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
+        tokio::time::sleep(TICK).await;
+        assert_eq!(app.exports.all.available_permits(), EXPORTS.all);
+    }
+
+    #[tokio::test]
+    async fn an_answer_for_a_device_ends_after_its_total_time_or_a_withdrawal() {
+        use crate::carddav::{Dav, serve};
+        use futures_util::StreamExt;
+        for withdrawn in [false, true] {
+            let (world, _) = members(1).await;
+            let mut app = app(world.clone()).await;
+            if !withdrawn { app.pace.held = Duration::from_secs(3); }
+            let app = Arc::new(app);
+            let login = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", Uuid::new_v4(), handle(0)));
+            let start = Instant::now();
+            let response = serve(app.clone(), Dav::Contacts, Request::builder().method("REPORT").uri("/dav/carddav/books/large")
+                .header("authorization", format!("Basic {login}")).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(app.answers.all.available_permits(), ANSWERS.all - 1);
+            world.withdrawn.store(withdrawn, Ordering::Release);
+            let mut body = response.into_body().into_data_stream();
+            while body.next().await.unwrap().is_ok() { tokio::time::sleep(TICK).await; }
+            let limit = if withdrawn { 0..3 } else { 2..5 };
+            assert!(limit.contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
+            tokio::time::sleep(TICK).await;
+            assert_eq!(app.answers.all.available_permits(), ANSWERS.all);
+        }
+    }
+
+    /// The whole answer that a transfer holds, and whether anything still refers to it.
+    struct Whole(Vec<u8>, Arc<AtomicBool>);
+
+    impl AsRef<[u8]> for Whole {
+        fn as_ref(&self) -> &[u8] { &self.0 }
+    }
+
+    impl Drop for Whole {
+        fn drop(&mut self) { self.1.store(true, Ordering::Release); }
+    }
+
+    /// ROUTER behind the limits for connections.
+    fn listen(router: Router) -> SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut server = axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections::default());
+        connection::limit(server.http_builder(), connection::KEPT_TIME);
+        tokio::spawn(server.serve(router.into_make_service()));
+        address
+    }
+
+    /// One frame of HTTP/2.
+    fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+        let size = (payload.len() as u32).to_be_bytes();
+        [&size[1..], &[kind, flags], &stream.to_be_bytes(), payload].concat()
+    }
+
+    /// The memory of this process, with the clients of the test, in MiB.
+    fn resident() -> usize {
+        std::fs::read_to_string("/proc/self/statm").unwrap().split(' ').nth(1).unwrap().parse::<usize>().unwrap() * 4 / 1024
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn clients_without_a_session_that_stop_reading_do_not_fill_the_memory() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const PATH: &str = "/assets/index-a.js";
+        let root = env::temp_dir().join(format!("fp-shell-pages-{}", std::process::id()));
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("index.html"), "<!doctype html>").unwrap();
+        // As large as the script of the Shell.
+        fs::write(root.join(&PATH[1..]), vec![b'x'; 400_000]).unwrap();
+        connection::raise_open_files();
+        let http2 = {
+            let head = [&[0x82, 0x87, 0x04, PATH.len() as u8], PATH.as_bytes(), &[0x41, 1, b'x']].concat();
+            let requests: Vec<u8> = (0..16).flat_map(|stream| frame(1, 5, stream * 2 + 1, &head)).collect();
+            [b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".as_slice(), &frame(4, 0, 0, &[0, 4, 0, 0, 0, 0]), &requests].concat()
+        };
+        let http1 = format!("GET {PATH} HTTP/1.1\r\nHost: x\r\n\r\n").into_bytes();
+        for administration_only in [false, true] {
+            for request in [&http2, &http1] {
+                let mut app = app(Arc::default()).await;
+                app.administration_only = administration_only;
+                app.pages = held::Pages::load(&root).unwrap();
+                let address = listen(router(Arc::new(app)));
+                let mut open = Vec::new();
+                for _ in 0..connection::STRANGERS {
+                    let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+                    client.write_all(request).await.unwrap();
+                    open.push(client);
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let used = resident();
+                println!("{used} MiB, administration {administration_only}, HTTP/{}", if request == &http1 { 1 } else { 2 });
+                assert!(used < 256, "{used} MiB");
+                // They all have their answer, and one more client gets the whole file.
+                for client in &open { assert!(client.try_read(&mut [0; 1]).is_ok_and(|size| size == 1)); }
+                let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+                client.write_all(format!("GET {PATH} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+                let mut reply = Vec::new();
+                client.read_to_end(&mut reply).await.unwrap();
+                let end = reply.windows(4).position(|part| part == b"\r\n\r\n").unwrap() + 4;
+                assert!(String::from_utf8_lossy(&reply[..end]).contains("content-length: 400000\r\n"));
+                assert_eq!(reply.len() - end, 400_000);
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_member_has_a_limited_number_of_whole_answers() {
+        use tower::ServiceExt;
+        let (_, app) = members(4).await;
+        // Three browsers of one member, and another member.
+        let member = Uuid::new_v4();
+        for seed in 0..3 { app.places.note(&handle(seed), Some(member)); }
+        app.places.note(&handle(3), Some(Uuid::new_v4()));
+        let router = Router::new().route("/api/v1/admin/list", axum::routing::get(async || vec![7; 100_000]))
+            .route("/api/v1/admin/small", axum::routing::get(async || "small"))
+            .route_layer(axum::middleware::from_fn_with_state(app.clone(), held::bounded));
+        let get = async |seed: u8, path: &str| router.clone().oneshot(Request::builder().uri(path)
+            .header("cookie", format!("__Host-fp_session={}", handle(seed))).body(Body::empty()).unwrap()).await.unwrap();
+        let mut open = Vec::new();
+        for browser in 0..2 {
+            for _ in 0..held::HELD.device {
+                open.push(get(browser, "/api/v1/admin/small").await);
+                open.push(get(browser, "/api/v1/admin/list").await);
+            }
+            assert_eq!(get(browser, "/api/v1/admin/list").await.status(), UNAVAILABLE);
+        }
+        assert!(open.iter().all(|response| response.status() == StatusCode::OK));
+        assert_eq!(app.held.all.available_permits(), held::HELD.all - held::HELD.account);
+        assert_eq!(get(2, "/api/v1/admin/list").await.status(), UNAVAILABLE);
+        let other = get(3, "/api/v1/admin/list").await;
+        assert_eq!(to_bytes(other.into_body(), 100_000).await.unwrap(), vec![7; 100_000]);
+        open.clear();
+        tokio::time::sleep(TICK).await;
+        assert_eq!(app.held.all.available_permits(), held::HELD.all);
+        assert_eq!(get(0, "/api/v1/admin/list").await.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_module_has_one_copy_while_clients_load_it() {
+        let root = env::temp_dir().join(format!("fp-modules-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let name = |data: &[u8]| digest(&SHA256, data).as_ref().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let (module, changed) = (name(b"export {}"), name(b"other"));
+        fs::write(root.join(&module), "export {}").unwrap();
+        fs::write(root.join(&changed), "changed").unwrap();
+        let modules = held::Modules::default();
+        let (first, second) = (modules.get(&root, &module).await.unwrap(), modules.get(&root, &module).await.unwrap());
+        assert_eq!((first.as_ref(), first.as_ptr()), (b"export {}".as_slice(), second.as_ptr()));
+        assert_eq!(modules.get(&root, &changed).await.unwrap_err(), UNAVAILABLE);
+        fs::remove_dir_all(&root).unwrap();
+        // Read again only when nobody loads it any longer.
+        assert!(modules.get(&root, &module).await.is_ok());
+        drop((first, second));
+        assert_eq!(modules.get(&root, &module).await.unwrap_err(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_page_with_every_application_and_a_phone_work_at_once() {
+        use crate::carddav::{Dav, serve};
+        let (_, app) = members(1).await;
+        let login = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", Uuid::new_v4(), handle(0)));
+        let mut open = Vec::new();
+        // As many requests as one HTTP/2 connection of a browser and one of a phone carry. Nobody reads yet.
+        for number in 0..16 {
+            open.push(proxy(State(app.clone()), request(&handle(0), Body::from("small"))).await);
+            let (dav, path) = if number % 2 == 0 { (Dav::Contacts, "/dav/carddav/books/personal/a.vcf") }
+                else { (Dav::Calendar, "/dav/caldav/calendars/personal/a.ics") };
+            open.push(serve(app.clone(), dav, Request::builder().method("PUT").uri(path)
+                .header("authorization", format!("Basic {login}")).body(Body::from("small")).unwrap()).await.unwrap());
+        }
+        assert_eq!(app.answers.all.available_permits(), ANSWERS.all - 32);
+        // The phone has its share, and the page would have too.
+        let more = serve(app.clone(), Dav::Contacts, Request::builder().uri("/dav/carddav/books/personal/a.vcf")
+            .header("authorization", format!("Basic {login}")).body(Body::empty()).unwrap()).await;
+        assert_eq!(more.unwrap_err(), UNAVAILABLE);
+        open.truncate(30);
+        tokio::time::sleep(TICK).await;
+        assert_eq!(proxy(State(app.clone()), request(&handle(0), Body::from("small"))).await.status(), StatusCode::OK);
+        for response in open {
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(!to_bytes(response.into_body(), 4096).await.unwrap().is_empty());
+        }
+        tokio::time::sleep(TICK).await;
+        assert_eq!((app.answers.all.available_permits(), app.places.free()), (ANSWERS.all, (64, STRANGERS)));
+    }
+
+    /// A connection keeps what it has queued for a client that stopped reading, also after the transfer ended.
+    #[tokio::test]
+    async fn nothing_of_a_whole_answer_stays_with_an_http2_client_that_stopped_reading() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (gone, slots) = (Arc::new(AtomicBool::new(false)), Arc::new(Semaphore::new(1)));
+        let (watched, places) = (gone.clone(), slots.clone());
+        let router = Router::new().fallback(move || {
+            let (gone, slots) = (watched.clone(), places.clone());
+            async move {
+                stream_body(Transfer { authority: Authority::Fixture(Arc::new(AtomicBool::new(true))), binding: Value::Null,
+                    upstream: axum::http::Response::new("").into(), confirmed: Confirmation::new(Instant::now()),
+                    buffered: Bytes::from_owner(Whole(vec![7; EXPORT], gone)), refusal: None,
+                    slots: vec![slots.try_acquire_owned().unwrap()] })
+            }
+        });
+        let address = listen(router.layer(axum::middleware::from_fn(connection::bounded)));
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        // SETTINGS with a window of 1,000 bytes for a stream, then HEADERS for GET https://x/.
+        client.write_all(&[b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".as_slice(), &frame(4, 0, 0, &[0, 4, 0, 0, 3, 232]),
+            &frame(1, 5, 1, &[0x82, 0x87, 0x84, 0x41, 1, b'x'])].concat()).await.unwrap();
+        // It answers pings, so its connection stays open, but never asks for more of the answer.
+        let received = Arc::new(AtomicU64::new(0));
+        let counted = received.clone();
+        let reading = tokio::spawn(async move {
+            loop {
+                let mut head = [0; 9];
+                client.read_exact(&mut head).await.unwrap();
+                let mut payload = vec![0; u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize];
+                client.read_exact(&mut payload).await.unwrap();
+                match (head[3], head[4]) {
+                    (0, _) => { counted.fetch_add(payload.len() as u64, Ordering::AcqRel); }
+                    (6, 0) => client.write_all(&frame(6, 1, 0, &payload)).await.unwrap(),
+                    _ => {}
+                }
+            }
+        });
+        tokio::time::sleep(IDLE_LIMIT - Duration::from_secs(1)).await;
+        assert_eq!((received.load(Ordering::Acquire), slots.available_permits(), gone.load(Ordering::Acquire)), (1000, 0, false));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        // The answer is gone. Its slot stays for what the connection has queued, but not for longer than the same time again.
+        assert_eq!((slots.available_permits(), gone.load(Ordering::Acquire)), (0, true));
+        tokio::time::sleep(IDLE_LIMIT).await;
+        assert_eq!(slots.available_permits(), 1);
+        assert!(!reading.is_finished());
     }
 
     #[test]

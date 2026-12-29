@@ -219,13 +219,24 @@ pub(crate) async fn manage(
     }
 }
 
+/// Set by the Gateway when it asks again for an open transfer, because the place is chosen before the body is read.
+/// Whoever sets it wrongly only waits among the checks, and is refused then.
+const RECHECK: &str = "x-fp-recheck";
+
 pub(crate) async fn access(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     supplied: Result<Json<Access>, JsonRejection>,
 ) -> Response {
-    let Ok(_permit) = app.capacity.try_acquire() else {
-        return unavailable();
+    // Open transfers ask about once a second each. They share the places of the other checks, so that they do not
+    // take those for signing out or suspending an account.
+    let recheck = headers.contains_key(RECHECK);
+    let (_check, _permit) = if recheck {
+        let Some(check) = app.capacity.wait().await else { return busy() };
+        (Some(check), None)
+    } else {
+        let Ok(permit) = app.capacity.try_acquire() else { return unavailable() };
+        (None, Some(permit))
     };
     let claims = match app
         .trust
@@ -243,7 +254,8 @@ pub(crate) async fn access(
         return unauthorized();
     };
     if input.book.as_deref().is_some_and(|name| !book(name)) || input.route.as_ref().is_some_and(|route| !route.valid())
-        || (input.recheck && input.route.is_none()) || (input.refused && !input.recheck) {
+        || (input.recheck && input.route.is_none()) || (input.refused && !input.recheck)
+        || (recheck && !input.recheck) {
         return invalid();
     }
     let Some((issuer, key, key_id)) = &app.delegation else {
@@ -261,16 +273,22 @@ pub(crate) async fn access(
                    OR EXISTS (SELECT FROM organization_provider WHERE organization_id=d.organization AND provider_id=d.provider))
             FOR SHARE OF d").bind(input.id).bind(digest.as_slice()).bind(input.protocol.name())
             .bind(&input.book).fetch_optional(&mut *tx).await?;
-        match &row {
-            Some((account,org,_)) if input.route.is_some() && !input.recheck => audit(&mut tx,input.id,*account,org,"use").await?,
+        let recorded = match &row {
+            Some((account,org,_)) if input.route.is_some() && !input.recheck => {
+                audit(&mut tx,input.id,*account,org,"use").await?;
+                true
+            }
             row if input.recheck && (input.refused || row.is_none()) => {
                 sqlx::query("INSERT INTO device_credential_event (credential,account,organization,action)
                     SELECT id,account,organization,'refuse' FROM device_credential WHERE id=$1 AND secret_digest=$2 AND protocol=$3")
                     .bind(input.id).bind(digest.as_slice()).bind(input.protocol.name()).execute(&mut *tx).await?;
+                true
             }
-            _ => {}
-        }
-        tx.commit().await?;
+            _ => false,
+        };
+        // The row lock alone makes PostgreSQL write to its log, and a commit would wait until the disk has it. Nothing
+        // is lost with a rollback here, and it holds the lock for just as long.
+        if recorded { tx.commit().await? } else { tx.rollback().await? }
         Ok(row)
     }.await;
     let (account, organization, books) = match result {

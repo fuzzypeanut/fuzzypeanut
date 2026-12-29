@@ -69,7 +69,9 @@ cleanup() {
           docker exec "$node" kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].lastState}{"\n"}'
           docker exec "$node" kubectl -n fuzzypeanut-system logs postgres-0 --previous --tail 30
           docker exec "$node" sh -c 'for pod in $(kubectl -n fuzzypeanut-system get pods -o name); do
-              echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 60 --all-containers; done'
+              echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 60 --all-containers; done
+              for pod in $(kubectl -n fp-workloads get pods -o name); do
+              echo "== $pod"; kubectl -n fp-workloads logs "$pod" --tail 60 --all-containers; done'
         } >"$evidence/diagnostics.txt" 2>&1 || true
     fi
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
@@ -242,8 +244,11 @@ pass 'every replica denied the withdrawn permission within five seconds of its c
 cp "$work/with-download.json" "$work/observer/replicas.json"
 head -c 201326592 /dev/zero >"$work/observer/download.bin"
 device=$(jq -r '"\(.device.username):\(.device.password)"' "$work/observer/replicas.json")
-curl -sf --cacert "$FP_HOME/runtime/operator/ca.crt" --resolve "fp-app.localhost:$app_port:127.0.0.1" -K - \
-    -T "$work/observer/download.bin" "https://fp-app.localhost:$app_port/dav/webdav/replica-download.bin" <<<"user = \"$device\""
+uploaded=$(curl -sS -o "$work/upload-answer.txt" -w '%{http_code} after %{time_total} s and %{size_upload} bytes' \
+    --cacert "$FP_HOME/runtime/operator/ca.crt" --resolve "fp-app.localhost:$app_port:127.0.0.1" -K - \
+    -T "$work/observer/download.bin" "https://fp-app.localhost:$app_port/dav/webdav/replica-download.bin" <<<"user = \"$device\"") ||
+    uploaded="no answer: $uploaded"
+[[ "$uploaded" == 201* ]] || fail "the upload of the file for the open downloads: $uploaded: $(head -c 500 "$work/upload-answer.txt")"
 rm "$work/observer/download.bin"
 jq --arg actor "$actor" '.members[$actor].scopes.deny += ["org.fuzzypeanut.files.workspace"]' "$work/policy.json" >"$work/withdrawn.json"
 observe_start watch /state/samples.json
@@ -327,11 +332,35 @@ running() { # every Pod's containers are ready and started after $1, so a status
 }
 workloads() { kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o json | jq '[.items[] | select((.status.readyReplicas // 0) >= 1)] | length'; }
 [[ "$(workloads)" == 7 ]] || fail 'the seven applications do not run before the node restart'
-observe_start load /state/before.json 8 0 # so many that some write is always waiting for its answer
+# Eight writers without a pause, so that the kill can meet a write anywhere, also between its commit and its answer. One
+# of them certainly waits: the test holds the lock that Contacts takes for its idempotency key, until the kill.
+contacts_database=
+for database in $(sql postgres "SELECT datname FROM pg_database WHERE datname ~ '^fp_a[0-9a-f]{16}$'"); do
+    [[ "$(sql "$database" "SELECT to_regclass('contact_mutation') IS NOT NULL")" == f ]] || contacts_database=$database
+done
+[[ -n "$contacts_database" ]] || fail 'no database of Contacts'
+held=$(cat /proc/sys/kernel/random/uuid)
+held_lock="hashtextextended('household/$actor/$held',0)"
+held_locks() { # how many have the lock (t) or wait for it (f)
+    sql "$contacts_database" "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objsubid=1 AND granted='$1'
+        AND ((classid::bigint << 32) | objid::bigint) = $held_lock"
+}
+held_until() {
+    for _ in $(seq 1 50); do [[ "$(held_locks "$1")" == 0 ]] || return 0; sleep 0.1; done
+    fail "$2"
+}
+observe_start load /state/before.json 8 0
 sleep 10
+sql "$contacts_database" "SELECT pg_advisory_lock($held_lock), pg_sleep(60)" >/dev/null 2>&1 & # ends with the node
+holder=$!
+held_until t 'the test did not get the lock of the write'
+printf %s "$held" >"$work/observer/held.new"
+mv "$work/observer/held.new" "$work/observer/held"
+held_until f 'the write does not wait for the lock of its idempotency key'
 killed=$(now) since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker kill "$node" >/dev/null
 dead=$(now)
+wait "$holder" || true
 sleep 2
 observe_stop
 docker start "$node" >/dev/null
@@ -345,6 +374,8 @@ observe_stop
 observe denials /state/before.json
 # Writes go on during the kill. Only one sent before it began was surely in flight: a later one may have met a dead node.
 observe unanswered /state/before.json "$killed" | tee -a "$results"
+jq -e --arg key "$held" --argjson killed "$killed" 'any(.unanswered[]; .[0] == $key and .[2] != null and .[2] < $killed)' \
+    "$work/observer/before.json" >/dev/null || fail 'the write that waited at the kill was answered'
 jq -n --argjson sent "$(awk -v a="$killed" -v b="$dead" 'BEGIN { printf "%.6f", (a + b) / 2 }')" \
     '{unanswered: {"sent during the kill": ["key", 1, $sent]}}' >"$work/observer/during.json"
 if observe unanswered /state/during.json "$killed" >/dev/null 2>&1; then fail 'a write sent only during the kill counts as in flight before it'; fi

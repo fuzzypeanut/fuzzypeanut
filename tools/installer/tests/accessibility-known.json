@@ -1,0 +1,5 @@
+{
+  "findings": [
+    {"application": "Documents", "views": ["editor"], "themes": ["light", "dark"], "rule": "target-size", "elements": {"div.fp-ruler > div.strip > button.mh[type=button][role=slider]": 2, "div.fp-ruler > div.strip > button.mk.first[type=button][role=slider]": 1, "div.fp-ruler > div.strip > button.mk.left[type=button][role=slider]": 2}, "since": "2026-12-28", "repository": "fuzzypeanut/documents", "note": "The ruler handles are under 24 pixels. WCAG 2.5.8 allows it because larger controls do the same: File > Page setup sets the margins and Format > Align & indent > Indents sets the indents."}
+  ]
+}

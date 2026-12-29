@@ -49,7 +49,7 @@ Further reading: [architecture](architecture.md), [contracts](contracts.md), [se
 | Contact suggestions capability | [fuzzypeanut/contacts contact-suggestions.openapi.json](https://github.com/fuzzypeanut/contacts/blob/623fd85f299ea53f02c4a1cb58037d40d98e9181/contact-suggestions.openapi.json) |
 | Mail scheduling delivery capability | [Mail scheduling contract](https://github.com/fuzzypeanut/mail/blob/main/mail-scheduling.openapi.json) |
 
-A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): the Registry binds exactly one provider per identifier.
+A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): for a consumed capability, the Registry binds exactly one provider per identifier and organization.
 
 ## SDKs
 
@@ -93,6 +93,8 @@ bash tools/distribution/qualify-ci.sh frontend files
 bash tools/distribution/qualify-ci.sh service files
 RUNNER_TEMP="$(mktemp -d)" bash tools/distribution/qualify-ci.sh files-browser
 ```
+
+When a pull request moves an application's pin in `compat/suite.json` to a commit with accessibility fixes, remove the fixed entries from `tools/installer/tests/accessibility-known.json` in the same pull request. The accessibility phase of the installer test fails on an entry that no longer occurs and on every finding that is not listed.
 
 Other entry points include:
 

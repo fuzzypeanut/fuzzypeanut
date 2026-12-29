@@ -250,14 +250,14 @@ To serve a trusted private network directly, install with `FP_BIND` set to the s
 
 ### Clients that share one address
 
-FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8 for one account. Successful sign-ins do not count. This takes effect with the next version of fp-auth, which must be pinned before 1.0.0. Until then, all clients together have 60 attempts in a minute, and successful ones count too. The client's address is that of the connection to the Shell. FuzzyPeanut 1.0 has no setting for a trusted proxy and does not read `X-Forwarded-For`, so in these cases all clients share one address and its limit:
+FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8 for one account. Successful sign-ins do not count. Of everything that needs the sign-in service, one address can have 4 requests worked on at once and 124 more waiting; what comes on top is refused with `503`. This takes effect with the next version of fp-auth, which must be pinned before 1.0.0. Until then, all clients together have 60 attempts in a minute, and successful ones count too. The client's address is that of the connection to the Shell. FuzzyPeanut 1.0 has no setting for a trusted proxy and does not read `X-Forwarded-For`, so in these cases all clients share one address and its limit:
 
 - **A reverse proxy or load balancer** in front of the Shells. Let the proxy itself limit the requests of each client to `/api/v1/auth/`. Without that, one client can use up the limit, and nobody can sign in through the proxy until the minute ends.
 - **The loopback binding**, also over SSH forwarding, and `suite.sh forward`. These are for a few people who trust each other.
 - **Kubernetes**, when its load balancer replaces the client's address. Whether it does depends on the load balancer, so check yours.
 - **An office or home** behind one IPv4 address. The limit is meant to be wide enough for that.
 
-People who are already signed in are not affected. Neither is a password sign-in on a browser where the member has signed in during the last 90 days: it has a limit of its own.
+People who are already signed in keep working. Only what they do with their own credentials, such as a password change or the list of their passkeys, counts for the address too. When its limit is used up, they are asked to wait a minute (`429`). A password sign-in on a browser where the member has signed in during the last 90 days has a limit of its own for failed attempts, but it shares the waiting line of its address.
 
 ## 7. Accounts, organizations and permissions
 
@@ -267,8 +267,30 @@ Use the Administrative Shell:
 - **Organizations.** Under **Membership**, add the account to the default organization. Then, under **Groups**, add it to `members`. Organization membership alone grants nothing. **Invite new member** does the first step in one go: it creates the account and a one-hour organization invitation. The account joins the organization, with no groups, when its holder finishes enrollment.
 - **Lost authenticator.** If someone loses their authenticator, recovery codes and passkeys, look the account up under **Accounts** and choose **Reset authenticator**. Confirm with your own password and a fresh authenticator code. The reset immediately ends the account's sessions and revokes its password, authenticator, recovery codes, passkeys and device passwords. External sign-in, memberships and data are kept. You get a one-time, one-hour invitation for the person to enroll new credentials as in [section 5](#5-enroll-the-first-administrator). Verify the request first, as for [recovery](#recovering-the-first-administrator). Any account administrator can reset another account, including another administrator. Nobody can reset their own account (use **Account → Local credentials** instead) or the first administrator's (use `recover-administrator`).
 - **Application access.** Every member of `members` can open all seven applications. Use **Application access** only for additional roles or entitlements.
+- **Administrative functions of applications.** Some applications have functions with a permission of their own: storage limits in Files, and rooms and equipment in Calendar. A new installation gives them to the first administrator only, never to `members`.
 
 Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application. The application offers every current member of `members`, plus the `members` group itself, as recipients. Removing an account from `members` takes away its application access and its sharing-directory entry on its next request. The applications keep their own sharing records, but the account cannot open them without application access. Installations made before this change keep the earlier policy, which granted applications to the first administrator only.
+
+**Administrative functions after an update.** `update` never changes who may use an application. An installation made before the installer knew an administrative permission, such as the one for rooms and equipment, therefore gives it to nobody. The update cannot tell whether you left it out on purpose, so it only names the application. To give the permission to the first administrator, run:
+
+```bash
+bash tools/installer/suite.sh grant-administration calendar
+```
+
+The command changes nobody else's access and needs no restart. It refuses if the organization's policy denies the permission or the first administrator may no longer install applications. Run it again to give the permission back after it was withdrawn.
+
+It also refuses if the installation's ceiling, `FP_HOME/runtime/authorization/ceiling.json`, does not cover the permission. Very old installations have such a file. Add `"applicationActions": "administrator-approved"` to it, so that the ceiling covers whatever an administrator admits for an installed application, then run `suite.sh stop`, `suite.sh start` and the command again. If the ceiling names the permission under `deny`, that entry must be removed too, because it overrides everything else.
+
+An update can also bring a route with a new permission that every member needs. Members are refused there until they have it. The update names the application, the permission and the route, and changes nothing. To give it to `members`, start from the organization's current policy (`organization_policy.snapshot`) and its revision, add the following, and run `install-policy` with that revision, as for [settings permissions](components/authorization/README.md#settings-permissions):
+
+1. The permission to `organization.allow`, and to the list of the application in `application_actions`, for example `"org.fuzzypeanut.calendar": ["PERMISSION"]`. The ceiling described above must cover it.
+2. An entry in `entitlements`:
+
+```json
+{"groupId": "members", "effect": "allow", "action": "PERMISSION",
+ "resource": {"organizationId": "household", "owner": "org.fuzzypeanut.calendar", "type": "platform.route",
+              "id": "ROUTE", "capabilityVersion": "1.0.0"}}
+```
 
 **Settings and diagnosis permissions.** The administrators of a new organization can change its settings and look at what applies to a member. An organization that already exists when you update keeps exactly the permissions it had, so administrators without these two do not receive them. [Settings permissions](components/authorization/README.md#settings-permissions) shows what to add to the organization's policy and how to install it.
 
@@ -403,7 +425,7 @@ An installation made before applications were installed from the local source ca
 
 An installation made before the applications moved to the `org.fuzzypeanut` namespace ([PRD 0040](prds/Todo/0040-official-container-distribution.md) R-12) cannot be updated either. Its applications run as `org.example.*` plugins, and a plugin's database, permissions and grants belong to its ID, so they cannot be renamed in place. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the application data. The backup can still be restored with the earlier revision's installer.
 
-The steps never run two revisions at the same time. If you deploy the components yourself and replace them one by one, update Identity before the Gateways. An Identity from before the open-transfer check (migration `0027`) refuses that check as invalid, so a newer Gateway ends every WebDAV transfer about five seconds after it began. Shorter requests work, nothing of an interrupted upload is stored, and transfers work again once Identity is updated.
+The steps never run two revisions at the same time. If you deploy the components yourself and replace them one by one, update Identity before the Gateways. An Identity from before the open-transfer check (migration `0027`) refuses that check as invalid, so a newer Gateway ends every WebDAV transfer about five seconds after it began. Shorter requests work, nothing of an interrupted upload is stored, and transfers work again once Identity is updated. Identity's migration `0028` waits up to 15 seconds for its lock, and sign-ins can fail meanwhile. The clocks of the machines that run Identity and PostgreSQL must agree within a minute.
 
 If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 

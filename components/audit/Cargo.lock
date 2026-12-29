@@ -523,6 +523,7 @@ dependencies = [
  "axum-server",
  "chrono",
  "hex",
+ "hyper-util",
  "jsonwebtoken",
  "rustls",
  "serde",

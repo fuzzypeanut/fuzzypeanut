@@ -153,12 +153,14 @@ fn device_route(binding: &Value) -> Result<Value> {
 }
 
 /// Identity's connected-device check. Without a route in COMMAND it returns only the credential's organization.
-/// `None` means the credential was refused.
+/// `None` means the credential was refused, BUSY that Identity had no free place.
 async fn device(app: &App, command: &Value) -> Result<Option<Value>> {
     let identity = &app.identity;
     let key = app.identity_key.proof("fp.identity", "identity:device-access", json!({"jti":Uuid::new_v4().to_string()}))?;
-    match json_reply(identity.client.post(identity.url("/internal/v1/identity/devices/access", None))
-        .bearer_auth(key).json(command)).await {
+    let mut request = identity.client.post(identity.url("/internal/v1/identity/devices/access", None)).bearer_auth(key);
+    // Identity chooses the place for a request before it reads the body.
+    if command["recheck"] == true { request = request.header("x-fp-recheck", "1"); }
+    match identity_reply(request.json(command)).await {
         Ok(value) => Ok(Some(value)),
         Err(DENIED) => Ok(None),
         Err(error) => Err(error),
@@ -205,7 +207,6 @@ fn webdav_segment(raw: &str) -> bool {
 
 /// Above what Contacts takes for one contact with its photo (200 KB) and Calendar for one request (64 KiB).
 const BODY_LIMIT: usize = 256 * 1024;
-const REPLY_LIMIT: usize = 4 * 1024 * 1024;
 
 pub(crate) fn enabled(app: &App) -> bool {
     Dav::Contacts.enabled(app)
@@ -271,25 +272,32 @@ fn authenticate(dav: Dav) -> Response {
 pub(crate) struct Admission {
     access: Access,
     command: Value,
+    /// When the answer must have ended. None for Files, whose downloads may be large.
+    until: Option<Instant>,
 }
 
 impl Admission {
     /// The credential, the member's policy and the provider's exact route again, for a transfer that is still open.
-    pub(crate) async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
-        let started = Instant::now();
-        let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
-        Ok((proof, Confirmation::new(started)))
+    async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
+        self.distinct_check(binding).await.map_err(plain)
     }
 
-    async fn authorize(&self, binding: &Value) -> Result<String> {
+    /// Like `check`, but BUSY when Identity had no free place. For `recheck`.
+    pub(crate) async fn distinct_check(&self, binding: &Value) -> Result<(String, Confirmation)> {
+        let started = Instant::now();
+        if self.until.is_some_and(|until| started >= until) { return Err(StatusCode::REQUEST_TIMEOUT); }
+        let (proof, ready) = within_limit(self.authorize(binding)).await?;
+        Ok((proof, Confirmation::new(started).resting_on(ready)))
+    }
+
+    async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> {
         // Identity records its own refusal of the credential.
         let credential = device(&self.access.app, &self.command).await?.ok_or(DENIED)?;
         if credential["organization"] != self.access.org.as_str() { return Err(DENIED) }
         let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?;
         let checked = self.access.check_delegation(binding, proof).await;
         if checked == Err(DENIED) { self.record_refusal(); }
-        checked?;
-        Ok(proof.to_owned())
+        Ok((proof.to_owned(), checked?))
     }
 
     /// Policy or the route ended the transfer while the credential is still valid, so Identity cannot know. The
@@ -331,15 +339,25 @@ async fn dispatch<F: Future<Output = Result<(String, Confirmation)>>>(mut reques
         mut confirmed: Confirmation, check: impl Fn() -> F) -> Result<(reqwest::Response, Confirmation)> {
     let stalled = Arc::new(AtomicBool::new(false));
     if let Some(body) = body { request = request.body(upload(body, stalled.clone())); }
+    let started = Instant::now();
     let mut in_flight = Box::pin(request.send());
+    // Without the path, which names the member's files.
+    let ended = |why: &str| eprintln!("Gateway request of a device ended after {} ms: {why}", started.elapsed().as_millis());
     loop {
         tokio::select! {
             biased;
             _ = tokio::time::sleep_until(confirmed.due) => confirmed = recheck(confirmed, &check).await?,
             result = &mut in_flight => return match result {
                 Ok(upstream) => Ok((upstream, confirmed)),
-                Err(_) if stalled.load(Ordering::Acquire) => Err(StatusCode::REQUEST_TIMEOUT),
-                Err(_) => Err(UNAVAILABLE),
+                Err(_) if stalled.load(Ordering::Acquire) => {
+                    ended("the device sent nothing more");
+                    Err(StatusCode::REQUEST_TIMEOUT)
+                }
+                Err(error) => {
+                    ended(if error.is_connect() { "the application could not be reached" }
+                        else { "the application or the device closed the connection" });
+                    Err(UNAVAILABLE)
+                }
             },
         }
     }
@@ -352,6 +370,8 @@ struct Admitted {
     namespace: String,
     admission: Admission,
     binding: Value,
+    /// When the readiness check of the workload began.
+    ready: Instant,
 }
 
 /// Identity's check of the device credential, the provider the Registry resolves in the credential's organization,
@@ -361,22 +381,22 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     // The credential names its organization, in which the Registry then resolves the protocol's provider.
     let mut command = json!({"id":id.to_string(),"password":password,"book":book});
     if dav != Dav::Contacts { command["protocol"] = json!(dav.protocol()); }
-    let Some(found) = device(app, &command).await? else { return Ok(None) };
+    let Some(found) = device(app, &command).await.map_err(plain)? else { return Ok(None) };
     let org = found["organization"].as_str().filter(|value| identifier(value)).ok_or(UNAVAILABLE)?;
     let provider = Provider::resolve(app, org, dav).await?;
     let access = Access { app: app.clone(), org: org.into(), method: Method::GET, path: provider.dav(), handle: String::new(), capability: None };
     let binding = provider.route(&access).await?;
     command["route"] = device_route(&binding)?;
-    let Some(credential) = device(app, &command).await? else { return Ok(None) };
+    let Some(credential) = device(app, &command).await.map_err(plain)? else { return Ok(None) };
     if credential["organization"] != org { return Err(UNAVAILABLE) }
     let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?.to_owned();
     app.places.note(&crate::places::device(id, password), account(&proof));
-    access.check_delegation(&binding, &proof).await?;
+    let ready = access.check_delegation(&binding, &proof).await.map_err(plain)?;
     let (workload, _) = access.peer(&binding)?;
     let namespace = provider.dav();
     // From here on Identity records only a refusal, not another use of the credential.
     command["recheck"] = json!(true);
-    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command }, binding }))
+    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command, until: None }, binding, ready }))
 }
 
 /// The request to the provider with the protocol's forwarded headers. A repeated header is refused.
@@ -434,47 +454,56 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     };
     let secret = crate::places::device(id, &password);
     let place = app.places.open(&secret).await?;
+    let mut confirmed = Confirmation::new(Instant::now());
     if dav == Dav::Files {
         // Files content streams in both directions: only admission is bounded by the check timeout, and the bodies
         // are never buffered here. Files bounds each request by the member's quota and its own size limits. While
         // either body is open the device's authority is checked again every interval. An admitted request leaves the
         // shared slot for one of the streams, whose number is limited for each device, account and organization.
-        let confirmed = Confirmation::new(Instant::now());
-        let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
-        let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+        let admitted = within_limit(admit(&app, dav, id, &password, None)).await?;
+        let Some(Admitted { proof, workload, namespace, admission, binding, ready }) = admitted else { return Ok(authenticate(dav)) };
+        confirmed = confirmed.resting_on(ready);
         let slots = app.streams.open(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
         drop(place);
         app.places.recognize(&secret, parts.extensions.get());
         let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
         let body = (parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING))
             .then_some(body);
-        let (upstream, confirmed) = dispatch(outbound, body, confirmed, || admission.check(&binding)).await?;
+        let (upstream, confirmed) = dispatch(outbound, body, confirmed, || admission.distinct_check(&binding)).await?;
         let response = reply(&upstream, dav)?;
         return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
-            buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE);
+            buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE);
     }
-    let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
-    let Some(Admitted { mut proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+    let admitted = within_limit(admit(&app, dav, id, &password, book)).await?;
+    let Some(Admitted { mut proof, workload, namespace, mut admission, binding, ready }) = admitted else { return Ok(authenticate(dav)) };
+    confirmed = confirmed.resting_on(ready);
     let mut slots = place;
     let mut upload = Upload::new(body, app.pace, BODY_LIMIT);
-    if !upload.small().await? {
+    let small = upload.small().await?;
+    if !small {
         // Like an upload from an application in the browser: in a slot of its own, and checked again after the last byte.
         slots = app.uploads.open(None, account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
         upload.rest().await?;
-        (proof, _) = admission.check(&binding).await?;
+        (proof, confirmed) = admission.check(&binding).await?;
     }
-    let _slots = slots;
-    timeout(CHECK_TIMEOUT,async {
-        let mut upstream=outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(upload.into_data()).send().await
-            .map_err(|_|UNAVAILABLE)?;
-        let response=reply(&upstream, dav)?;
-        let mut data=Vec::new();
-        while let Some(chunk)=upstream.chunk().await.map_err(|_|UNAVAILABLE)? {
-            if data.len()+chunk.len()>REPLY_LIMIT {return Err(UNAVAILABLE)}
-            data.extend_from_slice(&chunk);
-        }
-        response.body(Body::from(data)).map_err(|_|UNAVAILABLE)
-    }).await.map_err(|_|UNAVAILABLE)?
+    // Like an answer for the browser: in a slot of its own, taken before the application gets the request, and passed on
+    // as the device takes it.
+    let waiting = Instant::now();
+    let answer = app.answers.wait(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org).await?;
+    if waiting.elapsed() > Duration::from_millis(100) { (proof, confirmed) = admission.check(&binding).await?; }
+    if small { slots.clear(); }
+    slots.extend(answer);
+    let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(upload.into_data());
+    let (upstream, confirmed) = timeout(CHECK_TIMEOUT, dispatch(outbound, None, confirmed, || admission.distinct_check(&binding))).await
+        .unwrap_or_else(|_| {
+            eprintln!("Gateway gave up a request of a device: the application did not answer within {} ms", CHECK_TIMEOUT.as_millis());
+            Err(UNAVAILABLE)
+        })?;
+    let mut response = reply(&upstream, dav)?;
+    admission.until = Some(Instant::now() + app.pace.held);
+    if let Some(size) = upstream.content_length().filter(|size| *size > 0) { response = response.header(header::CONTENT_LENGTH, size); }
+    response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
+        buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE)
 }
 
 /// A COPY or MOVE Destination must name this service's own namespace of the same protocol (RFC 4918 §10.3). Another
@@ -540,7 +569,7 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
             capability: None,
         };
         let binding = provider.route(&access).await?;
-        let proof = access.authorize(&binding).await?;
+        let (proof, _) = access.authorize(&binding).await.map_err(plain)?;
         let (workload, _) = access.peer(&binding)?;
         let peer = &workload.peer;
         let available = json_reply(

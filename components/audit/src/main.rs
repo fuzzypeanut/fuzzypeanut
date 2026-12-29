@@ -1,3 +1,4 @@
+mod connections;
 mod ledger;
 mod diagnosis;
 mod retention;
@@ -27,6 +28,8 @@ struct App {
     db: PgPool,
     trust: Trust,
     capacity: tokio::sync::Semaphore,
+    /// Exports being read, built or sent.
+    exports: Arc<tokio::sync::Semaphore>,
 }
 
 type Shared = Arc<App>;
@@ -95,6 +98,18 @@ struct Filter {
 
 const EXPORT_RECORDS: usize = 10_000;
 const EXPORT_BYTES: usize = 8 * 1024 * 1024;
+/// Exports at once. Each needs memory for all of its records and for the answer.
+const EXPORTS: usize = 2;
+
+/// An export with its place, which is free again when the last of the answer has been sent.
+struct Export {
+    answer: Vec<u8>,
+    _place: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for Export {
+    fn as_ref(&self) -> &[u8] { &self.answer }
+}
 
 impl Page {
     fn filter(&self) -> Option<Filter> {
@@ -177,6 +192,9 @@ async fn export(State(app): State<Shared>, headers: HeaderMap, supplied: Result<
     if page.limit.is_some() {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     }
+    let Ok(place) = app.exports.clone().try_acquire_owned() else {
+        return failure(StatusCode::TOO_MANY_REQUESTS, "EXPORT_LIMIT");
+    };
     let Some(rows) = records(&app.db, &page.organization_id, page.after, &filter, EXPORT_RECORDS as i64 + 1).await else {
         return unavailable();
     };
@@ -203,7 +221,7 @@ async fn export(State(app): State<Shared>, headers: HeaderMap, supplied: Result<
     if let Some(sequence) = next {
         reply = reply.header("FP-Audit-Next-Sequence", sequence);
     }
-    reply.body(axum::body::Body::from(body)).unwrap_or_else(|_| unavailable())
+    reply.body(axum::body::Bytes::from_owner(Export { answer: body, _place: place }).into()).unwrap_or_else(|_| unavailable())
 }
 
 async fn ready(State(app): State<Shared>) -> Response {
@@ -340,9 +358,10 @@ async fn main() -> Result<()> {
                 .route("/api/v1/audit/records/export", get(export))
                 .route("/internal/v1/workload-keys", axum::routing::post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, capacity: tokio::sync::Semaphore::new(64) }));
+                .with_state(Arc::new(App { db, trust, capacity: tokio::sync::Semaphore::new(64),
+                    exports: Arc::new(tokio::sync::Semaphore::new(EXPORTS)) }));
             let addr: SocketAddr = env::var("FP_AUDIT_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+            connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-audit [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|checkpoint ORG|verify ORG ANCHOR|sign-checkpoint ORG PRIVATE_KEY|advance-checkpoint ORG PRIVATE_KEY PREVIOUS PUBLIC_KEY|verify-signed ORG ANCHOR PUBLIC_KEY|sign-retention ORG TARGET CHECKPOINT PUBLIC_KEY PRIVATE_KEY OUTPUT PREVIOUS|apply-retention EVIDENCE PUBLIC_KEY DIRECTORY PREVIOUS CONFIRMATION|verify-retained EVIDENCE PUBLIC_KEY|sign-retained-checkpoint EVIDENCE PUBLIC_KEY PRIVATE_KEY|archive ORG CHECKPOINT PUBLIC_KEY PREVIOUS OPERATION OUTPUT]"),
     }

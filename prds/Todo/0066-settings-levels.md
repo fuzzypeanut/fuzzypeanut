@@ -113,7 +113,7 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 
 | Application | PRD | First use |
 | --- | --- | --- |
-| Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) | Blocked senders |
+| Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md) | Blocked senders |
 | Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md) | Retention limits |
 | Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md) | Organization-wide address books |
 | Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0070-calendar-settings-levels.md) | Working hours |
@@ -154,7 +154,7 @@ State of the main branches on 2026-12-28, with Files 0068 ([Files #26](https://g
 | Spreadsheets | [0071](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0071-spreadsheets-settings.md), done | Yes | No |
 | Presentations | [0071](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0071-presentations-settings.md), done | Yes | No |
 | Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md), done | Yes | Personal settings only |
-| Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md), in progress | Yes | No |
+| Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md), done | Yes | No |
 | Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md), done | Yes | No |
 
 The pins are in [compat/suite.json](../../compat/suite.json).

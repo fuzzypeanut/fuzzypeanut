@@ -25,7 +25,7 @@ report() {
         >"$root/reports/${1##*:}"
 }
 finding() { printf '{"Severity":"%s","VulnerabilityID":"%s","PkgName":"%s"}' "$@"; }
-export FP_ROOT=$root FP_TRIVY_IMAGE=$(digest scanner 7) PATH="$root/bin:$PATH"
+export FP_ROOT=$root FP_TRIVY_IMAGE=localhost:5000/$(digest scanner 7) PATH="$root/bin:$PATH"
 list() { printf '%s\t%s\t%s\t%s\n' "$@"; }
 reset() {
     report "$db" "[$(finding HIGH CVE-1 libc), $(finding CRITICAL CVE-2 libxml2)]"

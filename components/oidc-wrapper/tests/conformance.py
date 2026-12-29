@@ -6,6 +6,7 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import signal
 import ssl
 import subprocess
 import tempfile
@@ -120,6 +121,8 @@ def main():
             print(f"MEASURE {db} startup to TLS readiness {(time.monotonic()-started)*1000:.1f}ms")
             if db == "oidc_wrapper":
                 wrapper_pid = process.pid
+            else:
+                identity_process = process
 
         def status(req):
             try:
@@ -184,6 +187,41 @@ def main():
                 assert redirect.status in (302, 303), redirect.status
                 return redirect.headers["Location"]
             raise AssertionError("Dex did not redirect to the platform callback")
+
+        def sign_in(email):
+            code, payload = status(Request(begin, method="POST", headers={"Origin": ORIGIN}))
+            assert code == 200, (code, payload)
+            code, payload = status(dex_callback(payload["authorizationUrl"], email))
+            return code, payload.get("code")
+
+        # Without an answer from Identity the session may exist. A refusal is an answer: this identity is not linked yet.
+        identity_process.send_signal(signal.SIGSTOP)
+        try:
+            assert sign_in("admin@example.com") == (502, "RESULT_UNKNOWN")
+        finally:
+            identity_process.send_signal(signal.SIGCONT)
+        assert sign_in("migrate@example.com") == (503, "AUTHENTICATION_UNAVAILABLE")
+        assert sign_in("admin@example.com")[0] == 200
+        print("PASS an Identity that does not answer is told apart from one that refuses")
+
+        # A reload during the wait: the same return comes again with the cookie that no answer has retired yet.
+        def returned(url, cookie):
+            try:
+                with browser.open(Request(url, headers={"Cookie": "__Host-fp_oidc=" + cookie}), timeout=8) as reply:
+                    return reply.status, reply.headers.get("x-fp-flow-result")
+            except HTTPError as failure:
+                return failure.code, failure.headers.get("x-fp-flow-result")
+        code, payload = status(Request(begin, method="POST", headers={"Origin": ORIGIN}))
+        assert code == 200, (code, payload)
+        callback = dex_callback(payload["authorizationUrl"], "admin@example.com")
+        flow_state = parse_qs(urlsplit(callback).query)["state"][0]
+        cookie = next(cookie.value for cookie in cookies if cookie.name == "__Host-fp_oidc")
+        assert returned(callback, cookie) == (200, None)
+        assert returned(callback, cookie) == (401, "used")
+        unknown = "x" * len(flow_state)
+        assert returned(callback.replace(flow_state, unknown), unknown) == (401, None)
+        assert returned(callback, unknown) == (401, None)
+        print("PASS a repeated return is told apart from an unknown one only with the cookie of its flow")
 
         def callback_result(url, link_session):
             try:

@@ -95,6 +95,13 @@ PRD 0061's ARM64 gates do not block 1.0.0 (decision S-6). The first real develop
 | A-16 | R-12 | The oldest supported stable release updates directly to the newest one, skipping those between. Test-key releases check that its installer verifies the new release and hands over to the new installer, and that it refuses, without a change, a release signed with a key it does not carry. From the second stable release on, promotion repeats this with the published releases and seeded data on Compose and Restricted K3s. |
 | A-17 | R-20 | A Registry test with real packages: with a disabled consumer, its provider is replaced. The consumer stays disabled and is then enabled at the new release through the Shell's interface, also when the earlier publisher key was revoked after the disablement. Without the exact approval of its newly declared secret it is refused, and nothing is approved. An older or untrusted release, an uninstalled and a never installed application are refused as replacements. On Compose, a whole update with Contacts disabled succeeds, leaves Contacts and Calendar disabled at the new packages, both are then enabled in the Shell and run with their data, and the rollback returns to Contacts disabled and Calendar enabled. On Restricted K3s, Contacts is updated while disabled and enabled afterwards. |
 
+**How A-8, A-9 and A-11 are rehearsed.** The pull-request job `release-install` runs `release-smoke.sh` on Compose and Restricted K3s with releases signed by test keys: the development release N moves to `1.0.0` and back, `1.0.0` is installed anew from its mirror with no network, is withdrawn while it runs, moves to `1.0.1` and back. On Compose, `install.sh` of `1.0.0` also installs it from its address. Limits:
+
+- All releases come from one build, so their platform images are equal (PRD 0040 increment 7).
+- Until the ranges of R-3 accept later prereleases, no development release can carry application versions above `1.0.0`. `tests/next-stable.sh` therefore raises them during the promotion of `1.0.1`, in a throwaway checkout.
+- That nothing uses the network during a rollback or the installation from a mirror is proven only by the hosted job, which blocks the containers' public traffic with a firewall rule.
+- The real keys, environments, GHCR and Pages are not involved. A-11 stays open until the real 1.0.0.
+
 ## Implementation order
 
 Each piece is one pull request per repository. Pieces 1 to 6 publish nothing.
@@ -106,6 +113,7 @@ Each piece is one pull request per repository. Pieces 1 to 6 publish nothing.
 5. **Trust order in `update`, then update and rollback qualification** with the dry-run releases (R-11 to R-13, R-17 to R-20; A-8, A-9, A-12 to A-14, A-16, A-17).
 6. **Stable workflow, gate record and documents** (R-6, R-10, R-14, R-15; A-4, A-6, A-7, A-15): the workflow, the shared Pages job, INSTALL.md, SECURITY.md (supported versions), `docs/release-keys.md` and the owner checklist.
 7. **Owner:** create the stable environments and keys, publish the last development release, clear the gates and approve 1.0.0 (A-11).
+8. **After 1.0.0, before the first development release that follows it** (R-3): pull request #305, with which a version range that names a prerelease accepts later ones too, and higher base versions of all seven applications and of the eight platform images, from which the suite then takes its own version. It must not merge before 1.0.0 is published. Without it no development release after 1.0.0 can be made, and so no candidate for `1.0.1`.
 
 ## Owner decisions
 

@@ -10,7 +10,7 @@ postgres=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394
 python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml "$@"; }
 cleanup() {
-    docker rm -f "$project-identity" "$project-authorization" "$project-base" >/dev/null 2>&1 || true
+    docker rm -f "$project-identity" "$project-authorization" "$project-base" "$project-proofs" >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
     docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres" -ec 'find /fixture -mindepth 1 -delete'
     rmdir "$root"
@@ -44,6 +44,36 @@ docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e P
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
     -v "$root/deps:/deps:ro" -v "$PWD/components/identity/tests:/tests:ro" "$python" python -Bu /tests/workload_admission.py
+# One-time proofs and the deletion of expired ones (PRD 0061). The test asks for a crash of PostgreSQL in the middle.
+docker run -d --name "$project-proofs" --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
+    -v "$root/deps:/deps:ro" -v "$PWD/components/identity/tests:/tests:ro" "$python" python -Bu /tests/proofs.py >/dev/null
+asked() {
+    for _ in $(seq 240); do
+        docker logs "$project-proofs" 2>&1 | grep -q "^$1$" && return
+        [[ $(docker inspect -f '{{.State.Running}}' "$project-proofs") == true ]] || return
+        sleep 0.5
+    done
+    return 1
+}
+# Commits wait for a standby that does not exist, at the point where they otherwise wait for the disk.
+standby() {
+    compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
+        psql -X -q -v ON_ERROR_STOP=1 -o /dev/null -v name="$1" -f -' sh "$1" \
+        <<<"ALTER SYSTEM SET synchronous_standby_names=:'name'; SELECT pg_reload_conf();"
+}
+if asked CRASH; then
+    compose kill -s KILL postgres
+    compose up -d --wait postgres
+fi
+if asked HOLD; then
+    standby missing
+    asked RELEASE || true
+    standby ''
+fi
+result=$(docker wait "$project-proofs")
+docker logs "$project-proofs"
+[[ $result == 0 ]]
 # Provider profile administration and browser binding migration functions (PRD 0019), rolled back afterwards.
 compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
     psql -X -q -v ON_ERROR_STOP=1 -o /dev/null -d fp_identity -f -' < components/identity/tests/provider-migration.sql

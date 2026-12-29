@@ -280,9 +280,12 @@ grep -q 'was revoked since: A\.' "$work/out"
 
 # An earlier restore passed the comparison, deleted the data and failed while it loaded the backup.
 dumped "$present" ''
-load_database() { cat >/dev/null; echo 'ERROR: fixture' >&2; }
+# The list of errors is longer than a pipe holds.
+load_database() { cat >/dev/null; for _ in {1..20000}; do echo 'ERROR: fixture'; done >&2; }
 restoring
-[[ $status != 0 && -f "$home/.restoring" ]]
+[[ $status != 0 && -f "$home/.restoring" ]] || { echo 'FAIL a restore with a long list of errors was reported as good' >&2; exit 1; }
+grep -q 'The database restore reported errors' "$work/out"
+pass 'a restore with a long list of PostgreSQL errors is refused'
 load_database() { cat >/dev/null; unreadable=''; sql "UPDATE registry_authority SET generation=7, trust='$backup_trust'; DELETE FROM registry_journal"; }
 eval "strict_$(declare -f database_up)"
 reset_data() { database_up() { :; }; }
