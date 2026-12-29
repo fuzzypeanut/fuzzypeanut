@@ -2065,6 +2065,10 @@ try {
       return call(context, 'POST', calendar, '/subscriptions', {operation: 'add', id, name: 'Suite subscription', url: source, minutes: 1440}, expected)
         .then(() => id)
     }
+    // On Helm the Gateway reaches a restarted application about a second after its Pod is ready. A denial is not waited for.
+    for (let attempt = 0; attempt < 30 && !await api('GET', calendar, '/subscriptions', undefined, [200, 502, 503]); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
     assert.equal((await list()).enabled, on)
     await add('https://unnamed.example.test/calendar.ics', [403])
     const id = await add(process.env.FP_TEST_CALENDAR_ORIGIN + '/calendar.ics', [on ? 200 : 403])
