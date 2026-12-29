@@ -420,6 +420,8 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     FP_RELEASE_URL=$later_url bash "$later_suite" update >"$work/update-again.out"
     grep -q "Already up to date ($later)" "$work/update-again.out"
     update_refused "${FP_TEST_UPDATE}update-older/" "${FP_TEST_UPDATE}update-older/ offers release $version, older than the installed $later" "$later_suite"
+    # PRD 0095 R-11: the stable release was made from $version, so $later has newer code and data.
+    update_refused "${FP_TEST_UPDATE}stable/" "the stable release .* was made from the development release $version, and this installation runs the newer $later" "$later_suite"
     runs_release "$later"
     pass "A-52 ($target): update to the earlier $version was refused as a downgrade and changed nothing; rerunning update changed nothing"
 

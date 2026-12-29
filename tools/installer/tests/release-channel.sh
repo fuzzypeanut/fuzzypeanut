@@ -183,6 +183,16 @@ py python -B "$repo/tools/distribution/release-keys.py" add-publisher "$work/dev
     "$work/keys/stable-publisher.key" org.fuzzypeanut.stable-release-1
 output=$(installer development "$work/tree-stable-1.4.0" amd64 0.1.0-dev.7 release_update)
 [[ "$output" == *'INSTALLER 1.4.0 RUNS update'* ]] || { printf '%s\n' "$output" >&2; exit 1; }
+rm -r "$work/1.4.0"
+refused 'made from the development release 0.1.0-dev.7, and this installation runs the newer 0.1.0-dev.99' \
+    development "$work/tree-stable-1.4.0" amd64 0.1.0-dev.99 release_update
+# A stable release at the installer's own development address, where nobody asked for one.
+cp "$work/development/tools/installer/official-release.json" "$work/official.trusting"
+jq --arg url "$work/tree-stable-1.4.0" '.source.url = $url' "$work/official.trusting" >"$work/development/tools/installer/official-release.json"
+refused 'is the address of the development releases, but it offers the stable release 1.4.0' \
+    development "$work/tree-stable-1.4.0" amd64 0.1.0-dev.7 release_update
+cp "$work/official.trusting" "$work/development/tools/installer/official-release.json"
+[[ ! -e "$work/1.4.0" ]]
 # Each key signs only its own channel.
 refused "${shown[stable]}" development "$work/tree-stable-foreign-key" amd64 0.1.0-dev.6 release_update
 refused "${shown[development]}" development "$work/tree-development-foreign-key" amd64 0.1.0-dev.6 release_update
@@ -190,9 +200,17 @@ output=$(installer development "$work/tree-development" amd64 0.1.0-dev.6 releas
 [[ "$output" == *'UPDATE STARTED'* ]]
 refused 'this installation runs the stable release 1.0.0' development "$work/tree-development" amd64 1.0.0 release_update
 cp "$work/official.development" "$work/development/tools/installer/official-release.json"
-pass 'development: an installer that commits the stable key hands over to a stable release, without it refuses, and neither key signs the other channel'
+pass 'development: an installer that commits the stable key hands over to a stable release that was asked for and is not older than the installation; without the key it refuses, and neither key signs the other channel'
 trusted_key="org.fuzzypeanut.stable-release-1 $(jq -r .publisher.publicKey "$work/stable/tools/installer/official-release.json")"
 output=$(installer stable "$work/tree-stable" amd64 0.1.0-dev.7 release_update)
+[[ "$output" == *'UPDATE STARTED'* ]] || { printf '%s\n' "$output" >&2; exit 1; }
+# The code of 1.0.0 is that of its candidate, 0.1.0-dev.7. A newer development release would go back to older code.
+for installed in 0.1.0-dev.8 0.1.0-dev.99; do
+    refused "made from the development release 0.1.0-dev.7, and this installation runs the newer $installed" \
+        stable "$work/tree-stable" amd64 "$installed" release_update
+    refused 'Wait for the next stable release' stable "$work/tree-stable" amd64 "$installed" release_update
+done
+output=$(installer stable "$work/tree-stable" amd64 0.1.0-dev.6 release_update)
 [[ "$output" == *'UPDATE STARTED'* ]] || { printf '%s\n' "$output" >&2; exit 1; }
 refused "${shown[development]}" stable "$work/tree-development-foreign-key" amd64 0.1.0-dev.6 release_update
 trusted_key="org.fuzzypeanut.stable-release-1 $(jq -r .publisher.publicKey "$work/development/tools/installer/official-release.json")"
@@ -200,7 +218,7 @@ refused 'does not trust the key of the stable releases' stable "$work/tree-stabl
 trusted_key=unreadable
 refused 'The Registry cannot be asked which publisher keys it trusts' stable "$work/tree-stable" amd64 0.1.0-dev.7 release_update
 trusted_key=
-pass 'stable: the installer updates a development installation only if that trusts its publisher key'
+pass 'stable: the installer updates a development installation only if that trusts its publisher key and is not newer than the candidate of the stable release'
 
 # The publisher key was rotated in two steps since: 1.0.0 commits the new key as its overlap key, or does not know it.
 py openssl genpkey -algorithm ED25519 -out "$work/keys/rotated-publisher.key"

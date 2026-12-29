@@ -542,6 +542,19 @@ accepts_stable() {
         fail "Refused: this installation runs the development release $installed, which does not trust the key of the stable releases. Update it to the newest development release first, then to stable. Nothing was changed."
 }
 
+# The step to the verified stable release SUITE_JSON, asked of an installation of the development release $installed. A
+# stable release holds the code of its candidate. Newer development releases may have changed the data already, and
+# comparing 0.1.0-dev.N with 1.0.0 does not show that.
+stable_step() {
+    local candidate
+    candidate=$(jq -er .candidate.version "$1") || fail 'The stable release names no candidate. Nothing was changed.'
+    # Only the address decides that an installation leaves development, never what the development address serves.
+    [[ "$release_channel" == stable || "$tree" != "$(jq -er .source.url "$official")" ]] ||
+        fail "Refused: $tree is the address of the development releases, but it offers the stable release $offered. To move to stable, run update with the address of the stable releases in FP_RELEASE_URL. Nothing was changed."
+    ! version_before "$candidate" "$installed" ||
+        fail "Refused: the stable release $offered was made from the development release $candidate, and this installation runs the newer $installed. Moving to it would run older code on newer data. Wait for the next stable release, made from $installed or later. Until then this installation goes on as it is. Nothing was changed."
+}
+
 # suite.sh update on a release installation (R-8). Fetches suite.json and suite.sig of the release the tree offers
 # (FP_MIRROR, FP_RELEASE_URL or the official source) and verifies them with the publisher keys this installer
 # carries and the installation has not revoked. An older release is refused, and the installed one is already up to
@@ -597,6 +610,7 @@ release_update() {
     fi
     version_before "$offered" "$installed" &&
         fail "Refused: $tree offers release $offered, older than the installed $installed. To return to the release before the last update, use rollback. Nothing was changed."
+    [[ "$(release_kind "$installed") $(jq -r .channel "$work/suite.json")" != 'development stable' ]] || stable_step "$work/suite.json"
     if [[ "$offered" == "$release_version" ]]; then
         update
         return
