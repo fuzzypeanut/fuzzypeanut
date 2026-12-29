@@ -809,7 +809,8 @@ impl Transfer {
             }
             if !self.buffered.is_empty() {
                 let max = self.buffered.len().min(16 * 1024);
-                return Ok(Some(self.buffered.split_to(max)));
+                // A copy, because a piece that waits for the client would keep all of BUFFERED, also after the slots are free.
+                return Ok(Some(Bytes::copy_from_slice(&self.buffered.split_to(max))));
             }
             match timeout_at(self.confirmed.due, self.upstream.chunk()).await {
                 Ok(Ok(Some(chunk))) => self.buffered = chunk,

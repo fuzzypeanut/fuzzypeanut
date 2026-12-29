@@ -20,9 +20,12 @@ pub(crate) struct Pace {
     idle: Duration,
     /// How long a body can take in all. Five minutes are enough for the largest one at 14 KB each second.
     total: Duration,
+    /// How long the browser can take for an audit export in all.
+    pub(crate) export: Duration,
 }
 
-pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(20), idle: IDLE_LIMIT, total: Duration::from_secs(300) };
+pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(20), idle: IDLE_LIMIT, total: Duration::from_secs(300),
+    export: Duration::from_secs(600) };
 
 pub(crate) struct Upload {
     pace: Pace,
@@ -232,7 +235,8 @@ mod tests {
     }
 
     /// Real sockets need real time, so the limits are shorter here.
-    const TEST: Pace = Pace { unknown: PACE.unknown, idle: Duration::from_secs(1), total: Duration::from_secs(4) };
+    const TEST: Pace = Pace { unknown: PACE.unknown, idle: Duration::from_secs(1), total: Duration::from_secs(4),
+        export: PACE.export };
     const TICK: Duration = Duration::from_millis(100);
     /// What Files sends for one part of a file.
     const PART: usize = 4_128_768;
@@ -441,10 +445,11 @@ mod tests {
         assert_eq!(answer(&app, 0, parts(1, REQUEST_LIMIT + 1, Duration::ZERO, false)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
-    async fn administration(count: u8) -> (Arc<World>, Arc<App>) {
+    async fn administration(count: u8, export: Duration) -> (Arc<World>, Arc<App>) {
         let (world, _) = members(count).await;
         let mut app = app(world.clone()).await;
         app.administration_only = true;
+        app.pace.export = export;
         app.audit = Some((Peer { origin: app.registry.origin.clone(), client: app.registry.client.clone() }, signer()));
         (world, Arc::new(app))
     }
@@ -463,7 +468,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_export_keeps_its_place_until_the_browser_has_everything() {
-        let (world, app) = administration(6).await;
+        let (world, app) = administration(6, PACE.export).await;
         let free = || app.exports.all.available_permits();
         let first = export(&app, 0).await;
         assert_eq!((first.status(), free()), (StatusCode::OK, EXPORTS.all - 1));
@@ -494,7 +499,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_export_that_the_browser_stops_reading_ends_and_frees_its_place() {
-        let (_, app) = administration(1).await;
+        let (_, app) = administration(1, PACE.export).await;
         let start = Instant::now();
         let mut body = export(&app, 0).await.into_body().into_data_stream();
         assert!(futures_util::StreamExt::next(&mut body).await.unwrap().is_ok());
@@ -504,6 +509,80 @@ mod tests {
         assert_eq!(app.exports.all.available_permits(), EXPORTS.all);
         assert!(futures_util::StreamExt::next(&mut body).await.unwrap().is_err());
         assert_eq!(export(&app, 0).await.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn an_export_that_the_browser_takes_very_slowly_ends_after_its_total_time() {
+        let (_, app) = administration(1, Duration::from_secs(3)).await;
+        let start = Instant::now();
+        let mut body = export(&app, 0).await.into_body().into_data_stream();
+        while futures_util::StreamExt::next(&mut body).await.unwrap().is_ok() { tokio::time::sleep(TICK * 2).await; }
+        assert!((2..5).contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
+        tokio::time::sleep(TICK).await;
+        assert_eq!(app.exports.all.available_permits(), EXPORTS.all);
+    }
+
+    /// The whole answer that a transfer holds, and whether anything still refers to it.
+    struct Whole(Vec<u8>, Arc<AtomicBool>);
+
+    impl AsRef<[u8]> for Whole {
+        fn as_ref(&self) -> &[u8] { &self.0 }
+    }
+
+    impl Drop for Whole {
+        fn drop(&mut self) { self.1.store(true, Ordering::Release); }
+    }
+
+    /// A connection keeps what it has queued for a client that stopped reading, also after the transfer ended.
+    #[tokio::test]
+    async fn nothing_of_a_whole_answer_stays_with_an_http2_client_that_stopped_reading() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (gone, slots) = (Arc::new(AtomicBool::new(false)), Arc::new(Semaphore::new(1)));
+        let (watched, places) = (gone.clone(), slots.clone());
+        let router = Router::new().fallback(move || {
+            let (gone, slots) = (watched.clone(), places.clone());
+            async move {
+                stream_body(Transfer { authority: Authority::Fixture(Arc::new(AtomicBool::new(true))), binding: Value::Null,
+                    upstream: axum::http::Response::new("").into(), confirmed: Confirmation::new(Instant::now()),
+                    buffered: Bytes::from_owner(Whole(vec![7; EXPORT], gone)), refusal: None,
+                    _slots: vec![slots.try_acquire_owned().unwrap()] })
+            }
+        });
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut server = axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections::default());
+        connection::limit(server.http_builder(), connection::HEAD_TIME);
+        tokio::spawn(server.serve(router.into_make_service()));
+        fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+            let size = (payload.len() as u32).to_be_bytes();
+            [&size[1..], &[kind, flags], &stream.to_be_bytes(), payload].concat()
+        }
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        // SETTINGS with a window of 1,000 bytes for a stream, then HEADERS for GET https://x/.
+        client.write_all(&[b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".as_slice(), &frame(4, 0, 0, &[0, 4, 0, 0, 3, 232]),
+            &frame(1, 5, 1, &[0x82, 0x87, 0x84, 0x41, 1, b'x'])].concat()).await.unwrap();
+        // It answers pings, so its connection stays open, but never asks for more of the answer.
+        let received = Arc::new(AtomicU64::new(0));
+        let counted = received.clone();
+        let reading = tokio::spawn(async move {
+            loop {
+                let mut head = [0; 9];
+                client.read_exact(&mut head).await.unwrap();
+                let mut payload = vec![0; u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize];
+                client.read_exact(&mut payload).await.unwrap();
+                match (head[3], head[4]) {
+                    (0, _) => { counted.fetch_add(payload.len() as u64, Ordering::AcqRel); }
+                    (6, 0) => client.write_all(&frame(6, 1, 0, &payload)).await.unwrap(),
+                    _ => {}
+                }
+            }
+        });
+        tokio::time::sleep(IDLE_LIMIT - Duration::from_secs(1)).await;
+        assert_eq!((received.load(Ordering::Acquire), slots.available_permits(), gone.load(Ordering::Acquire)), (1000, 0, false));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!((slots.available_permits(), gone.load(Ordering::Acquire)), (1, true));
+        assert!(!reading.is_finished());
     }
 
     #[test]

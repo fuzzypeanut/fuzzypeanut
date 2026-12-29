@@ -106,7 +106,8 @@ each organization. A request waits up to a second for one before it gets `503`.
 An audit export is held in memory, up to 8 MiB, until the browser has all of it.
 An account has one at a time and the gateway four. A further one gets `503` with the
 code `EXPORT_LIMIT`. Like other downloads, an export ends when the browser takes
-nothing for 30 seconds or the account may no longer read the records.
+nothing for 30 seconds or the account may no longer read the records. It also ends
+after ten minutes, which is enough for 8 MiB at 14 KB each second.
 
 The gateway keeps up to 1,024 connections of members, at most 32 for each account,
 and 256 others. When there are more others, one gives way: first one that is idle,

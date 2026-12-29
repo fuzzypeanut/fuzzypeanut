@@ -7,7 +7,7 @@ use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode,
 use serde_json::json;
 use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
 use std::sync::Arc;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<Option<serde_json::Value>> {
@@ -1110,11 +1110,13 @@ impl AuditPage {
 }
 
 /// The session behind an open export. Its permission is checked until the browser has the whole export.
-pub(super) struct AuditReader { app: Arc<App>, handle: String, organization: String, actor: String }
+pub(super) struct AuditReader { app: Arc<App>, handle: String, organization: String, actor: String, until: Instant }
 
 impl AuditReader {
     pub(super) async fn check(&self) -> Result<(String, Confirmation)> {
-        let started = tokio::time::Instant::now();
+        let started = Instant::now();
+        // A browser that takes a little now and then would keep the place for hours.
+        if started >= self.until { return Err(StatusCode::REQUEST_TIMEOUT); }
         let actor = timeout(CHECK_TIMEOUT, audit_actor(&self.app, &self.handle, &self.organization)).await.map_err(|_| UNAVAILABLE)??;
         if actor != self.actor { return Err(DENIED); }
         Ok((String::new(), Confirmation::new(started)))
@@ -1180,7 +1182,8 @@ pub async fn read_audit(State(app): State<Arc<App>>, axum::extract::Query(page):
 
 /// Scoped JSON Lines download on the administrative origin only. Authorization is checked before and after
 /// the upstream read and until the browser has everything, and the record cursor to resume from is relayed when Audit
-/// capped the export. An export keeps its place until then, and ends when the browser takes nothing for IDLE_LIMIT.
+/// capped the export. An export keeps its place until then. It ends when the browser takes nothing for IDLE_LIMIT, or
+/// after the total time for an export.
 pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page): axum::extract::Query<AuditPage>,
     request: Request) -> Result<Response>
 {
@@ -1211,7 +1214,8 @@ pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page
             Some(value) => Some(value.to_str().ok().and_then(|text| text.parse::<u64>().ok())
                 .filter(|sequence| *sequence <= 9_007_199_254_740_991).ok_or(UNAVAILABLE)?),
         };
-        let reader = AuditReader { app: app.clone(), handle, organization: organization.to_owned(), actor };
+        let until = Instant::now() + app.pace.export;
+        let reader = AuditReader { app: app.clone(), handle, organization: organization.to_owned(), actor, until };
         let (_, confirmed) = reader.check().await?;
         let mut reply = Response::builder()
             .header(header::CONTENT_TYPE, "application/x-ndjson")

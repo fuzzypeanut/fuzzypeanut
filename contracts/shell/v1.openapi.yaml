@@ -2565,8 +2565,8 @@ paths:
         on the administrative origin only. One response holds at most 10,000 records and 8 MiB. When more records
         match, FP-Audit-Next-Sequence names the sequence to pass as after to continue without a gap. A larger upstream
         body fails with 503 rather than being truncated. An account has one export at a time and the installation a few;
-        a further one fails with 503 and the code EXPORT_LIMIT. An export ends when the browser takes nothing for 30 seconds
-        or the caller loses the permission.
+        a further one fails with 503 and the code EXPORT_LIMIT. An export ends when the browser takes nothing for 30 seconds,
+        after ten minutes, or when the caller loses the permission.
       security: [{platformSession: []}]
       parameters:
         - $ref: '#/components/parameters/Organization'

@@ -66,7 +66,7 @@
       if (scope.signal.aborted) return
       error = failure instanceof ApiError && failure.status === 400 ? 'Check the filter values and try again.'
         : failure instanceof ApiError && failure.status === 403 ? 'You do not have permission to export these records.'
-        : failure instanceof ApiError && failure.code === 'EXPORT_LIMIT' ? 'Another export is still running. Wait until it has finished, then try again.'
+        : failure instanceof ApiError && failure.code === 'EXPORT_LIMIT' ? 'Too many exports are running. Wait until one has finished, then try again.'
         : 'The export could not be completed.'
     } finally { busy = false }
   }
