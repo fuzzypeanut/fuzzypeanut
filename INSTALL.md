@@ -310,7 +310,7 @@ An update can also bring a route with a new permission that every member needs. 
   ```
 
   `security` is `tls` or `starttls`. `ca` is optional; leave it out for a server with a publicly trusted certificate. `domains` optionally suggests the server for addresses in one domain. Mail may connect to private addresses only for servers listed here. Mail reaches servers through its egress network, which reaches only containers attached to it unless public hosts are allowed. A server elsewhere on your network therefore needs `outside-access mail-public-hosts on`. On Helm, each server also needs `network`, the address block Mail may reach it on, such as `"network": "192.168.1.20/32"` (no wider than /24, or /64 for IPv6, and with a numeric prefix, not a mask such as `/255.255.255.0`); see [section 14](#14-kubernetes-and-helm).
-- **Calendar subscriptions.** Members can subscribe to calendars on the servers you name with `suite.sh outside-access calendar-subscriptions FILE` ([below](#access-to-servers-outside)). By default there is none, and Calendar has no outbound access.
+- **Calendar subscriptions.** Members can subscribe to calendars on the servers you name with `suite.sh outside-access calendar-subscriptions add HOST` ([below](#access-to-servers-outside)). By default there is none, and Calendar has no outbound access.
 - **External storage for Files.** An operator can let Files keep some folders on an S3-compatible service, such as Backblaze B2, Wasabi or a MinIO server on your network. Run `bash tools/installer/suite.sh outside-access files-external-storage on`, which gives Files outbound network access on its external storage network (no other application gains it, and Files connects only to the endpoints you list). Then describe the destinations and their credentials in a JSON file and run `bash tools/installer/suite.sh files-external-storage FILE`. The command validates the list, replaces any earlier one with its credentials, and restarts Files. An administrator then creates external folders on these destinations in Files' **Storage administration** and gives members or groups access.
 
   ```json
@@ -347,19 +347,23 @@ Mail, Files and Calendar reach no server outside the installation until you allo
 bash tools/installer/suite.sh outside-access                                  # show the current state
 bash tools/installer/suite.sh outside-access mail-public-hosts on             # or off
 bash tools/installer/suite.sh outside-access files-external-storage on        # or off
-bash tools/installer/suite.sh outside-access calendar-subscriptions FILE      # or off
+bash tools/installer/suite.sh outside-access calendar-subscriptions add HOST  # or remove HOST, or off for all
 ```
 
 Each command restarts only the application concerned, on Compose and Helm. The choice stays through restarts and updates and is part of the backup, so `restore` and `rollback` return to the choice of that backup. A disabled application stays disabled. On Compose this opens the application's own network, and the application itself connects only to the hosts it accepts. On Helm a network policy also limits the addresses and ports. Contacts has its own command, `contacts-migration-access`.
 
-For Calendar, name every server with its address. The file replaces the earlier list, with at most 32 servers:
+**Calendar servers.** `HOST` is a name such as `calendar.example.org`, or `calendar.example.org:8443` for another port than 443. `add` looks up its address, shows it and allows only that one.
+
+- **The address is fixed until you run `add` again.** If the server moves, Calendar shows "The last refresh could not download the calendar." below the subscription; then run the same `add` again. Large providers change their addresses often, so their calendars can stop this way at any time.
+- **No server on your own network.** Internal addresses, such as `192.168.1.20`, are refused. This is a limit of this release.
+- Calendar follows no redirect, so a link that leads to another host does not work.
+
+Instead of `add`, `calendar-subscriptions FILE` replaces the whole list, with at most 32 servers. Use it for a server without a publicly trusted certificate, whose certificate authority goes into `ca`:
 
 ```json
 {"destinations": [{"origin": "https://calendar.example.org", "address": "203.0.113.10"},
                   {"origin": "https://club.example.org:8443", "address": "203.0.113.20", "ca": "-----BEGIN CERTIFICATE-----\n..."}]}
 ```
-
-`address` is the server's public IPv4 or IPv6 address, for example from `getent ahosts calendar.example.org` (the ones above are placeholders). Calendar connects only there and follows no redirect, so run the command again when the address changes. Internal addresses, such as `192.168.1.20`, are refused: Calendar cannot subscribe to a server on your own network. `ca` is optional, for a server without a publicly trusted certificate.
 
 ## 9. Start, stop, status and health
 
@@ -580,7 +584,7 @@ For a source checkout, `rollback` temporarily checks out the earlier revision's 
 
 `files-external-storage` works on Helm too. With `outside-access files-external-storage on` the chart's `fp-egress-profile-files-external-storage` policy lets Files reach public addresses on port 443. The chart can also admit destinations on your own network (`filesExternalStorage.privateCidrs` and `privatePorts`, default 443 and 9000), but `suite.sh` does not set these values yet, so with `suite.sh` on Helm external storage must be a public service.
 
-With `outside-access calendar-subscriptions FILE` the chart's `fp-egress-profile-calendar-subscriptions` policy lets Calendar reach exactly the addresses and ports in the file.
+With `outside-access calendar-subscriptions` the chart's `fp-egress-profile-calendar-subscriptions` policy lets Calendar reach exactly the addresses and ports of the named servers.
 
 ## 15. The private development deployment
 

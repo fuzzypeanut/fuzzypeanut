@@ -72,6 +72,24 @@ for given in ("", "[]", "{}", "null", {"destinations": {}}, {**NONE, "other": 1}
     assert answer.returncode and not answer.stdout and "Traceback" not in answer.stderr, (given, answer)
 assert read(delivered) == read(profiles / "calendar-subscriptions.json") == approved
 print("PASS internal addresses and malformed lists are refused and change nothing")
+
+
+def change(*args, **settings):
+    return configure("calendar-subscriptions", scope, "0", *args, given="", **settings)
+
+
+moved = change("add", "https://calendar.example.test:8443", "192.88.99.11")
+assert moved.returncode == 0 and "192.88.99.11/32" in moved.stdout, moved
+assert read(delivered) == {"destinations": [second, {**approved["destinations"][0], "address": "192.88.99.11"}]}
+before = read(delivered)
+for args in (("add", "https://home.example.test", "192.168.1.20"), ("remove", "https://other.example.test"), ("remove", "https://calendar.example.test")):
+    answer = change(*args)
+    assert answer.returncode and not answer.stdout and "Traceback" not in answer.stderr and read(delivered) == before, (args, answer)
+assert change("remove", "https://Calendar.example.test:8443").returncode == 0
+assert change("add", "https://plain.example.test", "192.88.99.12").returncode == 0
+assert read(delivered) == read(profiles / "calendar-subscriptions.json") == \
+    {"destinations": [second, {"origin": "https://plain.example.test", "address": "192.88.99.12"}]}
+print("PASS one server is added, renewed with its certificate authority and removed; a private address changes nothing")
 assert calendar(NONE).stdout == "[]\n" and read(delivered) == read(profiles / "calendar-subscriptions.json") == NONE
 print("PASS off leaves Calendar no server")
 

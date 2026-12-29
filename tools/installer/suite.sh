@@ -5,7 +5,8 @@
 #            | restore DIRECTORY --replace-data [--ignore-revocations]
 #            | renew-enrollment | recover-administrator | reissue-certificates [--if-due] | mail-servers FILE
 #            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
-#            | outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off]
+#            | outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off
+#              | calendar-subscriptions add|remove HOST]
 #            | grant-administration APPLICATION
 #            | update [--approve-input PLUGIN:egress|secret:NAME ...]
 #            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
@@ -278,6 +279,12 @@ apply_outside_access() {
         refresh_controller
         hold_repairs
     fi
+}
+# The address of HOST as this machine finds it now, IPv4 if there is one.
+server_address() {
+    local found
+    found=$(getent ahostsv4 "$1" || getent ahostsv6 "$1") || return
+    awk 'NR == 1 {print $1}' <<<"$found"
 }
 show_outside_access() {
     on_off() { if [[ "$1" == 1 ]]; then echo on; else echo off; fi; }
@@ -2675,15 +2682,15 @@ case "${1:-}" in
     # also after an interruption.
     [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     if (( $# == 1 )); then show_outside_access; exit 0; fi
-    usage='Usage: suite.sh outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off]'
-    (( $# == 3 )) || fail "$usage"
+    usage='Usage: suite.sh outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off | calendar-subscriptions add|remove HOST]'
+    if (( $# == 4 )) && [[ "$2" == calendar-subscriptions && "$3" =~ ^(add|remove)$ ]]; then server=${4#https://} server=${server%/}; else (( $# == 3 )) && server= || fail "$usage"; fi
     case $2 in
       mail-public-hosts) app=mail setting=FP_MAIL_PUBLIC_HOSTS ;;
       files-external-storage) app=files setting=FP_FILES_EXTERNAL_STORAGE ;;
       calendar-subscriptions) app=calendar setting= ;;
       *) fail "$usage" ;;
     esac
-    [[ "$3" =~ ^(on|off)$ ]] || [[ -z "$setting" && -f "$3" ]] || fail "$usage"
+    [[ "$3" =~ ^(on|off)$ || -n "$server" ]] || [[ -z "$setting" && -f "$3" ]] || fail "$usage"
     [[ -n "$setting" || "$3" != on ]] || fail "$usage"
     claim_installation
     [[ ! -f "$home/update-in-progress" ]] || fail 'An update did not finish. Run update or rollback first. Nothing was changed.'
@@ -2696,10 +2703,18 @@ case "${1:-}" in
     follow_workloads
     scope=$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$app" </dev/null | tr -d '\r')
     if [[ -z "$setting" ]]; then
-        if [[ "$3" == off ]]; then servers='{"destinations": []}'; else servers=$(cat "$3"); fi
+        change=()
+        if [[ -n "$server" ]]; then
+            servers= change=("$3" "https://$server")
+            if [[ "$3" == add ]]; then
+                address=$(server_address "${server%:*}") || fail "No address was found for ${server%:*}. Nothing was changed."
+                echo "${server%:*} has the address $address now."
+                change+=("$address")
+            fi
+        elif [[ "$3" == off ]]; then servers='{"destinations": []}'; else servers=$(cat "$3"); fi
         docker run --rm -i --network none -e FP_TARGET -e FP_POD_CIDR -v "$FP_SECRETS_DIR:/owner" \
             -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py \
-            calendar-subscriptions "$scope" "$(id -u)" <<<"$servers" >"$state/calendar-subscriptions.json.partial" ||
+            calendar-subscriptions "$scope" "$(id -u)" "${change[@]}" <<<"$servers" >"$state/calendar-subscriptions.json.partial" ||
             { rm -f "$state/calendar-subscriptions.json.partial"; exit 1; }
         mv "$state/calendar-subscriptions.json.partial" "$state/calendar-subscriptions.json"
     else
@@ -2831,5 +2846,5 @@ If it expires, run recover-administrator again.
 EOF
     ;;
   remove) remove_installation "${2:-}" ;;
-  *) sed -n '2,11p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,12p' "$0" >&2; exit 2 ;;
 esac

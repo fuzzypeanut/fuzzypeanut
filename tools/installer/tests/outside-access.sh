@@ -39,7 +39,7 @@ chmod 600 "$settings"
 [[ "$(export FP_FILES_EXTERNAL_STORAGE=1 FP_MAIL_PUBLIC_HOSTS=1; source <(header); echo "$FP_FILES_EXTERNAL_STORAGE$FP_MAIL_PUBLIC_HOSTS")" == 00 ]]
 take() { source <(sed -n "/^$1() {\$/,/^}\$/p" "$suite"); declare -F "$1" >/dev/null; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-for function in save_setting egress_network egress_networks calendar_subscriptions_open show_outside_access teardown; do take "$function"; done
+for function in save_setting egress_network egress_networks calendar_subscriptions_open server_address show_outside_access teardown; do take "$function"; done
 export FP_MAIL_PUBLIC_HOSTS=0 FP_FILES_EXTERNAL_STORAGE=0 FP_CONTACTS_MIGRATION=0
 saved=$(grep -v FP_MAIL "$settings")
 save_setting FP_MAIL_PUBLIC_HOSTS 1
@@ -48,6 +48,12 @@ save_setting FP_FILES_EXTERNAL_STORAGE 1
 [[ "$(bash -c 'echo "$FP_MAIL_PUBLIC_HOSTS$FP_FILES_EXTERNAL_STORAGE"')" == 11 && "$(stat -c %a "$settings")" == 600 ]]
 [[ "$(sort "$settings")" == "$(printf '%s\nFP_MAIL_PUBLIC_HOSTS=1\nFP_FILES_EXTERNAL_STORAGE=1\n' "$saved" | sort)" ]]
 echo 'PASS a setting is saved once and keeps the others, and the environment does not change it afterwards'
+
+getent() { [[ "$1 $2" == 'ahostsv4 two.test' ]] && printf '192.88.99.1 STREAM two.test\n192.88.99.2 STREAM\n' || [[ "$1 $2" == 'ahostsv6 six.test' ]] && printf '2606:4700::1 STREAM six.test\n'; }
+[[ "$(server_address two.test)" == 192.88.99.1 && "$(server_address six.test)" == 2606:4700::1 ]]
+if server_address none.test; then echo 'an unknown host has an address' >&2; exit 1; fi
+unset -f getent
+echo 'PASS add takes the IPv4 address of a host, or its IPv6 address'
 
 network() { docker network inspect "${project}_$1" --format "{{.$2}}"; }
 kinds() { local name; for name in mail calendar files-external contacts-migration; do network "$name" Internal; done | paste -sd ' '; }

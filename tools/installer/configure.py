@@ -34,9 +34,9 @@ interruption converges on the same state. Nothing here prints a secret.
   contacts-migration SCOPE UID  replace the import sources and OAuth clients an operator approved for Contacts with the JSON
                                 on standard input; prints the pinned addresses the Helm chart admits
   mail-public-hosts SCOPE UID   whether Mail may use public mail hosts, from FP_MAIL_PUBLIC_HOSTS
-  calendar-subscriptions SCOPE UID
-                                replace the calendar servers Calendar may subscribe to with the JSON on standard input;
-                                prints their origins, addresses and ports
+  calendar-subscriptions SCOPE UID [add ORIGIN ADDRESS | remove ORIGIN]
+                                replace the calendar servers Calendar may subscribe to with the JSON on standard input,
+                                or add or remove one; prints their origins, addresses and ports
   audit-writers                 Identity's, fp_auth's (when installed) and the Registry's Audit writer keys and Audit's trust in them,
                                 for installations created before those services wrote to Audit; keeps keys that exist
   provisioner                   the fp_provisioner password (operator/provisioner-password, for
@@ -590,16 +590,29 @@ def mail_public_hosts(scope, uid):
         secure(profile, json.dumps(document))
 
 
-def calendar_subscriptions(scope, uid):
-    """Validate the operator's calendar servers and write them as the only ones Calendar may subscribe to. Prints what
-    suite.sh keeps for the chart. Calendar connects to the address given here and follows no redirect, and refuses to
+def calendar_subscriptions(scope, uid, change=None, server=None, address=None):
+    """Validate the operator's calendar servers and write them as the only ones Calendar may subscribe to. With "add"
+    or "remove", change that one server of the present list; adding one again renews its address and keeps its ca.
+    Prints what suite.sh keeps for the chart. Calendar connects to the address given here and follows no redirect, and refuses to
     start with an entry that it cannot read, so the rules are at least as strict as its own."""
     import ipaddress
     usage = 'Expected JSON of the form {"destinations": [{"origin": "https://...", "address": "..."}]}; see INSTALL.md.'
-    try:
-        given = json.load(sys.stdin)
-    except ValueError:
-        raise SystemExit(usage) from None
+    delivered = root / "application-inputs" / scope / "egress.calendar-subscriptions.json"
+    if not delivered.exists():
+        raise SystemExit("Calendar has no approved inputs yet; finish install first.")
+    if change:
+        host, port = https_origin(server)
+        given = json.loads(delivered.read_text())
+        kept = [entry for entry in given["destinations"] if https_origin(entry["origin"]) != (host, port)]
+        earlier = [entry for entry in given["destinations"] if entry not in kept]
+        if change == "remove" and not earlier:
+            raise SystemExit(f"{server} is not in the list. Nothing was changed.")
+        given["destinations"] = kept + ([{**(earlier or [{}])[0], "origin": server, "address": address}] if change == "add" else [])
+    else:
+        try:
+            given = json.load(sys.stdin)
+        except ValueError:
+            raise SystemExit(usage) from None
     entries = given.get("destinations") if isinstance(given, dict) and set(given) == {"destinations"} else None
     if not isinstance(entries, list):
         raise SystemExit(usage)
@@ -628,9 +641,6 @@ def calendar_subscriptions(scope, uid):
         if "ca" in entry:
             destinations[origin]["ca"] = certificate_authority(origin, entry["ca"])
         approved.append(dict(origin=origin, cidr=f"{address}/{address.max_prefixlen}", ports=[port]))
-    delivered = root / "application-inputs" / scope / "egress.calendar-subscriptions.json"
-    if not delivered.exists():
-        raise SystemExit("Calendar has no approved inputs yet; finish install first.")
     document = json.dumps(dict(destinations=list(destinations.values())))
     # The controller delivers at most this much.
     if len(document) > 256 * 1024:

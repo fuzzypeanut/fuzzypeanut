@@ -69,6 +69,14 @@ outside_access() {
     bash "$suite" outside-access mail-public-hosts on
     bash "$suite" outside-access files-external-storage on
     outside_opened 'after outside-access'
+    # The server moves: add looks its address up again and keeps its certificate authority. A stand-in answers the lookup.
+    mkdir "$work/lookup"
+    printf '#!/bin/sh\necho "%s STREAM calendar.example.test"\n' "$outside_address" >"$work/lookup/getent"
+    chmod 0755 "$work/lookup/getent"
+    jq '.destinations[0].address = "192.88.99.29"' "$work/calendar-servers.json" >"$work/calendar-servers-earlier.json"
+    bash "$suite" outside-access calendar-subscriptions "$work/calendar-servers-earlier.json"
+    PATH="$work/lookup:$PATH" bash "$suite" outside-access calendar-subscriptions add "${outside_origin#https://}"
+    outside_opened 'after add'
     outside_start_server "$1"
     browser subscriptions on
     pass 'outside-access opened Mail, Files and Calendar on the running installation; Calendar subscribed to the named server and refused another, and an internal address was refused'
