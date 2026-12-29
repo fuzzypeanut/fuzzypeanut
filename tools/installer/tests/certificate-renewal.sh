@@ -81,9 +81,20 @@ after_renewal() {
     ! grep -i 'certificate' "$work/health.out" >&2 || exit 1
     browser verify
 }
+# Which containers or Pods run, and since when.
+running_since() {
+    if [[ ${FP_TARGET:-compose} == helm ]]; then
+        kubectl get pods -A -o json | jq -r '.items[] | select(.metadata.namespace | IN("fuzzypeanut-system", "fp-workloads")) |
+            "\(.metadata.name) \(.status.containerStatuses[0].state.running.startedAt // "")"' | sort
+    else
+        { docker ps -q --filter "label=com.docker.compose.project=$project"
+          docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"; } | sort -u |
+            xargs docker inspect --format '{{.Name}} {{.State.StartedAt}}' | sort
+    fi
+}
 # The suite runs with certificates that end in 5 days (age_certificates leaves 5, before the caller's last start).
 certificate_renewal() {
-    local name end
+    local name end document status started
     bash "$suite" health >"$work/health.out" 2>&1 || { cat "$work/health.out" >&2; exit 1; }
     grep -q 'Warning: a certificate expires within 35 days. Run: .* reissue-certificates' "$work/health.out"
     served_certificates 0 | sort >"$work/served.before"
@@ -95,14 +106,34 @@ certificate_renewal() {
     end=$(curl -sk "https://127.0.0.1:${browser_admin_port:-8444}/api/v1/auth/methods" | jq -er .certificatesExpireAt)
     (($(date -d "$end" +%s) - $(date +%s) < 5 * 86400)) || { echo "the administrative Gateway names $end" >&2; exit 1; }
     certificate_files >"$work/files.before"
-    bash "$suite" reissue-certificates --if-due
+    # A member keeps a document open meanwhile.
+    rm -f "$work"/document-{open,away,back}
+    browser open_document &
+    document=$!
+    until [[ -e "$work/document-open" ]]; do kill -0 "$document" || exit 1; sleep 1; done
+    started=$SECONDS status=0
+    bash "$suite" reissue-certificates --if-due >"$work/renewal.out" 2>&1 &
+    end=$!
+    while kill -0 "$end" 2>/dev/null; do
+        curl -sk --max-time 2 -o /dev/null "https://127.0.0.1:${browser_app_port:-8443}/" || : >"$work/document-away"
+        sleep 1
+    done
+    wait "$end" || status=$?
+    cat "$work/renewal.out"
+    [[ "$status" == 0 && -e "$work/document-away" ]] || { echo "the renewal ended with $status" >&2; exit 1; }
+    pass "the renewal took $((SECONDS - started)) s, with every application running again"
+    if [[ ${FP_TARGET:-compose} == helm ]]; then forward; fi
+    : >"$work/document-back"
+    wait "$document"
     served_certificates 60 | sort >"$work/served.after"
     all_renewed "$work/served.before" "$work/served.after"
     certificate_files >"$work/files.after"
     # The authorities are not due yet.
     all_renewed <(sed 1,2d "$work/files.before") <(sed 1,2d "$work/files.after")
     diff <(sed 2q "$work/files.before") <(sed 2q "$work/files.after") >&2
-    bash "$suite" reissue-certificates --if-due | grep -q 'Nothing was changed'
+    running_since >"$work/since"
+    bash "$suite" reissue-certificates --if-due | grep 'Nothing was changed' >/dev/null
+    diff "$work/since" <(running_since) >&2 || { echo 'reissue-certificates --if-due restarted something that was not due' >&2; exit 1; }
     after_renewal 'after reissue-certificates'
     pass 'health announced the end of the certificates; reissue-certificates renewed every one of the platform, PostgreSQL, the object storage and the applications, no service serves an old one, and session and data stay'
 
