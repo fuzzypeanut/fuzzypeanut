@@ -260,10 +260,17 @@ certificate_days=35
 # renew_due_certificates [stop]: with stop, services may be running. They read their certificate only when they start, so
 # they stop first; interrupted afterwards, the suite is stopped and a start continues.
 renew_due_certificates() {
-    certificates check "$certificate_days" >/dev/null && return
+    ! no_certificate_due "$certificate_days" || return 0
     say "Certificates have expired or expire within $certificate_days days. Renewing them" >&2
     if [[ "${1:-}" == stop ]]; then quiesce; fi
     certificates reissue "$certificate_days"
+}
+# no_certificate_due DAYS: fails if one is due. Ends the command, before it stops anything, if they cannot be renewed.
+no_certificate_due() {
+    local status=0
+    certificates check "$1" >/dev/null || status=$?
+    ((status < 2)) || fail 'The certificates cannot be checked. Nothing was changed.'
+    return "$status"
 }
 # Tells the administrative Gateway when the certificates expire. A Gateway of an earlier release refuses a setting that it
 # does not know, so only this installer's own Gateway is told for the first time.
@@ -2483,10 +2490,11 @@ case "${1:-}" in
     refuse_unfinished_restore
     [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
         fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG, or run update with a newer installer, which renews the certificates too. Nothing was changed."
-    if [[ "${2:-}" == --if-due ]] && certificates check "$certificate_days" >/dev/null; then
+    if [[ "${2:-}" == --if-due ]] && no_certificate_due "$certificate_days"; then
         echo "No certificate expires within $certificate_days days. Nothing was changed."
         exit 0
     fi
+    no_certificate_due 0 || true
     unpause_writers || fail 'Some services are paused and do not continue.'
     # Stopped first, as in renew_due_certificates. 91 days is longer than any of them lasts, so all are renewed.
     quiesce

@@ -206,7 +206,7 @@ for name in ("identity/tls.key", "activator/client.pem", "registry/ca.crt", "aud
     before = state()
     for arguments in (("check", 35), ("reissue", 91)):
         refused = run("/certificates.py", *arguments)
-        assert refused.returncode != 0 and "symbolic link" in refused.stderr, (name, refused)
+        assert refused.returncode == 3 and "symbolic link" in refused.stderr, (name, refused)
     assert not changed(before), name
     path.unlink()
     aside.rename(path)

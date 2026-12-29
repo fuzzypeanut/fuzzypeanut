@@ -2,7 +2,7 @@
 
 Runs as root in a disposable, network-less container with the private runtime directory at /owner.
   check DAYS     list every certificate and exit 1 if one is due: it expires within DAYS days, it is not valid yet
-                 (the clock was wrong), or an installed copy of the CA is not the current one (not with DAYS 0)
+                 (the clock was wrong), or an installed copy of the CA is not the current one (not with DAYS 0); exit 3 if a link stands among them
   reissue DAYS   if one is due, renew all of them, so that they stay due together, and each authority that would not
                  outlive them by a month
   announce [new] tell the administrative Gateway, which shows it, when the first certificate expires; without new, only
@@ -74,7 +74,8 @@ def linked(path):
 def own_file(path):
     """Whether this file of the installer exists. A link in its place is refused."""
     if linked(path):
-        raise SystemExit(f"{path.relative_to(root)} is or lies behind a symbolic link. Remove the link.")
+        print(f"{path.relative_to(root)} is or lies behind a symbolic link. Remove the link.", file=sys.stderr)
+        sys.exit(3)
     return path.is_file()
 
 
