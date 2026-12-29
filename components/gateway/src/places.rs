@@ -9,8 +9,9 @@ const KNOWN: usize = 8192;
 const MEMBERS: Limits = Limits { all: 64, organization: 64, account: 32, device: 0 };
 /// They wait for a place, first come first served, and keep it only while the services are asked who they are.
 pub(crate) const STRANGERS: usize = 32;
-/// How many of them wait. More are refused at once.
-const WAITING: usize = 512;
+/// How many of them wait. More are refused at once. All connections without a member together do not reach this, so one
+/// client cannot take the waiting places of the others.
+const WAITING: usize = connection::STRANGERS * connection::PARALLEL;
 
 type Digest = [u8; 32];
 

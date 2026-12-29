@@ -37,9 +37,10 @@ The five seconds promise the following, counted from the commit of the withdrawa
 - **Data that waits in the Gateway** at that moment is dropped. Over HTTP/1.1 the connection is reset. Over HTTP/2, which shares a connection between responses, the kernel's queue of at most 128 KiB and small buffers in the Gateway can still be sent. A slow client can receive the last of them after the five seconds.
 - **Not covered:** data that has left the Gateway, in the network or on the person's device. A slow client can still read it later. No withdrawal takes back what a person has already received.
 
-Clients that have not signed in have a small number of requests and connections of their own, so they do not take those of members. The numbers are in the [Gateway's README](../components/gateway/README.md). Three limits remain:
+Clients that have not signed in have a small number of requests and connections of their own, so they do not take those of members. The numbers are in the [Gateway's README](../components/gateway/README.md). Four limits remain:
 
 - Clients behind one address, such as an office or a proxy, share the connections of that address until they have signed in. When it is crowded, a sign-in there can fail.
+- The limits for each address do not stop a client that has many addresses. It can stay below each of them and still take most of the places for clients that have not signed in. Members who are signed in keep theirs.
 - Four signed-in members with many slow downloads can take all places for answers. Other members then get an error until one of the downloads ends.
 - The Gateway does not limit how often an address connects. A firewall or a service in front of it has to do that.
 

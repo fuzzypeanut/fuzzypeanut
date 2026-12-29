@@ -87,12 +87,17 @@ package admission on the administration origin follow the same rules, and so do
 CardDAV and CalDAV requests, with at most 256 KiB, once the device's password has
 been checked. Contacts takes 200 KB for one contact with its photo.
 
+An application also refuses a proof that expired while the request waited there,
+and its answer does not tell the two apart. In a test of the seven applications
+on one busy core none refused a member for that reason, so Authorization has no
+separate code for it.
+
 The shared request slots are 64, at most 32 for each account. Only requests with
 a session or device password that was confirmed in the last 15 minutes take them;
-access is still checked for every request. All other requests share 32 slots of
-their own and wait up to two seconds for one. Signing out ends that. Open answers, such as downloads,
-have 128 slots, at most 32 for each account and 96 for each organization. A
-request waits up to a second for one before it gets `503`.
+access is still checked for every request, and signing out ends that. All other
+requests share 32 slots of their own and wait up to two seconds for one. Open
+answers, such as downloads, have 128 slots, at most 32 for each account and 96 for
+each organization. A request waits up to a second for one before it gets `503`.
 
 The gateway keeps up to 1,024 connections of members, at most 32 for each account,
 and 256 others. When there are more others, one gives way: first one that is idle,
@@ -103,11 +108,16 @@ until they have signed in.
 
 The head of a request has at most 64 fields. HTTP/1 gives it 30 seconds and 32 KiB.
 HTTP/2 allows 8 KiB for it, 16 requests at once and 512 KiB that no request has
-read yet. A connection without a confirmed member runs four requests at once. Up to
-256 more wait on all such connections together, for at most two seconds, and up to
-512 requests wait for the 32 slots above. More get `503`. When a request finds no
-slot, the log says `Gateway refused a request: all of its places are taken`, at most
-once a second.
+read yet. A connection without a confirmed member runs four requests at once. The
+others on it wait for at most two seconds. These waiting places belong to the
+connection, so one busy client does not take those of another. Up to 1,024 requests
+wait for the 32 slots above. More get `503`. When a request finds no slot, the log
+says `Gateway refused a request: all of its places are taken`, at most once a second.
+
+A head above these limits gets `431`. A browser may send each cookie as a field of
+its own over HTTP/2, so many cookies count as many fields. Cookies that another
+site sets for a shared parent domain come along too, and very large ones can lead
+to `431`. Then remove them, or give FuzzyPeanut a domain that no other site shares.
 
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for

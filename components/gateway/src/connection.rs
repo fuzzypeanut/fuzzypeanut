@@ -32,14 +32,14 @@ const UNSENT_LIMIT: u32 = 128 * 1024;
 /// How long HTTP/1 waits for the next request and its whole head.
 pub(crate) const HEAD_TIME: Duration = Duration::from_secs(30);
 /// Connections on which no session or device password has been confirmed.
-const STRANGERS: usize = 256;
+pub(crate) const STRANGERS: usize = 256;
 /// An address with more of them than this is a crowd. While there is one, no other address loses a connection.
 const CROWD: usize = 16;
 /// A connection without a request for this long is idle. A new one needs a moment to send its first.
 const IDLE: Duration = Duration::from_secs(2);
-/// Requests that such a connection has at once. More of them wait, in all as many as WAITING.
-const PARALLEL: usize = 4;
-const WAITING: usize = 256;
+/// Requests that such a connection has at once. The others that HTTP/2 allows on it wait, and no other connection can
+/// take their places.
+pub(crate) const PARALLEL: usize = 4;
 /// Fields in the head of a request. Browsers send about 20.
 const FIELDS: usize = 64;
 /// Requests that HTTP/2 allows on one connection.
@@ -67,17 +67,11 @@ struct Stranger {
     since: Instant,
 }
 
+#[derive(Default)]
 struct Open {
     next: u64,
     strangers: BTreeMap<u64, Stranger>,
     members: BTreeMap<u64, Uuid>,
-    waiting: Arc<Semaphore>,
-}
-
-impl Default for Open {
-    fn default() -> Self {
-        Self { next: 0, strangers: BTreeMap::new(), members: BTreeMap::new(), waiting: Arc::new(Semaphore::new(WAITING)) }
-    }
 }
 
 struct State {
@@ -119,14 +113,7 @@ impl Refusal {
     /// Lets one request begin. Without a confirmed member only a few of a connection run at once.
     async fn turn(&self) -> Option<Turn> {
         let state = &self.0;
-        let permit = match state.parallel.clone().try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => {
-                let waiting = state.open.lock().ok()?.waiting.clone();
-                let _waiting = waiting.try_acquire_owned().ok()?;
-                timeout(CHECK_TIMEOUT, state.parallel.clone().acquire_owned()).await.ok()?.ok()?
-            }
-        };
+        let permit = timeout(CHECK_TIMEOUT, state.parallel.clone().acquire_owned()).await.ok()?.ok()?;
         if let Some(stranger) = state.open.lock().ok()?.strangers.get_mut(&state.number) { stranger.running += 1; }
         Some(Turn { _permit: permit, running: Running(state.clone()) })
     }
@@ -295,13 +282,104 @@ mod tests {
     use axum::{Router, routing::get};
     use tokio::{io::{AsyncReadExt, AsyncWriteExt}, time::sleep};
 
+    const SLOW: Duration = Duration::from_millis(300);
+
+    fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+        let mut frame = (payload.len() as u32).to_be_bytes()[1..].to_vec();
+        frame.extend([kind, flags]);
+        frame.extend(stream.to_be_bytes());
+        frame.extend(payload);
+        frame
+    }
+
+    /// Requests for PATH on one new HTTP/2 connection from FROM, each with FIELDS more fields of SIZE bytes. Returns the
+    /// server's settings and, for each request, its status and when it came. HTTP/2 refuses one above its limit with 0.
+    async fn http2(address: std::net::SocketAddr, from: &str, path: &str, requests: u32, fields: usize, size: usize)
+        -> (BTreeMap<u16, u32>, BTreeMap<u32, (u16, Duration)>) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(format!("{from}:0").parse().unwrap()).unwrap();
+        let mut stream = socket.connect(address).await.unwrap();
+        // GET, http, the path and the authority, from the static table of HPACK or as they are.
+        let mut head = vec![0x82, 0x86, 0x04, path.len() as u8];
+        head.extend(path.bytes().chain([0x01, 1, b'x']));
+        for _ in 0..fields {
+            head.extend([0x00, 1, b'a', size as u8]);
+            head.extend(vec![b'v'; size]);
+        }
+        let mut data = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+        data.extend(frame(4, 0, 0, &[]));
+        for number in 0..requests { data.extend(frame(1, 5, number * 2 + 1, &head)); }
+        let start = Instant::now();
+        stream.write_all(&data).await.unwrap();
+        let (mut settings, mut answers) = (BTreeMap::new(), BTreeMap::new());
+        while answers.len() < requests as usize {
+            let mut head = [0; 9];
+            timeout(Duration::from_secs(5), stream.read_exact(&mut head)).await.unwrap().unwrap();
+            let mut payload = vec![0; u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize];
+            stream.read_exact(&mut payload).await.unwrap();
+            let number = u32::from_be_bytes(head[5..].try_into().unwrap()) / 2;
+            match head[3] {
+                1 => {
+                    // 431 and 503 are not in the static table. These are their Huffman codes.
+                    let status = match payload[..] {
+                        [0x88, ..] => 200,
+                        [_, 0x83, 0x69, 0x90, 0xff, ..] => 431,
+                        [_, 0x82, 0x6c, 0x0d | 0x0c, ..] | [_, 0x83, 0x6c, ..] => 503,
+                        _ => panic!("{payload:02x?}"),
+                    };
+                    answers.insert(number, (status, start.elapsed()));
+                }
+                3 => { answers.insert(number, (0, start.elapsed())); }
+                4 if head[4] & 1 == 0 => for setting in payload.chunks(6) {
+                    settings.insert(u16::from_be_bytes([setting[0], setting[1]]), u32::from_be_bytes(setting[2..].try_into().unwrap()));
+                },
+                _ => {}
+            }
+        }
+        (settings, answers)
+    }
+
+    fn with(answers: &BTreeMap<u32, (u16, Duration)>, status: u16) -> usize {
+        answers.values().filter(|(other, _)| *other == status).count()
+    }
+
+    #[tokio::test]
+    async fn http2_limits_the_head_and_the_number_of_requests() {
+        let (address, _connections) = server(HEAD_TIME).await;
+        for (fields, size, status) in [(FIELDS, 1, 200), (FIELDS + 1, 1, 431), (57, 100, 200), (62, 100, 431)] {
+            let (settings, answers) = http2(address, "127.0.0.1", "/", 1, fields, size).await;
+            assert_eq!((settings.get(&3), settings.get(&6)), (Some(&STREAMS), Some(&(8 * 1024))));
+            assert_eq!(with(&answers, status), 1, "{fields} fields of {size}: {answers:?}");
+        }
+        let (_, answers) = http2(address, "127.0.0.1", "/slow", STREAMS + 1, 0, 0).await;
+        assert_eq!((with(&answers, 200), with(&answers, 0)), (STREAMS as usize, 1), "{answers:?}");
+        // PARALLEL at once.
+        for round in 1..=STREAMS / PARALLEL as u32 {
+            let done = answers.values().filter(|(status, at)| *status == 200 && *at < SLOW * round + SLOW / 2).count();
+            assert_eq!(done, round as usize * PARALLEL, "{answers:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_busy_client_does_not_take_the_requests_of_another() {
+        let (address, _connections) = server(HEAD_TIME).await;
+        let busy: Vec<_> = (0..24).map(|_| tokio::spawn(http2(address, "127.0.0.2", "/slow", STREAMS, 0, 0))).collect();
+        sleep(SLOW / 3).await;
+        let (_, page) = http2(address, "127.0.0.1", "/slow", STREAMS, 0, 0).await;
+        assert_eq!(with(&page, 200), STREAMS as usize, "{page:?}");
+        for client in busy { client.await.unwrap(); }
+    }
+
     /// The server's own limits, without TLS. A request for /member confirms its connection for one account.
     async fn server(head_time: Duration) -> (std::net::SocketAddr, Connections) {
         let (connections, account) = (Connections::default(), Uuid::new_v4());
-        let router = Router::new().route("/", get(|| async { "x" })).route("/member", get(move |Extension(connection): Extension<Refusal>| async move {
+        let router = Router::new().route("/", get(|| async { "x" })).route("/slow", get(|| async {
+            sleep(SLOW).await;
+            "x"
+        })).route("/member", get(move |Extension(connection): Extension<Refusal>| async move {
             connection.member(account);
             "x"
-        }));
+        })).layer(axum::middleware::from_fn(bounded));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -394,26 +472,18 @@ mod tests {
         sleep(Duration::from_millis(100)).await;
         connection.member(Uuid::new_v4());
         for request in waiting { running.push(request.await.unwrap().unwrap()); }
-        // No more than WAITING wait on all connections together.
-        let full: Vec<_> = (0..STRANGERS as u32 / 2).map(|number| from(&connections, number + 2)).collect();
-        for connection in &full { for _ in 0..PARALLEL { running.push(connection.turn().await.unwrap()); } }
-        let waiting: Vec<_> = full.iter().cycle().take(WAITING).map(next).collect();
-        sleep(Duration::from_millis(100)).await;
-        let start = Instant::now();
-        assert!(full[0].turn().await.is_none());
-        assert!(start.elapsed() < Duration::from_millis(100));
-        for request in waiting { assert!(request.await.unwrap().is_none()); }
+        // On an unknown connection the others end after a while.
+        let connection = from(&connections, 2);
+        for _ in 0..PARALLEL { running.push(connection.turn().await.unwrap()); }
+        assert!(connection.turn().await.is_none());
     }
 
     #[tokio::test]
-    async fn a_head_has_a_limited_number_of_fields() {
-        let router = Router::new().route("/", get(|| async { "x" })).layer(axum::middleware::from_fn(bounded));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        for (fields, expected) in [(FIELDS - 1, "HTTP/1.1 200"), (FIELDS, "HTTP/1.1 431")] {
+    async fn http1_limits_the_head() {
+        let (address, _connections) = server(HEAD_TIME).await;
+        for (fields, size, expected) in [(FIELDS - 1, 1, "HTTP/1.1 200"), (FIELDS, 1, "HTTP/1.1 431"), (1, 30 * 1024, "HTTP/1.1 200"), (1, 40 * 1024, "HTTP/1.1 431")] {
             let mut stream = TcpStream::connect(address).await.unwrap();
-            let head = format!("GET / HTTP/1.1\r\nHost: x\r\n{}\r\n", "a: b\r\n".repeat(fields));
+            let head = format!("GET / HTTP/1.1\r\nHost: x\r\n{}\r\n", format!("a: {}\r\n", "b".repeat(size)).repeat(fields));
             stream.write_all(head.as_bytes()).await.unwrap();
             let mut answer = [0; 64];
             let size = stream.read(&mut answer).await.unwrap();
