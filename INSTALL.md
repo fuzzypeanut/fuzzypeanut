@@ -510,6 +510,8 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 
 ### Removing one organization's data for good
 
+**Remove one application at a time: finish all steps for it, up to the receipt in step 7, before you disable, uninstall or install another one in this organization.** The Registry offers a removal only while that uninstallation is the last change to the organization's applications. In the wrong order the data stays, and you have to install the application again, uninstall it again, and go on from there.
+
 If the installation serves only one organization, use `remove --delete-data` above. This section is for an organization that leaves an installation which others go on using. The installer runs applications for one organization only; a second one needs a deployment controller of its own, which you must have set up yourself. It is work for the operator with access to the databases. There is no single command for it, and **it cannot be undone**. The deletion is tested for the database of each application. The whole procedure on an installed suite is not tested yet: try it on a test installation first.
 
 It works for an application from the release whose repository contains `maintenance/purge.sql`. Mail refuses an organization that ever hosted mail, or that had an administrator who changed the server's hosting settings.
@@ -522,8 +524,6 @@ It works for an application from the release whose repository contains `maintena
 
 **Order.** Remove an application only after the ones that need it: Calendar before Contacts, and the three editors before Files.
 
-**Finish all steps for one application before you uninstall the next.** The Registry offers a removal only while that uninstallation is the last change to the organization's applications. If another application was installed, disabled or uninstalled since, the data can no longer be removed. Then install the application again, uninstall it again, and go on from there.
-
 **For each application**
 
 1. Wait some minutes after the organization's last change, so that the application delivers its audit records to the platform. What is not delivered is deleted with the rest. For Calendar, its guide says how to check it; Documents, Spreadsheets and Presentations print a warning later if records were lost.
@@ -533,7 +533,7 @@ It works for an application from the release whose repository contains `maintena
 5. In **Manage plugins**, find the application under the retained data, choose **Review purge**, compare the organization and the application, and confirm. The confirmation is valid for ten minutes.
 6. The data owner approves the same plan in the application's database and runs `components/deploy/data-owner/purge.sh`. It deletes all rows of the organization or none.
 
-   **Files** also has content outside the database. The first run deletes the rows, says how many contents still wait, and signs nothing. Then run the command `remove-content` of the Files image, as its guide says, and run `purge.sh` again. Files need not be running, so this also works for the last organization. *[Waits for the Files release with `remove-content`.]*
+   **Files** also has content outside the database. The first run deletes the rows, says how many contents still wait, and signs nothing. Then run the command `remove-content` of the Files image, as its guide says, and run `purge.sh` again when it reports `"left":0`. Files need not be running, so this also works for the last organization. *[Waits for the Files release with `remove-content`.]*
 7. Hand the signed receipt to the Registry with `catalog purge complete`. Only then is the removal recorded as done.
 
 `purge.sh` stops without deleting anything if a member of another organization is saving something at that moment. Run it again. Also run it again if it is interrupted or only its receipt is lost: it does not delete a second time. If the confirmation has expired, start again at step 5. A later installation of the application starts empty.
