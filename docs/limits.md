@@ -85,7 +85,7 @@ A lower storage limit deletes nothing. It stops new uploads until there is room.
 | Recipients of one message | 300 | "Send to at most 300 recipients." |
 | Senders that administrators block | 10,000 in the list of the server, and in that of each organization | Administrators cannot save a longer list |
 
-Your mail provider has limits of its own.
+Mail 1.0 connects to existing mail servers, and those have limits of their own. Hosting mail for your own domain is not part of 1.0 and is planned next.
 
 ## Documents
 
