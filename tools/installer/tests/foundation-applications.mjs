@@ -307,11 +307,19 @@ function noise(width, height) {
 const appUrl = (plugin, path) => `${origin}/apps/${encodeURIComponent(organization)}/org.fuzzypeanut.${plugin}${path}`
 // Whether LOCATOR shows within TIMEOUT. `undisturbed` throws when the page reloaded meanwhile.
 async function appears(locator, timeout, undisturbed) {
-  for (const end = Date.now() + timeout; Date.now() < end; await sleep(200)) {
+  for (let end = Date.now() + timeout; Date.now() < end; await sleep(200)) {
     undisturbed()
+    // Nothing shows while the page is covered, and that time does not count.
+    if (await covered(locator.page())) end += 200
     if (await locator.isVisible().catch(() => false)) return true
   }
   return false
+}
+// The Shell covers the page while its checks have no answer. A member sees the notice then and does nothing in the page.
+const covered = page => page.evaluate(() => document.documentElement.hasAttribute('data-fp-covered')).catch(() => false)
+async function uncovered(page, undisturbed) {
+  for (undisturbed(); await covered(page); await sleep(200)) undisturbed()
+  undisturbed()
 }
 async function downloaded(page, button, timeout = 30000) {
   const [download] = await Promise.all([page.waitForEvent('download', {timeout}), button.click({timeout})])
@@ -323,10 +331,13 @@ const created = async (api, plugin, title) => (await api('POST', plugin, '/resou
 // newest edit number of every editor. `editors` of the six members edit; the others only watch. `draft` takes the local
 // recovery draft that the application offers after a page reload. `edit` calls INTACT before the first key: it throws when
 // the page was replaced while a click waited, so nothing is typed in a new page before the member has seen the draft.
+// It returns when the editor shows the whole edit, and throws when that does not happen: only an edit that the member has
+// seen counts. The same edit can be entered again.
 // `sent` lists the edit numbers of member INDEX in the body of a write, and `kept` tells whether a draft or the stored
 // content has an edit or, where edits replace each other, a newer one.
 // The editors look for a draft for up to 120 s while the service is away.
 const draftSearch = 125_000
+class Untaken extends Error {}
 const adapters = {
   Documents: {
     plugin: 'documents', editors: 6,
@@ -356,6 +367,7 @@ const adapters = {
       if (await late.isVisible()) await late.getByRole('button', {name: 'Cancel', exact: true}).click()
       // By position: an edit at the start of a paragraph divides its section name.
       const paragraph = page.locator('.fp-documents-host .fp-editor p').nth(index * 80 + k % 80)
+      if ((await paragraph.textContent()).includes(`edit${index}x${k};`)) return
       await paragraph.click({position: {x: 18, y: 10}})
       intact()
       await page.keyboard.press('End')
@@ -363,7 +375,7 @@ const adapters = {
       const marker = `edit${index}x${k};`
       await page.keyboard.insertText(` ${marker} `)
       const typed = await paragraph.textContent()
-      if (!typed.includes(marker)) throw new Error('the editor did not take the text')
+      if (!typed.includes(marker)) throw new Untaken('the editor did not take the text')
     },
     read: page => page.evaluate(() => {
       const newest = Array(6).fill(0)
@@ -427,10 +439,18 @@ const adapters = {
     async edit(page, index, k, intact) {
       const grid = await page.getByTestId('grid-canvas').boundingBox()
       intact()
+      const select = row => page.mouse.click(grid.x + 46 + 100 * index + 50, grid.y + 24 + 21 * (row - 1) + 10)
       const enter = async (row, value) => {
-        await page.mouse.click(grid.x + 46 + 100 * index + 50, grid.y + 24 + 21 * (row - 1) + 10)
+        await select(row)
         await page.keyboard.type(value)
         await page.keyboard.press('Enter')
+        // The formula bar shows what the selected cell holds, not what a member is still typing.
+        await select(row)
+        const bar = page.getByTestId('formula-input')
+        for (const end = Date.now() + 5000; await bar.inputValue({timeout: 1000}).catch(() => '') !== value; await sleep(100)) {
+          intact()
+          if (Date.now() > end) throw new Untaken(`row ${row} does not show ${value}`)
+        }
       }
       await enter(3 + k % 20, `=J${k + 1}*${k}`)
       await enter(2, String((k % 100) * 100 ** index))
@@ -543,6 +563,10 @@ const adapters = {
       await page.keyboard.press('Control+A')
       await page.keyboard.insertText(`edit-${index}-${k};`)
       await page.keyboard.press('Escape')
+      for (const end = Date.now() + 5000; !(await object.textContent({timeout: 1000}).catch(() => '')).includes(`edit-${index}-${k};`); await sleep(100)) {
+        intact()
+        if (Date.now() > end) throw new Untaken('the slide does not show the text')
+      }
     },
     read: page => page.evaluate(() => {
       const newest = Array(6).fill(0)
@@ -608,6 +632,16 @@ function watchDrafts() {
   }
 }
 
+// Runs in every page: reports when the Shell covers it and when the cover goes.
+function watchCovers() {
+  let was = false
+  new MutationObserver(() => {
+    const now = document.documentElement?.hasAttribute('data-fp-covered') ?? false
+    if (now !== was) console.debug(`fp-cover ${now ? 'on' : 'off'}`)
+    was = now
+  }).observe(document, {subtree: true, attributes: true, attributeFilter: ['data-fp-covered']})
+}
+
 async function sustain(name, adapter, seconds, restart) {
   const browser = await chromium.launch({args: ['--no-sandbox', '--disable-dev-shm-usage']})
   const events = []
@@ -616,14 +650,21 @@ async function sustain(name, adapter, seconds, restart) {
   const acknowledged = {}
   const saveStates = Array.from({length: 6}, () => [])
   const drafts = Array.from({length: 6}, () => [])
+  // When each member's page was covered: [from, to], without the end while it still is.
+  const covers = Array.from({length: 6}, () => [])
   try {
     const people = (await accounts()).slice(0, 6)
     const contexts = await Promise.all(people.map(person => newContext(browser, person)))
     await Promise.all(contexts.map(context => context.addInitScript(watchDrafts)))
+    await Promise.all(contexts.map(context => context.addInitScript(watchCovers)))
     const pages = await Promise.all(contexts.map(context => context.newPage()))
     pages.forEach((page, index) => {
       page.setDefaultTimeout(30000)
       page.on('console', message => { if (message.text().startsWith('fp-draft ')) drafts[index].push([Date.now(), message.text().slice(9)]) })
+      page.on('console', message => {
+        if (message.text() === 'fp-cover on') { covers[index].push([Date.now()]); log(`member ${index} page covered`) }
+        if (message.text() === 'fp-cover off') { covers[index].at(-1)?.push(Date.now()); log(`member ${index} page uncovered`) }
+      })
       page.on('pageerror', error => log(`member ${index} page error: ${error.message}`))
       page.on('response', response => {
         if (response.status() >= 400 && response.url().includes('org.fuzzypeanut.' + adapter.plugin)) {
@@ -662,6 +703,7 @@ async function sustain(name, adapter, seconds, restart) {
         if (frame !== page.mainFrame()) return
         reloads.push(index)
         replacements[index].push(Date.now())
+        if (covers[index].at(-1)?.length === 1) covers[index].at(-1).push(Date.now())
         interrupted[index] = true
         log(`member ${index} page reloaded`)
       })
@@ -674,6 +716,28 @@ async function sustain(name, adapter, seconds, restart) {
     // Acknowledged by the server, and gone at a reload. Nothing excuses this, not even a draft.
     const vanished = []
     const drafted = pages.map(() => new Set())
+    // Entered while the page was neither covered nor replaced, and never shown by the editor. Nothing explains that.
+    const untaken = []
+    // One edit as a member makes it: not on a covered page, and again when the cover came in the middle of it.
+    const enter = async (page, index, k, undisturbed) => {
+      for (;;) {
+        await uncovered(page, undisturbed)
+        const before = covers[index].length
+        try {
+          await adapter.edit(page, index, k, undisturbed)
+          return
+        } catch (error) {
+          undisturbed()
+          if (covers[index].length === before && !await covered(page)) {
+            if (error instanceof Untaken) untaken.push(`${index}-${k}: ${error.message}`)
+            throw error
+          }
+          log(`member ${index} enters edit ${k} again, the page was covered meanwhile`)
+          await uncovered(page, undisturbed)
+          await page.keyboard.press('Escape').catch(() => {})
+        }
+      }
+    }
     const shown = page => page.evaluate(() => performance.timeOrigin)
     const resume = async index => {
       if (!interrupted[index]) return
@@ -714,7 +778,9 @@ async function sustain(name, adapter, seconds, restart) {
         const search = Date.now()
         let previous
         const offers = []
-        for (let wait = (await unsaved()).length ? draftSearch : 2000; ; wait = 2000) {
+        // The draft of an earlier attempt is not offered again, and an edit of this page is in none.
+        const sought = (await unsaved()).some(edit => edit.origin !== origin && !drafted[index].has(edit.k))
+        for (let wait = sought ? draftSearch : 2000; ; wait = 2000) {
           const draft = await adapter.draft(page, wait, undisturbed, api, id, index)
           // The member keeps the draft: another reload can come before they have entered everything again.
           if (draft) for (const edit of mine) if (adapter.kept(draft, index, edit.k)) drafted[index].add(edit.k)
@@ -736,7 +802,7 @@ async function sustain(name, adapter, seconds, restart) {
           log(`member ${index} edit ${edit.k} was not saved at the reload: ${kept ? 'in the local draft' : edit.divided ? 'the page was replaced while it was typed' : 'LOST'}; `
             + `entered ${replaced - edit.clock} ms before the page was replaced; ${acknowledged[`${index}-${edit.k}`] ? 'acknowledged' : 'never acknowledged'}; `
             + `save status around it: ${states.join(', ') || 'no change'}; searched ${Date.now() - search} ms for drafts: ${offers.join('; ') || 'no offer'}`)
-          await adapter.edit(page, index, edit.k, undisturbed)
+          await enter(page, index, edit.k, undisturbed)
           Object.assign(edit, {at: performance.now(), clock: Date.now(), kind: 'recovered', divided: false, origin, seen: {}})
         }
       } catch (error) {
@@ -757,7 +823,8 @@ async function sustain(name, adapter, seconds, restart) {
     const watchers = pages.map(async (page, index) => {
       while (watching) {
         if (index >= adapter.editors) await resume(index).catch(() => {})
-        const newest = await adapter.read(page, index, seen[index]).catch(error => { log(`member ${index} read: ${error.message.split('\n')[0]}`); return null })
+        // A member sees nothing on a covered page.
+        const newest = await covered(page) ? null : await adapter.read(page, index, seen[index]).catch(error => { log(`member ${index} read: ${error.message.split('\n')[0]}`); return null })
         const now = performance.now()
         if (newest) for (const edit of edits) {
           if (edit.index !== index && edit.k > seen[index][edit.index] && edit.k <= newest[edit.index]) edit.seen[index] ??= now - edit.at
@@ -770,6 +837,8 @@ async function sustain(name, adapter, seconds, restart) {
       }
     })
     const recoveries = []
+    const late = []
+    let disconnected = 0
     // When each member's route was away, up to the first edits that they saw again.
     const away = pages.map(() => null)
     const watchersOf = edit => pages.map((_, index) => index).filter(index => index !== edit.index && (name !== 'Spreadsheets' || index >= 5))
@@ -781,11 +850,13 @@ async function sustain(name, adapter, seconds, restart) {
       // The page was replaced since the member last looked: first the draft, then the next edit.
       const intact = () => { if (interrupted[index]) throw new Error('the page reloaded before the edit') }
       intact()
-      await adapter.edit(page, index, k, intact)
+      await enter(page, index, k, intact)
       counts[index] = k
       const edit = {index, k, at: performance.now(), clock: Date.now(), kind, origin: before, seen: {}}
       // A reload in the middle of the keystrokes: the application never had the whole edit.
       edit.divided = await shown(page).then(after => after !== before, () => true)
+      // A peer can show the edit before the editor's own page was asked whether it does.
+      for (const watcher of watchersOf(edit)) if (seen[watcher][index] >= k) edit.seen[watcher] = 0
       edits.push(edit)
       return edit
     }
@@ -806,13 +877,20 @@ async function sustain(name, adapter, seconds, restart) {
             try {
               await sleep(1500)
               edit = await type(index, 'offline')
+              disconnected++
               await sleep(8000)
             } finally { await page.unroute(route) }
             reconnected = true
             const back = performance.now()
             // No further typing: the application itself must deliver the edit made while disconnected.
             await eventually(async () => { await resume(index); return visible(edit) }, `delivery of ${name} editor ${index}'s disconnected edit`, 45000)
-              .then(() => recoveries.push(Math.round(performance.now() - back)), error => log('RECOVERY ' + error.message))
+              .then(() => recoveries.push(Math.round(performance.now() - back)), async error => {
+                log('RECOVERY ' + error.message)
+                // Late or lost? The member still types nothing.
+                await eventually(async () => { await resume(index); return visible(edit) }, 'more time', 120000)
+                  .then(() => late.push(`${index}-${edit.k} after ${Math.round(performance.now() - back)} ms`),
+                    async () => log(`edit ${index}-${edit.k} made while disconnected is still not at every member; stored: ${adapter.kept(await adapter.content(api, id, index).catch(() => '{}'), index, edit.k)}`))
+              })
             away[index][1] = Date.now()
           } else await type(index, 'steady')
         } catch (error) { log(`editor ${index} edit ${counts[index] + 1}: ${error.message.split('\n')[0]}`); await page.keyboard.press('Escape').catch(() => {}) }
@@ -823,6 +901,9 @@ async function sustain(name, adapter, seconds, restart) {
     const restarted = await restart.window()
     // The last edits settle without any further input.
     const settling = performance.now()
+    // First every member deals with their draft and enters again what was not saved. The time for delivery starts then.
+    await eventually(async () => { await Promise.all(pages.map((_, index) => resume(index))); return true },
+      `${name}: every member continues after a reload`, 240000).catch(error => log('SETTLE ' + error.message))
     await eventually(async () => {
       await Promise.all(pages.map((_, index) => resume(index)))
       return edits.every(visible)
@@ -845,17 +926,20 @@ async function sustain(name, adapter, seconds, restart) {
     const heap = await (await contexts[0].newCDPSession(pages[0])).send('Runtime.getHeapUsage')
     const result = {duration, members: 6, editors: adapter.editors, edits: edits.length, contentBytes: bytes, openMs,
       steadyMs: summary(times.steady), restartMs: summary(times.restart), awayMs: summary(times.away), recoveriesMs: recoveries.sort((a, b) => a - b), settledMs,
-      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, recovered: recovered.length, divided: divided.length, lost: lost.length, vanished: vanished.length, restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
+      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, covers: covers.flat().length,
+      coveredMs: summary(covers.flat().map(([from, to = Date.now()]) => to - from)), untaken: untaken.length, late: late.length, recovered: recovered.length, divided: divided.length, lost: lost.length, vanished: vanished.length, restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
     measure(`${name} ${JSON.stringify(result)}`)
-    await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, recovered, divided, lost, vanished, events, saveStates, drafts, acknowledged,
+    await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, recovered, divided, lost, vanished, untaken, late, covers, replacements, events, saveStates, drafts, acknowledged,
       edits: edits.map(({seen, ...edit}) => ({...edit, at: undefined, seen}))}, null, 1))
     for (const [index, page] of pages.entries()) if (index === 0 || undelivered.length) await page.screenshot({path: `/evidence/office-${name.toLowerCase()}-${index}.png`}).catch(() => {})
     const problems = [...missing.slice(0, 5).map(item => 'not stored: ' + item), ...undelivered.slice(0, 5).map(item => 'not shown: ' + item)]
     if (adapter.reverted) problems.push(adapter.reverted)
     if (lost.length) problems.push(`lost at a page reload: ${lost.join(', ')}`)
     if (vanished.length) problems.push(`acknowledged by the server and gone at a page reload: ${vanished.join(', ')}`)
+    if (untaken.length) problems.push(`not shown by the editor although the page was neither covered nor replaced: ${untaken.join(', ')}`)
     if (repeated) problems.push(`${repeated} repeated edits`)
-    if (recoveries.length !== adapter.editors) problems.push(`${adapter.editors - recoveries.length} disconnected edits needed more input or were lost`)
+    if (disconnected !== adapter.editors) problems.push(`only ${disconnected} of ${adapter.editors} editors came to their edit while disconnected; the run was too short or disturbed`)
+    if (recoveries.length !== disconnected) problems.push(`${disconnected - recoveries.length} disconnected edits were not delivered within 45 s${late.length ? `; these came later: ${late.join(', ')}` : ''}`)
     if (problems.length) throw new Error(`${name}: ${problems.join('; ')}`)
     pass(`${name}: ${adapter.editors} concurrent editors made ${edits.length} edits in ${duration} s; after ${adapter.editors} reconnects and a workload restart every edit reached every watching peer and storage`)
     return {id, counts, draftKey: (await api('GET', adapter.plugin, adapter.draftKey(id))).key}
