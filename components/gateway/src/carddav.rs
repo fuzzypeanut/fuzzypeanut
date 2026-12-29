@@ -205,7 +205,6 @@ fn webdav_segment(raw: &str) -> bool {
 
 /// Above what Contacts takes for one contact with its photo (200 KB) and Calendar for one request (64 KiB).
 const BODY_LIMIT: usize = 256 * 1024;
-const REPLY_LIMIT: usize = 4 * 1024 * 1024;
 
 pub(crate) fn enabled(app: &App) -> bool {
     Dav::Contacts.enabled(app)
@@ -271,12 +270,15 @@ fn authenticate(dav: Dav) -> Response {
 pub(crate) struct Admission {
     access: Access,
     command: Value,
+    /// When the answer must have ended. None for Files, whose downloads may be large.
+    until: Option<Instant>,
 }
 
 impl Admission {
     /// The credential, the member's policy and the provider's exact route again, for a transfer that is still open.
     pub(crate) async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
+        if self.until.is_some_and(|until| started >= until) { return Err(StatusCode::REQUEST_TIMEOUT); }
         let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
         Ok((proof, Confirmation::new(started)))
     }
@@ -376,7 +378,7 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     let namespace = provider.dav();
     // From here on Identity records only a refusal, not another use of the credential.
     command["recheck"] = json!(true);
-    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command }, binding }))
+    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command, until: None }, binding }))
 }
 
 /// The request to the provider with the protocol's forwarded headers. A repeated header is refused.
@@ -434,12 +436,12 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     };
     let secret = crate::places::device(id, &password);
     let place = app.places.open(&secret).await?;
+    let mut confirmed = Confirmation::new(Instant::now());
     if dav == Dav::Files {
         // Files content streams in both directions: only admission is bounded by the check timeout, and the bodies
         // are never buffered here. Files bounds each request by the member's quota and its own size limits. While
         // either body is open the device's authority is checked again every interval. An admitted request leaves the
         // shared slot for one of the streams, whose number is limited for each device, account and organization.
-        let confirmed = Confirmation::new(Instant::now());
         let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
         let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
         let slots = app.streams.open(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
@@ -451,30 +453,34 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
         let (upstream, confirmed) = dispatch(outbound, body, confirmed, || admission.check(&binding)).await?;
         let response = reply(&upstream, dav)?;
         return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
-            buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE);
+            buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE);
     }
     let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
-    let Some(Admitted { mut proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+    let Some(Admitted { mut proof, workload, namespace, mut admission, binding }) = admitted else { return Ok(authenticate(dav)) };
     let mut slots = place;
     let mut upload = Upload::new(body, app.pace, BODY_LIMIT);
-    if !upload.small().await? {
+    let small = upload.small().await?;
+    if !small {
         // Like an upload from an application in the browser: in a slot of its own, and checked again after the last byte.
         slots = app.uploads.open(None, account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
         upload.rest().await?;
-        (proof, _) = admission.check(&binding).await?;
+        (proof, confirmed) = admission.check(&binding).await?;
     }
-    let _slots = slots;
-    timeout(CHECK_TIMEOUT,async {
-        let mut upstream=outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(upload.into_data()).send().await
-            .map_err(|_|UNAVAILABLE)?;
-        let response=reply(&upstream, dav)?;
-        let mut data=Vec::new();
-        while let Some(chunk)=upstream.chunk().await.map_err(|_|UNAVAILABLE)? {
-            if data.len()+chunk.len()>REPLY_LIMIT {return Err(UNAVAILABLE)}
-            data.extend_from_slice(&chunk);
-        }
-        response.body(Body::from(data)).map_err(|_|UNAVAILABLE)
-    }).await.map_err(|_|UNAVAILABLE)?
+    // Like an answer for the browser: in a slot of its own, taken before the application gets the request, and passed on
+    // as the device takes it.
+    let waiting = Instant::now();
+    let answer = app.answers.wait(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org).await?;
+    if waiting.elapsed() > Duration::from_millis(100) { (proof, confirmed) = admission.check(&binding).await?; }
+    if small { slots.clear(); }
+    slots.extend(answer);
+    let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(upload.into_data());
+    let (upstream, confirmed) = timeout(CHECK_TIMEOUT, dispatch(outbound, None, confirmed, || admission.check(&binding))).await
+        .map_err(|_| UNAVAILABLE)??;
+    let mut response = reply(&upstream, dav)?;
+    admission.until = Some(Instant::now() + app.pace.held);
+    if let Some(size) = upstream.content_length().filter(|size| *size > 0) { response = response.header(header::CONTENT_LENGTH, size); }
+    response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
+        buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE)
 }
 
 /// A COPY or MOVE Destination must name this service's own namespace of the same protocol (RFC 4918 §10.3). Another

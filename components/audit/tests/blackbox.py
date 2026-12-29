@@ -399,6 +399,24 @@ def main():
             rest, final = bulk_export(bytes_org, cursor)
             assert rest == list(range(cursor + 1, 9_001)) and final is None
             print(f"PASS scoped export caps at 10,000 records and 8 MiB ({len(lines)} padded records), resumes without a gap and keeps tenant, proof and validation checks")
+            # Two exports at once. A place is free again only when its answer has been sent.
+            def opened():
+                token = make_token(key, {"scope":"audit:read", "organization_id":bytes_org})
+                return urlopen(Request(BASE + RECORDS + "/export?" + urlencode({"organizationId":bytes_org}),
+                               headers={"Authorization":"Bearer " + token}), context=tls, timeout=10)
+            held = [opened(), opened()]
+            time.sleep(1)
+            status, headers, body = export(records_org)
+            assert (status, json.loads(body)["code"]) == (429, "EXPORT_LIMIT"), (status, body)
+            assert ids() == ([first, second, third], None)
+            assert len(held.pop().read()) > 7 * 1024 * 1024
+            time.sleep(.5)
+            assert bulk_export(records_org)[1] == 10_000
+            held.pop().close()
+            time.sleep(.5)
+            held = [opened(), opened()]
+            for answer in held: answer.close()
+            print("PASS two exports at once, each until its answer has been sent or its reader is gone, beside ordinary reads")
             if os.environ.get("FP_TEST_CUSTODY") == "1":
                 events = [make_event(org) for _ in range(4)]
                 first_sequence = write(events[0])[1]["sequence"]

@@ -69,7 +69,8 @@ expired chunks are discarded. Closing the stream stops future releases
 through that path. Over HTTP/1.1 the gateway then resets the client's
 connection, which drops everything the kernel had not sent. An HTTP/2
 connection carries other responses too, so only the refused response is reset
-there; the kernel holds at most 128 KiB of unsent data for any client. Bytes
+there; the kernel holds at most 128 KiB of unsent data for any client, and the gateway
+about 16 KiB more for each request. Bytes
 already on their way can still arrive, and bytes already delivered cannot be
 recalled. This component currently
 rejects WebSocket upgrades and caps buffered request bodies at 4 MiB.
@@ -101,7 +102,33 @@ a session or device password that was confirmed in the last 15 minutes take them
 access is still checked for every request, and signing out ends that. All other
 requests share 32 slots of their own and wait up to two seconds for one. Open
 answers, such as downloads, have 128 slots, at most 32 for each account and 96 for
-each organization. A request waits up to a second for one before it gets `503`.
+each organization. A request waits up to a second for one before it gets `503`. An
+answer keeps its slot until the connection has sent all of it, or the client takes
+nothing for 30 seconds.
+
+An application has five minutes to begin its answer. Then the request ends with
+`504`. Once the answer has begun, it ends when the application sends nothing for two
+minutes. There is no limit for the whole time of an answer that goes on.
+
+CardDAV and CalDAV answers take the same slots, at most 16 for each device, and go to the device as it reads them,
+whatever their size. One ends when the device takes nothing for 30 seconds, when its
+password or access is withdrawn, and after ten minutes.
+
+The gateway reads the files of the Shell, together at most 4 MiB, when it starts. All
+clients get the same copy, and so do all that load the same application module. An update
+of the Shell therefore needs a new container, as the supplied deployments start it. Other
+answers of the platform itself, such as lists and settings, are held in memory until the
+client has them. Requests for them have 96 slots, at most 16 for each account, as many
+as a browser asks for at once. An answer above 4 KiB keeps its slot until it is sent.
+All these files and answers end when the client takes nothing for 30 seconds. Files also
+end after ten minutes, and answers after two, enough for 1 MiB at 9 KB each second. A test keeps 256 clients without a
+session that stop reading, on either origin, below 256 MiB with the clients themselves.
+
+An audit export is held in memory, up to 8 MiB, until the browser has all of it.
+An account has one at a time and the gateway four. A further one gets `503` with the
+code `EXPORT_LIMIT`. Like other downloads, an export ends when the browser takes
+nothing for 30 seconds or the account may no longer read the records. It also ends
+after ten minutes, which is enough for 8 MiB at 14 KB each second.
 
 The gateway keeps up to 1,024 connections of members, at most 32 for each account,
 and 256 others. When there are more others, one gives way: first one that is idle,
