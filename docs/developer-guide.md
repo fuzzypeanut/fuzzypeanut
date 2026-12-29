@@ -49,7 +49,7 @@ Further reading: [architecture](architecture.md), [contracts](contracts.md), [se
 | Contact suggestions capability | [fuzzypeanut/contacts contact-suggestions.openapi.json](https://github.com/fuzzypeanut/contacts/blob/623fd85f299ea53f02c4a1cb58037d40d98e9181/contact-suggestions.openapi.json) |
 | Mail scheduling delivery capability | [Mail scheduling contract](https://github.com/fuzzypeanut/mail/blob/main/mail-scheduling.openapi.json) |
 
-A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): the Registry binds exactly one provider per identifier.
+A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): for a consumed capability, the Registry binds exactly one provider per identifier and organization.
 
 ## SDKs
 
