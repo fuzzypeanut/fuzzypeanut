@@ -51,17 +51,18 @@
     "FP_WORKLOAD_AUDIT_ORIGIN" (printf "https://audit.%s:8443" $platformDomain)
     "FP_AUTHORIZATION_ORIGIN" "https://authorization:8443" "FP_AUTHORIZATION_CA_FILE" "/run/fp/ca.crt"
     "FP_KUBERNETES_CLUSTER_DOMAIN" .Values.clusterDomain }}
+{{- /* The memory limits are those of components/deploy/owner-dev.compose.yaml, which gives the reasons. */}}
 {{- $services := list
-  (dict "name" "identity" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
+  (dict "name" "identity" "memoryLimit" "128Mi" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
       "FP_DELEGATION_ISSUER" "owner-delegate" "FP_DELEGATION_KEY_FILE" "/run/fp/delegate.key"
       "FP_DELEGATION_KEY_ID" "default" "FP_ENROLLMENT_PROVIDER_ID" $enrollmentProvider
       "FP_AUTHORIZATION_ORIGIN" "https://authorization:8443" "FP_AUTHORIZATION_CA_FILE" "/run/fp/ca.crt"
       "FP_AUDIT_ISSUER" "owner-identity") $audit $db))
-  (dict "name" "fp-auth" "image" "fp-auth" "env" (merge (dict "FP_BROWSER_ORIGIN" .Values.appOrigin
+  (dict "name" "fp-auth" "memoryLimit" "384Mi" "image" "fp-auth" "env" (merge (dict "FP_BROWSER_ORIGIN" .Values.appOrigin
       "FP_AUDIT_ISSUER" "owner-auth") $audit $auth))
-  (dict "name" "admin-auth" "image" "fp-auth" "env" (merge (dict "FP_BROWSER_ORIGIN" .Values.adminOrigin
+  (dict "name" "admin-auth" "memoryLimit" "384Mi" "image" "fp-auth" "env" (merge (dict "FP_BROWSER_ORIGIN" .Values.adminOrigin
       "FP_AUDIT_ISSUER" "owner-auth") $audit $auth))
-  (dict "name" "authorization" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
+  (dict "name" "authorization" "memoryLimit" "128Mi" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
       "FP_DELEGATION_ISSUER" "owner-delegate"
       "FP_SETTINGS_GATEWAY_ISSUER" "owner-admin"
       "FP_SETTINGS_ADMIN_ORGANIZATION" .Values.organization
@@ -69,8 +70,8 @@
       "FP_SHARING_DIRECTORY_ADMISSION_FILE" "/run/fp/sharing-admission.json"
       "FP_SHARING_IDENTITY_ORIGIN" "https://identity:8443" "FP_SHARING_IDENTITY_CA_FILE" "/run/fp/ca.crt"
       "FP_SHARING_IDENTITY_KEY_FILE" "/run/fp/sharing-identity.key" "FP_SHARING_CURSOR_KEY_FILE" "/run/fp/sharing-cursor.key") $db))
-  (dict "name" "audit" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json") $db))
-  (dict "name" "registry" "args" (list "serve-handoff") "packages" true "env" (merge (dict
+  (dict "name" "audit" "memoryLimit" "256Mi" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json") $db))
+  (dict "name" "registry" "memoryLimit" "128Mi" "args" (list "serve-handoff") "packages" true "env" (merge (dict
       "FP_REGISTRY_PACKAGE_BLOBS" "/packages" "FP_REGISTRY_PACKAGE_ARCH" .Values.architecture
       "FP_REGISTRY_NATIVE_INSTALL_TARGET" "kubernetes" "FP_AUDIT_ISSUER" "owner-registry-audit")
       (omit $audit "FP_AUDIT_ORGANIZATION") $db))
@@ -78,13 +79,13 @@
       "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json" "FP_FRONTEND_BLOBS" "/packages"
       "FP_CARDDAV_ENABLED" "1" "FP_CALDAV_ENABLED" "1" "FP_WEBDAV_ENABLED" "1"))
   (dict "name" "admin" "image" "shell" "component" "gateway" "memoryLimit" .Values.gateway.memoryLimit "env" (dict "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json"))
-  (dict "name" "controller" "image" "deployment-controller" "serviceAccount" "controller" "noPort" true
+  (dict "name" "controller" "memoryLimit" "128Mi" "image" "deployment-controller" "serviceAccount" "controller" "noPort" true
       "args" (list "watch-native-installs" "kubernetes" .Values.organization)
       "env" (merge (dict "FP_CONNECTED_GATEWAY_NAMESPACE" "fuzzypeanut-system"
         "FP_APPLICATION_INPUT_POLICY" "/run/fp/application-inputs.json"
         "FP_PROVISIONER_URL_FILE" "/run/fp/provisioner-url" "FP_CONTROLLER_INPUT_KEY_FILE" "/run/fp/input-key.der"
         "FP_CONTROLLER_DATABASE_KEY_FILE" "/run/fp/database-key") $enrollment $controller))
-  (dict "name" "activator" "image" "deployment-controller" "component" "activator" "noPort" true
+  (dict "name" "activator" "memoryLimit" "128Mi" "image" "deployment-controller" "component" "activator" "noPort" true
       "args" (list "watch-native-activation" "kubernetes" .Values.organization)
       "env" (merge (dict "FP_IDENTITY_ORIGIN" "https://identity:8443" "FP_IDENTITY_CA_FILE" "/run/fp/ca.crt"
         "FP_ACTIVATION_ISSUER" "owner-activator" "FP_ACTIVATION_KEY_ID" "default"
@@ -95,7 +96,7 @@
     platform service that writes the package store. It has no Service, no service account and no Docker or
     database administrator credential; fetcher-egress (access.yaml) is its only route out of the cluster. */}}
 {{- if .Values.sources.enabled }}
-{{- $services = append $services (dict "name" "fetcher" "image" "registry" "secret" "registry" "noPort" true
+{{- $services = append $services (dict "name" "fetcher" "memoryLimit" "256Mi" "image" "registry" "secret" "registry" "noPort" true
     "packages" true "packagesWritable" true "localSources" (ne .Values.sources.localStorage "")
     "args" (list "watch-fetches") "env" (merge (dict "FP_REGISTRY_PACKAGE_BLOBS" "/packages" "FP_SOURCES_ROOT" "/sources") $db)) }}
 {{- end }}

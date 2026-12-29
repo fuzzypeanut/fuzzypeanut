@@ -54,6 +54,8 @@ services:
       - "${FP_OWNER_DEV_POSTGRES_CONFIG_DIR:-./helm/fuzzypeanut}/provision-db.sh:/etc/fp/provision-db.sh:ro"
   identity:
     <<: *runtime
+    # At least four times the most that a full installation used under load. The same in helm/suite/templates/platform.yaml.
+    mem_limit: 128m
     image: fuzzypeanut-identity:owner-dev
     environment:
       <<: [*db, *audit-identity]
@@ -68,6 +70,9 @@ services:
     volumes: ["${FP_SECRETS_DIR}/identity:/run/fp:ro"]
   fp-auth:
     <<: *runtime
+    # Eight password hashes of 19 MiB at once (PLACES in src/limits.rs of fp-auth). When that number changes, change
+    # this limit, that of admin-auth and both in helm/suite/templates/platform.yaml.
+    mem_limit: 384m
     image: fuzzypeanut-fp-auth:owner-dev
     environment:
       <<: [*auth, *audit-auth]
@@ -75,6 +80,7 @@ services:
     volumes: ["${FP_SECRETS_DIR}/fp-auth:/run/fp:ro"]
   admin-auth:
     <<: *runtime
+    mem_limit: 384m
     image: fuzzypeanut-fp-auth:owner-dev
     environment:
       <<: [*auth, *audit-auth]
@@ -82,6 +88,7 @@ services:
     volumes: ["${FP_SECRETS_DIR}/admin-auth:/run/fp:ro"]
   authorization:
     <<: *runtime
+    mem_limit: 128m
     networks: [postgres, connected]
     image: fuzzypeanut-authorization:owner-dev
     environment:
@@ -94,6 +101,8 @@ services:
     volumes: ["${FP_SECRETS_DIR}/authorization:/run/fp:ro"]
   audit:
     <<: *runtime
+    # Audit holds at most two exports at once (EXPORTS in components/audit).
+    mem_limit: 256m
     image: fuzzypeanut-audit:owner-dev
     environment:
       <<: *db
@@ -101,6 +110,7 @@ services:
     volumes: ["${FP_SECRETS_DIR}/audit:/run/fp:ro"]
   registry:
     <<: *runtime
+    mem_limit: 128m
     image: fuzzypeanut-registry:owner-dev
     command: [serve-handoff]
     environment:
@@ -119,6 +129,8 @@ services:
   # Local directory sources are file:///sources/<name>/. No Docker socket and no administrator credential.
   fetcher:
     <<: *runtime
+    # Mostly file cache of the packages. With less room for it the fetcher is only slower.
+    mem_limit: 256m
     image: fuzzypeanut-registry:owner-dev
     command: [watch-fetches]
     networks: [postgres, sources]
@@ -148,6 +160,7 @@ services:
     ports: ["127.0.0.1:18444:8443"]
   controller:
     <<: *runtime
+    mem_limit: 128m
     image: fuzzypeanut-deployment-controller:owner-dev
     command: [watch-native-installs, compose, owner-development]
     group_add: ["${FP_DOCKER_GROUP:?Set Docker socket group}"]
@@ -177,6 +190,7 @@ services:
       - "${FP_SECRETS_DIR}/application-inputs:${FP_SECRETS_DIR}/application-inputs"
   activator:
     <<: *runtime
+    mem_limit: 128m
     image: fuzzypeanut-deployment-controller:owner-dev
     command: [watch-native-activation, compose, owner-development]
     networks: [postgres, connected]
