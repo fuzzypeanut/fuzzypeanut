@@ -937,9 +937,12 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         upload.rest().await?;
     }
     // The access that counts is that after the last byte.
-    let (proof, mut confirmed) = access.check(&binding).await?;
+    let (mut proof, mut confirmed) = access.check(&binding).await?;
     // The answer's slot is taken before the application gets the request, so no answer is lost for want of one.
+    let waiting = Instant::now();
     let answer = access.app.answers.wait(account(&proof).ok_or(UNAVAILABLE)?, org).await?;
+    // The application needs most of the proof's few seconds, so a request that had to wait gets a new one.
+    if waiting.elapsed() > Duration::from_millis(100) { (proof, confirmed) = access.check(&binding).await?; }
     if small { slots.clear(); }
     slots.extend(answer);
     let (workload, _) = access.peer(&binding)?;

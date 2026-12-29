@@ -368,7 +368,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_member_cannot_hold_every_answer() {
-        let (_, app) = members(2).await;
+        let (world, app) = members(2).await;
         let mut open = Vec::new();
         for _ in 0..ANSWERS.account {
             let response = proxy(State(app.clone()), request(&handle(0), Body::from("small"))).await;
@@ -383,8 +383,11 @@ mod tests {
         // One that ends soon makes room for the next.
         let waiting = tokio::spawn({ let app = app.clone(); async move { answer(&app, 0, Body::from("small")).await } });
         tokio::time::sleep(TICK * 2).await;
+        let before = world.proofs.load(Ordering::Acquire);
         open.pop();
-        assert_eq!(waiting.await.unwrap().0, StatusCode::OK);
+        // The application gets a proof that was made after the wait.
+        let (status, reply) = waiting.await.unwrap();
+        assert_eq!((status, reply["proof"].as_u64()), (StatusCode::OK, Some(before as u64 + 1)));
         open.clear();
         tokio::time::sleep(TICK).await;
         assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
