@@ -5,7 +5,10 @@ import {ApiError} from '../../sdk-typescript/src/transport.ts'
  * was committed later shows within this time. It leaves half a second of the five that docs/security.md promises.
  */
 export const confirmedFor = 4500
-/** A question without an answer gets one more beside it after this time, and one that failed is repeated after it. */
+/**
+ * A question without an answer gets one more beside it after this time. One that failed is repeated after it, and up to
+ * half a second later at random.
+ */
 export const askAgainAfter = 1000
 /** The first question of a page, before anything is shown, has this long. */
 export const firstLimit = 1800
@@ -136,6 +139,8 @@ export class Confirmation<T> {
     this.#return()
   }
 
+  #chance(): number { return (this.#rules.random ?? Math.random)() }
+
   #room(): boolean { return this.#open.length < (this.#confirmed === undefined || this.#full ? 1 : 2) }
 
   #due(): number {
@@ -183,9 +188,10 @@ export class Confirmation<T> {
       if (pause !== undefined) {
         this.#full = true
         // Not all pages at the same moment.
-        this.#hold = now + (pause + (this.#rules.random ?? Math.random)() / 2) * 1000
+        this.#hold = now + (pause + this.#chance() / 2) * 1000
       }
-      this.#next = Math.max(this.#next, this.#hold, now + askAgainAfter)
+      // Pages whose questions failed together, for example when a service stopped, must not ask again together.
+      this.#next = Math.max(this.#next, this.#hold, now + askAgainAfter + this.#chance() * 500)
     }
     this.run()
   }

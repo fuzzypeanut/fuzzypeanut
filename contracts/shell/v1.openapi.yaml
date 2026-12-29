@@ -2924,7 +2924,7 @@ paths:
                     minimum: 1
         '400': {description: Invalid organization or list of open applications}
         '401': {description: Authentication required}
-        '503': {description: Catalog authority unavailable. With Retry-After when a server had no free place}
+        '503': {description: Catalog authority unavailable. With Retry-After when a server had no free place or the Registry answered 503}
   /api/v1/ui/{organization}/{plugin}/{digest}:
     get:
       operationId: getApprovedModule

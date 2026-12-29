@@ -461,7 +461,7 @@ async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(
     let registry = &app.registry;
     let token = app.registry_key.proof("fp.registry", "registry:list-applications",
         json!({"org":organization,"request":"applications","fence":"v1"}))?;
-    let catalog = timeout(CHECK_TIMEOUT, super::json_reply(registry.client
+    let catalog = timeout(CHECK_TIMEOUT, super::registry_reply(registry.client
         .post(registry.url("/internal/v1/registry/applications", None)).bearer_auth(token)
         .json(&json!({"organization":organization})))).await.map_err(|_| UNAVAILABLE)??;
     let routes: Vec<CandidateRoute> = serde_json::from_value(catalog["routes"].clone()).map_err(|_| UNAVAILABLE)?;

@@ -124,6 +124,28 @@ for (const failure of [network(), new ApiError(500), new ApiError(503), new DOME
   })
 }
 
+test('pages whose questions failed at the same moment do not ask again together', async () => {
+  const asked = []
+  for (const chance of [0, 0.4, 0.99]) {
+    random = chance
+    now = 0
+    const page = start([100, 'yes'], ...Array(20).fill([50, new ApiError(503)]))
+    await pass(10_000)
+    asked.push(page.asked[2])
+    assert.equal(page.lost(), confirmedFor, 'the end stays the same')
+    assert.ok(page.asked.length >= 3, 'the failed question was repeated before the end')
+  }
+  assert.deepEqual(asked, [3050, 3250, 3545])
+})
+
+test('a server that stays full does not postpone the end', async () => {
+  random = 0.99
+  const page = start([100, 'yes'], ...Array(20).fill([50, full(1)]))
+  await pass(20_000)
+  assert.equal(page.lost(), confirmedFor)
+  assert.equal(page.most(), 1)
+})
+
 test('one failed answer costs nothing', async () => {
   const page = start([100, 'yes'], [50, new ApiError(503)], ...Array(9).fill([100, 'yes']))
   await pass(9000)
