@@ -158,8 +158,8 @@ Settings are optional environment variables. They are recorded at the first `ins
 | `FP_APP_HOST`, `FP_ADMIN_HOST` | `fp-app.localhost`, `fp-admin.localhost` | Browser host names, included in the server certificates |
 | `FP_APP_PORT`, `FP_ADMIN_PORT` | `8443`, `8444` | HTTPS ports |
 | `FP_BIND` | `127.0.0.1` | Listen address for both Shells |
-| `FP_MAIL_PUBLIC_HOSTS` | unset | Set to `1` to let Mail reach public IMAP and SMTP hosts. By default Mail has no outbound access. |
-| `FP_FILES_EXTERNAL_STORAGE` | unset | Set to `1` to let Files reach the external storage you approve with `files-external-storage` (section 8). By default Files reaches only the bundled storage. |
+| `FP_MAIL_PUBLIC_HOSTS` | unset | Set to `1` at the first install to let Mail reach public IMAP and SMTP hosts. By default Mail has no outbound access. Afterwards `outside-access` changes it (section 8). |
+| `FP_FILES_EXTERNAL_STORAGE` | unset | Set to `1` at the first install to let Files reach the external storage you approve with `files-external-storage` (section 8). By default Files reaches only the bundled storage. Afterwards `outside-access` changes it. |
 | `FP_CONTACTS_MIGRATION` | unset | Set to `1` at the first install to let Contacts reach the import sources you approve with `contacts-migration` (section 8). Afterwards `contacts-migration-access on` or `off` changes it. |
 | `FP_CARGO_JOBS` | `2` | Parallel Rust compiler jobs |
 | `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET`, `FP_CONTACTS_MIGRATION_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
@@ -298,7 +298,7 @@ An update can also bring a route with a new permission that every member needs. 
 
 - **Databases.** One PostgreSQL instance on the persistent Compose volume, with a separate database and roles for each service and application.
 - **Files content.** A private S3-compatible provider (VersityGW) on an internal network and a persistent Compose volume. It publishes no host port, and browsers never receive its credentials. The default quota is 10 GiB per member.
-- **Mail.** FuzzyPeanut Mail is a client for existing IMAP and SMTP providers. By default it can reach no outbound host. `FP_MAIL_PUBLIC_HOSTS=1` at install allows public hosts. Many public providers require OAuth, which is not implemented yet. Integrated mail hosting is a planned option ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). **Do not connect real email accounts to this preview.**
+- **Mail.** FuzzyPeanut Mail is a client for existing IMAP and SMTP providers. By default it can reach no outbound host. `suite.sh outside-access mail-public-hosts on` allows public hosts ([below](#access-to-servers-outside)). Many public providers require OAuth, which is not implemented yet. Integrated mail hosting is a planned option ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). **Do not connect real email accounts to this preview.**
 - **A private mail server.** To offer a household IMAP/SMTP server, for example one on your own network or one whose certificate comes from your own certificate authority, describe it in a JSON file and run `bash tools/installer/suite.sh mail-servers FILE`. The command validates the list, replaces any earlier one, and restarts Mail. Members then pick the server by name when they connect an account.
 
   ```json
@@ -309,9 +309,9 @@ An update can also bring a route with a new permission that every member needs. 
                 "domains": ["home.arpa"]}]}
   ```
 
-  `security` is `tls` or `starttls`. `ca` is optional; leave it out for a server with a publicly trusted certificate. `domains` optionally suggests the server for addresses in one domain. Mail may connect to private addresses only for servers listed here. Mail reaches servers through its egress network, which reaches only containers attached to it unless you installed with `FP_MAIL_PUBLIC_HOSTS=1`. A server elsewhere on your network therefore needs that setting. On Helm, each server also needs `network`, the address block Mail may reach it on, such as `"network": "192.168.1.20/32"` (no wider than /24, or /64 for IPv6, and with a numeric prefix, not a mask such as `/255.255.255.0`); see [section 14](#14-kubernetes-and-helm).
-- **Calendar subscriptions** have a dedicated egress network with no approved destinations by default.
-- **External storage for Files.** An operator can let Files keep some folders on an S3-compatible service, such as Backblaze B2, Wasabi or a MinIO server on your network. Install with `FP_FILES_EXTERNAL_STORAGE=1`, which gives Files outbound network access on its external storage network (no other application gains it, and Files connects only to the endpoints you list). Then describe the destinations and their credentials in a JSON file and run `bash tools/installer/suite.sh files-external-storage FILE`. The command validates the list, replaces any earlier one with its credentials, and restarts Files. An administrator then creates external folders on these destinations in Files' **Storage administration** and gives members or groups access.
+  `security` is `tls` or `starttls`. `ca` is optional; leave it out for a server with a publicly trusted certificate. `domains` optionally suggests the server for addresses in one domain. Mail may connect to private addresses only for servers listed here. Mail reaches servers through its egress network, which reaches only containers attached to it unless public hosts are allowed. A server elsewhere on your network therefore needs `outside-access mail-public-hosts on`. On Helm, each server also needs `network`, the address block Mail may reach it on, such as `"network": "192.168.1.20/32"` (no wider than /24, or /64 for IPv6, and with a numeric prefix, not a mask such as `/255.255.255.0`); see [section 14](#14-kubernetes-and-helm).
+- **Calendar subscriptions.** Members can subscribe to calendars on the servers you name with `suite.sh outside-access calendar-subscriptions FILE` ([below](#access-to-servers-outside)). By default there is none, and Calendar has no outbound access.
+- **External storage for Files.** An operator can let Files keep some folders on an S3-compatible service, such as Backblaze B2, Wasabi or a MinIO server on your network. Run `bash tools/installer/suite.sh outside-access files-external-storage on`, which gives Files outbound network access on its external storage network (no other application gains it, and Files connects only to the endpoints you list). Then describe the destinations and their credentials in a JSON file and run `bash tools/installer/suite.sh files-external-storage FILE`. The command validates the list, replaces any earlier one with its credentials, and restarts Files. An administrator then creates external folders on these destinations in Files' **Storage administration** and gives members or groups access.
 
   ```json
   {"destinations": [{"id": "b2", "name": "Household B2", "endpoint": {"host": "s3.us-west-004.backblazeb2.com", "port": 443},
@@ -338,6 +338,28 @@ An update can also bring a route with a new permission that every member needs. 
   `origin` is `https://`, a host name and an optional port, without a path; there can be 32. `carddav` offers the server to users as a CardDAV source. `address` pins the origin to one address, which a server on your own network needs. `ca` (PEM text) is for a server without a publicly trusted certificate. Leave out `google` or `microsoft` if you do not use them; each needs its two origins listed as above. `redirectUri` is needed with either one: `https://`, your application host and port, `/apps/`, your organization and `/org.fuzzypeanut.contacts`. Register exactly this address with the provider; the command prints the expected one if yours differs.
 
   On Compose, `contacts-migration-access on` gives Contacts a network with outbound access, and Contacts itself connects only to the listed origins. On Helm, the chart's `fp-egress-profile-contacts-migration` policy admits public IPv4 addresses on port 443 and each pinned `address` on its own port, so an origin on another port needs `address`. The sign-in clients stay in `FP_HOME/runtime` with owner-only permissions, apart from the list. Real providers have not been tried yet.
+
+### Access to servers outside
+
+Mail, Files and Calendar reach no server outside the installation until you allow it. Show and change this at any time:
+
+```sh
+bash tools/installer/suite.sh outside-access                                  # show the current state
+bash tools/installer/suite.sh outside-access mail-public-hosts on             # or off
+bash tools/installer/suite.sh outside-access files-external-storage on        # or off
+bash tools/installer/suite.sh outside-access calendar-subscriptions FILE      # or off
+```
+
+Each command restarts only the application concerned, on Compose and Helm. The choice stays through restarts and updates and is part of the backup, so `restore` and `rollback` return to the choice of that backup. A disabled application stays disabled. On Compose this opens the application's own network, and the application itself connects only to the hosts it accepts. On Helm a network policy also limits the addresses and ports. Contacts has its own command, `contacts-migration-access`.
+
+For Calendar, name every server with its address. The file replaces the earlier list, with at most 32 servers:
+
+```json
+{"destinations": [{"origin": "https://calendar.example.org", "address": "203.0.113.10"},
+                  {"origin": "https://club.example.org:8443", "address": "203.0.113.20", "ca": "-----BEGIN CERTIFICATE-----\n..."}]}
+```
+
+`address` is the server's public IPv4 or IPv6 address, for example from `getent ahosts calendar.example.org` (the ones above are placeholders). Calendar connects only there and follows no redirect, so run the command again when the address changes. Internal addresses, such as `192.168.1.20`, are refused: Calendar cannot subscribe to a server on your own network. `ca` is optional, for a server without a publicly trusted certificate.
 
 ## 9. Start, stop, status and health
 
@@ -554,9 +576,11 @@ Everything the installation creates carries the label `fuzzypeanut.io/installati
 
 For a source checkout, `rollback` temporarily checks out the earlier revision's installer and chart from Git. For a release installation it uses the earlier installer kept in `FP_HOME/installers` and the verified plan and application index in the backup.
 
-`mail-servers` works on Helm too. A Kubernetes egress policy admits address blocks, not host names, so on Helm each server in the file also names its `network`. The command records the approved networks in `FP_HOME/state`, and the chart's `fp-egress-profile-mail-destinations` policy then lets Mail reach each server's IMAP and SMTP ports on its network, and nothing else. Every later `install`, `update` and `restore` keeps the policy; a `rollback` to a revision from before Helm supported `mail-servers` drops it. Mail still connects only to the host names in the file, so the names must resolve to addresses in those networks from inside the cluster. Public mail hosts (`FP_MAIL_PUBLIC_HOSTS=1`) work as on Compose.
+`mail-servers` works on Helm too. A Kubernetes egress policy admits address blocks, not host names, so on Helm each server in the file also names its `network`. The command records the approved networks in `FP_HOME/state`, and the chart's `fp-egress-profile-mail-destinations` policy then lets Mail reach each server's IMAP and SMTP ports on its network, and nothing else. Every later `install`, `update` and `restore` keeps the policy; a `rollback` to a revision from before Helm supported `mail-servers` drops it. Mail still connects only to the host names in the file, so the names must resolve to addresses in those networks from inside the cluster. Public mail hosts (`outside-access mail-public-hosts on`) work as on Compose.
 
-`files-external-storage` works on Helm too. With `FP_FILES_EXTERNAL_STORAGE=1` the chart's `fp-egress-profile-files-external-storage` policy lets Files reach public addresses on port 443. The chart can also admit destinations on your own network (`filesExternalStorage.privateCidrs` and `privatePorts`, default 443 and 9000), but `suite.sh` does not set these values yet, so with `suite.sh` on Helm external storage must be a public service.
+`files-external-storage` works on Helm too. With `outside-access files-external-storage on` the chart's `fp-egress-profile-files-external-storage` policy lets Files reach public addresses on port 443. The chart can also admit destinations on your own network (`filesExternalStorage.privateCidrs` and `privatePorts`, default 443 and 9000), but `suite.sh` does not set these values yet, so with `suite.sh` on Helm external storage must be a public service.
+
+With `outside-access calendar-subscriptions FILE` the chart's `fp-egress-profile-calendar-subscriptions` policy lets Calendar reach exactly the addresses and ports in the file.
 
 ## 15. The private development deployment
 

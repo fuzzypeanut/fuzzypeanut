@@ -109,7 +109,6 @@ External storage for Files ([PRD 0048](https://github.com/fuzzypeanut/files/blob
 ## Approval of newly declared inputs on update (provisional, 2026-12-27)
 
 - **Provisional: the owner has not explicitly confirmed this.** When an application's new release declares an egress profile or secret that its approved release did not, `suite.sh update` stops, restores the installation and names the inputs. It continues only with `--approve-input` for exactly that set, and never approves an input by itself. The alternative, approving inputs that arrive empty automatically, would let a release widen its own access without the operator seeing it. The first case is direct imports into Contacts ([Contacts PRD 0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md)).
-- Known gap, not addressed here: `FP_FILES_EXTERNAL_STORAGE` can be set only at the first install. Unlike `contacts-migration-access`, Files has no command to allow external storage on an existing installation.
 
 ## Shell catalog refresh retry (owner-directed, 2026-12-18)
 

@@ -337,12 +337,18 @@ pass "after the refused rollback and restores, $new runs with every write"
 
 # 5. Rollback to the earlier revision. The write made after the update is lost by design.
 rm -f "$last_seed"
+bash "$suite" outside-access mail-public-hosts on
+bash "$suite" outside-access files-external-storage on
 bash "$suite" rollback | tee "$evidence/rollback.out"
 expect_tag "$old"
 bash "$earlier/tools/installer/suite.sh" health
 browser "$earlier" signin
 verify_all "$earlier"
-pass "rollback returned the installation to $old with the account and data from before the update"
+for network in mail files-external; do
+    [[ "$(docker network inspect "${FP_PROJECT:-fuzzypeanut}_$network" --format '{{.Internal}}')" == true ]] ||
+        { echo "The rollback left the network $network open." >&2; exit 1; }
+done
+pass "rollback returned the installation to $old with the account and data from before the update, and without the outside access allowed since"
 
 # 6. Newly declared inputs, from the earlier revision again.
 data_intact() {

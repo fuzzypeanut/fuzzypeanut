@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | open_document | verify | recover
+// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | subscriptions | seed | open_document | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
 //   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
@@ -29,6 +29,8 @@
 //   webdav_revoke  the tree rclone synchronized is in the Files API with revisions and trash; revocation ends access
 //   external  after suite.sh files-external-storage, an external folder on the approved destination stores and reads
 //           back a file (PRD 0048)
+//   subscriptions on|off  Calendar reads a subscription from the server approved with suite.sh outside-access and refuses
+//           another; with off it refuses both
 //   seed    synthetic records in all seven applications, recorded for later phases
 //   open_document  opens the seeded document, creates /state/document-open, types while the suite is away (after
 //           /state/document-away) and again after /state/document-back, and finds all of it saved
@@ -2028,6 +2030,29 @@ try {
     const chunk = await api('GET', files, `/content/chunk?id=${file.id}&seq=0`)
     assert.equal(createHash('sha256').update(Buffer.from(chunk.data, 'base64')).digest('hex'), digest)
     pass('the administrator offered the operator-approved destination as an external folder, and a file stored there read back identically')
+  } else if (phase === 'subscriptions') {
+    const calendar = 'org.fuzzypeanut.calendar', on = process.argv[3] === 'on'
+    const list = () => api('GET', calendar, '/subscriptions')
+    const add = (source, expected) => {
+      const id = randomUUID()
+      return call(context, 'POST', calendar, '/subscriptions', {operation: 'add', id, name: 'Suite subscription', url: source, minutes: 1440}, expected)
+        .then(() => id)
+    }
+    assert.equal((await list()).enabled, on)
+    await add('https://unnamed.example.test/calendar.ics', [403])
+    const id = await add(process.env.FP_TEST_CALENDAR_ORIGIN + '/calendar.ics', [on ? 200 : 403])
+    if (on) {
+      let item
+      for (let attempt = 0; attempt < 60 && !item?.refreshedAt; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        item = (await list()).items.find(entry => entry.id === id)
+        assert.ok(item && !item.lastError, 'the subscription failed: ' + item?.lastError)
+      }
+      assert.ok(item.refreshedAt, 'the subscription was not read within a minute')
+      await api('POST', calendar, '/subscriptions', {operation: 'remove', id})
+    }
+    pass(on ? 'Calendar read a subscription from the approved server and refused one from another server'
+      : 'Calendar refuses every subscription')
   } else if (phase === 'seed') {
     const name = 'Suite Persistence ' + randomUUID().slice(0, 8)
     const contact = await api('POST', 'org.fuzzypeanut.contacts', '/contacts',
