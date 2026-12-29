@@ -168,6 +168,13 @@ try {
   console.log('PASS the upgrade was confirmed once and continued to approval and intent for 1.1.0')
   await harness('source-prepare-provider')
   await nav.getByRole('button', {name:'Manage plugins', exact:true}).click()
+  for (const [name, reason] of [['withdrawn', 'This package uses a settings contract that is no longer supported.'],
+    ['personal', 'This provider declares personal settings, which providers cannot have.']]) {
+    await page.getByLabel('Signed plugin manifest').setInputFiles(`/fixture-ready/${name}-manifest.json`)
+    await page.getByRole('button', {name:'Verify and admit package'}).click()
+    await page.getByText(`${reason} Ask its publisher for a newer version.`, {exact:true}).waitFor()
+  }
+  console.log('PASS a refused upload names the withdrawn settings contract or the personal setting of a provider')
   await page.getByLabel('Signed plugin manifest').setInputFiles('/fixture-ready/provider-manifest.json')
   await page.getByRole('button', {name:'Verify and admit package'}).click()
   await page.getByText('Admitted Search 1.0.0.', {exact:true}).waitFor()

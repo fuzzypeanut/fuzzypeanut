@@ -60,6 +60,10 @@ through migration, a server lock, restart and removal of the lock.
 
 Delivery of administrative changes to Audit remains separate work.
 
+## Access for background work
+
+An application asks `POST /api/v1/authorization/application-access/check` which of 1 to 100 members may use one of its routes now, with its own workload key and the scope `authorization:application-access` ([PRD 0098](../../prds/Todo/0098-background-access.md)). The organization and plugin come from the key's admission. A workload pinned in the trust bundle needs that scope there and an entry in `FP_SHARING_DIRECTORY_ADMISSION_FILE` that names it as `issuer`. Identity confirms that the accounts are enabled, so the sharing directory's Identity settings must be present. Without them, or when Identity or the policy cannot be read, the service answers 503 and never a partial list.
+
 ## Scoped group membership
 
 An authorized application can submit `POST /api/v1/authorization/group-membership/check` with its current Gateway-issued application route delegation. The request contains the exact Authorization check and one to 32 stable group IDs. Authorization derives the canonical account from the proof. Applications cannot select another account or enumerate a directory. It returns only matching requested group IDs and the current policy revision.

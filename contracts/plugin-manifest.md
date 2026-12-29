@@ -48,7 +48,7 @@ Optional registrations.aiTools describe typed operations exposed through existin
 
 ADR 012 requires a declared architecture set for each executable workload and meaningful CPU/memory, storage and operational limits. Admission resolves the signed OCI index against declared linux/amd64 or linux/arm64 support and target architecture; compare the selected child manifest digest and reject inconsistent metadata before orchestration. UI-only packages do not need to claim a backend CPU architecture. ADR 013 adds independently versioned Rust SDK metadata alongside Python and TypeScript when used. A language-neutral client can use the wire protocol without an SDK dependency. Framework choice never grants privileges or acts as an admission criterion. Evolve and verify the published JSON Schema and semantic vectors in 0003 against legacy pre-release fixtures and mismatched-architecture negatives. This planning change intentionally leaves the currently verified draft and fixtures intact.
 
-Applications can expose workspace-managed settings by declaring a GET and PUT route with the configuration contract path `/contracts/plugin-configuration/v1.openapi.yaml` and its content digest in the signed manifest. Give the settings route its own permission and an exact path that does not overlap another route using the same methods. The Shell lists the route after Registry, readiness and authorization checks for both methods. The application verifies scoped delegations and owns schema validation, current revision, replay handling, persistence and attributed audit. Use opaque references for secrets and validate their scope at the application boundary. [Application configuration contract](plugin-configuration/v1.openapi.yaml)
+An application or an infrastructure provider exposes its settings through [settings v1](settings/README.md): a `settings` declaration and a route of its own that answers the settings v1 operations. Application configuration v1 is removed. The Registry refuses a new package with a route on its contract path `/contracts/plugin-configuration/v1.openapi.yaml` with `CONFIGURATION_CONTRACT_WITHDRAWN`, whether the package comes from an upload, the command line or a source. A package admitted earlier keeps running, and one that is stored can still be installed, enabled, upgraded and rolled back. The Shell shows its other routes as before and leaves the configuration route out.
 
 ## Signed settings declarations
 
@@ -64,7 +64,11 @@ For a computed number such as storage used by a member, declare `"readOnly": tru
 
 Add a `test` to a setting that is not private to let an administrator check it for one member. It has a title, a description and 1 to 8 text `inputs` with unique IDs. See [diagnostic tests](settings/README.md#diagnostic-tests).
 
-Mark private settings with `"private": true`. The diagnostic service must withhold private values. Values, secrets, destinations and permissions do not belong in these declarations. A declaration grants no access and does not publish a route. Existing application configuration v1 remains available during migration. The [synthetic fixture](fixtures/settings-declarations.json) exercises all value types.
+An infrastructure provider declares settings only at the `server` and `organization` levels. The Registry refuses a new package with a `personal` one with `PROVIDER_PERSONAL_SETTING`. Administrators see and change these settings in Server settings and Organization settings. Members do not see them.
+
+Secrets never go through settings v1. Request them as [`secretRefs`](#provisioning-and-migration-invocation) and let the operator or administrator supply the value. A setting whose name looks like a secret gets no protection: its value is stored and shown like any other.
+
+Mark private settings with `"private": true`. The diagnostic service must withhold private values. `private` does not protect a secret. Values, secrets, destinations and permissions do not belong in these declarations. A declaration grants no access and does not publish a route. The [synthetic fixture](fixtures/settings-declarations.json) exercises all value types.
 
 ## Provider author checks
 

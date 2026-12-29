@@ -1197,7 +1197,6 @@ export type ListApplicationsResponse = {
     entryDigest: string | null
     navigationParent?: string
     hasSettings?: boolean
-    configurationPath?: string | null
     optionalCapabilities?: Record<string, string>
   })[]
   actions?: {

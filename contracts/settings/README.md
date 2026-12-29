@@ -79,7 +79,7 @@ with signed declarations. On the workspace origin, request
 read one application's public metadata and its settings path. The Gateway
 checks the application and its effective settings route against the same active
 candidate. Fetch the values separately. Discovery grants no access to an
-operation, and a missing declaration does not disable configuration v1.
+operation.
 
 On the administrative origin, `GET /api/v1/admin/application-settings/{level}`
 lists applications with a signed declaration at `server` or `organization` and
@@ -97,7 +97,21 @@ still checks the grant on every request, including retries.
 [OpenAPI 3.1](v1.openapi.json) defines the five routes for PRD 0066 S-3. Replace
 the example prefix with the signed plugin route prefix. The gateway and service
 must both enforce the delegated operation. An application declaration grants
-no permissions. Existing configuration v1 clients continue to work during adoption.
+no permissions.
+
+Settings v1 replaces application configuration v1, which is removed. It is the only
+public settings contract.
+
+Secrets never go through settings v1. They stay with the workload's `secretRefs` and
+the values that the operator or administrator supplies at installation. A provider or
+application that declares a field with a secret-like name gets no special treatment:
+the value is stored, returned to administrators and shown like any other. `private`
+only withholds a value from diagnosis.
+
+An infrastructure provider can declare settings at the server and organization levels.
+Its routes for the other levels are never called. The administrative pages list its
+settings with those of the applications. The workspace lists neither the provider nor
+its settings, and Personal settings and diagnosis leave it out.
 
 | Route | Authority and scope |
 | --- | --- |
@@ -457,7 +471,7 @@ export FP_TEST_AUTH_IMAGE=fuzzypeanut-fp-auth:ffd2dc067fa7 FP_TEST_IDENTITY_IMAG
 export FP_TEST_AUTHORIZATION_IMAGE=fuzzypeanut-authorization:6f7f1b24ff3c FP_TEST_REGISTRY_IMAGE=fp-0066-suite-registry:local
 export FP_TEST_OIDC_IMAGE=fuzzypeanut-oidc-wrapper:9ebf06850855 FP_TEST_AUDIT_IMAGE=fuzzypeanut-audit:5b3d4674e0d5
 FP_TEST_ADMIN_SHELL=1 FP_TEST_SERVER_SETTINGS=1 bash components/shell/tests/run-browser.sh
-FP_TEST_PLUGIN_CONFIGURATION=1 bash components/shell/tests/run-browser.sh
+FP_TEST_SETTINGS_DECLARATIONS=1 bash components/shell/tests/run-browser.sh
 ```
 
 Local builds limited Rust parallelism to three jobs per service. Set

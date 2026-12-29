@@ -126,6 +126,10 @@ def main():
             with psycopg.connect(urls["migration"], autocommit=True) as db:
                 assert db.execute("SELECT max(version), to_regclass('server_appearance') FROM _sqlx_migrations "
                                   "WHERE success").fetchone() == (16, None)
+                enrolled = "fp.workload." + "a" * 64
+                assert db.execute("SELECT admit_controller_workload_key(%s,%s,'authorization:sharing-directory','home',"
+                                  "'org.fuzzypeanut.mail','fixture')",
+                                  (enrolled, "".join(public.read_text().split()))).fetchone() == ("ADMITTED",)
             subprocess.run([previous, "workload-key", "admit", "fixture", "caller", str(public)], env=admin, check=True)
             install(0, target=legacy, binary=previous, snapshot={
                 "organization":{"allow":[profile_action]}, "groups":{},
@@ -151,6 +155,12 @@ def main():
 
         if previous:
             assert retained_rows() == before
+            with psycopg.connect(urls["migration"], autocommit=True) as db:
+                assert db.execute("SELECT scopes, withdrawn_at FROM workload_key_state WHERE issuer=%s", (enrolled,)).fetchone() == (
+                    ["authorization:sharing-directory", "authorization:application-access"], None)
+            refused = subprocess.run([previous, "migrate"], env=admin, capture_output=True, text=True)
+            assert refused.returncode != 0 and "previously applied but is missing" in refused.stderr, refused
+            print("PASS the upgrade gives enrolled workloads background access; the previous release alone refuses this database")
 
         (folder / "trust.json").write_text(json.dumps({"caller":{"public_key_file":str(public),
             "scopes":["authorization:check","authorization:list-organizations"]}}))

@@ -38,7 +38,6 @@
   import Sources from './Sources.svelte'
   import CapabilityProviders from './CapabilityProviders.svelte'
   import Available from './Available.svelte'
-  import PluginConfiguration from './PluginConfiguration.svelte'
   import PersonalApplication from './PersonalApplication.svelte'
   import Enrollment from './Enrollment.svelte'
   import FederatedInvitation from './FederatedInvitation.svelte'
@@ -728,7 +727,8 @@
         ? 'Too many attempts. Wait before trying again.'
         : reason instanceof ApiError && reason.status < 500
           ? recovery ? 'Check your sign-in name, password and recovery code.' : 'Check your sign-in name, password and verification code.'
-          : 'Sign-in is temporarily unavailable.'
+          : recovery ? 'Sign-in is temporarily unavailable. This recovery code may be used up. Try another one.'
+            : 'Sign-in is temporarily unavailable. Wait for a new verification code, then try again.'
     } finally {
       code = ''
       password = ''
@@ -1244,7 +1244,6 @@
           {#snippet row(app)}
             <th scope="row">{app.label}</th><td>
               {app.entryDigest ? 'Available in navigation' : 'No approved frontend is available'}
-              {#key organization}<PluginConfiguration {organization} application={app} />{/key}
             </td>
           {/snippet}
         </Table>

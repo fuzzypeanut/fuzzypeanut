@@ -14,16 +14,18 @@ The workload SDKs do not cover Shell session or administration operations. The b
 
 Every contract below is at version 1.0.0. The coverage column shows generated operations against the operations the contract declares. `generate_sdk.py --check` enforces every count.
 
-| SDK version | Foundation v1 | Authorization v1 | Office resources | Recipient discovery v1 | Shell v1 | Appearance v1 | Plugin configuration v1 |
-|---|---|---|---|---|---|---|---|
-| Rust 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope | Not in scope |
-| Rust 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope | Not in scope |
-| Python 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope | Not in scope |
-| Python 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope | Not in scope |
-| TypeScript 0.1.0 | Models | `checkAuthorization` | Not in scope | Not in scope | Hand-written subset | None | Hand-written (2) |
-| TypeScript 0.1.1 | Models | `checkAuthorization` | Not in scope | Not in scope | 67 of 67 | 5 of 5 | 2 of 2 |
+| SDK version | Foundation v1 | Authorization v1 | Office resources | Recipient discovery v1 | Shell v1 | Appearance v1 |
+|---|---|---|---|---|---|---|
+| Rust 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope |
+| Rust 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope |
+| Rust 0.1.2 | Models | 3 of 3 | 11 of 11 | Models | Not in scope | Not in scope |
+| Python 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope |
+| Python 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope |
+| Python 0.1.2 | Models | 3 of 3 | 11 of 11 | Models | Not in scope | Not in scope |
+| TypeScript 0.1.0 | Models | `checkAuthorization` | Not in scope | Not in scope | Hand-written subset | None |
+| TypeScript 0.1.1 | Models | `checkAuthorization` | Not in scope | Not in scope | 67 of 67 | 5 of 5 |
 
-Plugin manifests declare SDK ranges such as `>=0.1.0 <0.2.0`. These ranges admit every 0.1.x version. The Registry compares each range with the package versions it embeds at build time (`components/registry/sdk-releases.py`).
+Plugin manifests declare SDK ranges such as `>=0.1.0 <0.2.0`. These ranges admit every 0.1.x version. The Registry compares each range with the package versions it embeds at build time (`components/registry/sdk-releases.py`). An application that asks which members may use it needs `>=0.1.2 <0.2.0` for Rust, so that a platform without that call refuses it.
 
 Shared behaviour across all three SDKs, tested against `contracts/shell/sdk-fixtures.json`:
 
@@ -45,6 +47,14 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 - The `authorization` module is now public. It adds `check_current_group_membership`, `GroupMembershipCheck`, `GroupMembershipDecision` and `OPERATIONS`.
 - New modules: `office_resources` (with `OfficeResources::new(&client, prefix)`) and `recipient_discovery`. New helpers: `collect_pages`, `next_cursor`, `page_limit`, `check_idempotency_key`, `is_route_prefix` and `api_error`.
 
+### Rust 0.1.1 to 0.1.2
+
+- New: `authorization::check_application_access` and its models, and the helper `ApplicationAccess` for work that no member's request starts ([PRD 0098](../prds/Todo/0098-background-access.md)). It signs the question with the workload's key, shares answers for at most 4 seconds and pauses between failed questions. `lost` ends long work when the last "yes" expires, even while a question is open. An ID that is not a UUID is `Unknown` in the helper; the generated call gets 400 for the whole question. Nothing else changes.
+
+### Python 0.1.1 to 0.1.2
+
+- New: `Client.check_application_access` and its models. The caller signs the proof. One invalid member ID makes the platform refuse the whole question with 400.
+
 ### Python 0.1.0 to 0.1.1
 
 - A mutation transport failure used to raise `URLError` or `OSError` from `Client.request`. It now raises `ApiError(0, "OPERATION_OUTCOME_UNKNOWN", None)`. A mutation whose success body is not JSON, or a 5xx without a code, raises `ApiError` with the same code.
@@ -56,8 +66,8 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 ### TypeScript 0.1.0 to 0.1.1
 
 - The transport moved from `index.ts` to `transport.ts`. `index.ts` re-exports `ApiError`, `isCanonicalApiPath` and `request`, so existing imports are unchanged.
-- The generated operations are exported as the namespaces `shell`, `appearance` and `pluginConfigurationContract`. Each namespace has an `OPERATIONS` list. Browser-loaded URLs are builders: `shell.completeFederationUrl` and `shell.getApprovedModuleUrl`.
-- `localSession`, `discovery`, `pluginConfiguration`, `administration`, `auditAccess` and `readAudit` remain as facades over the generated operations, and their wire requests are unchanged. Some facade return types now come from the contract:
+- The generated operations are exported as the namespaces `shell`, `appearance` and `pluginSettings`. Each namespace has an `OPERATIONS` list. Browser-loaded URLs are builders: `shell.completeFederationUrl` and `shell.getApprovedModuleUrl`.
+- `localSession`, `discovery`, `administration`, `auditAccess` and `readAudit` remain as facades over the generated operations, and their wire requests are unchanged. Some facade return types now come from the contract:
   - `administration.installPlugin` accepts `architecture` only as `'amd64' | 'arm64'`.
   - `administration.confirmRetainedPurge` resolves to `shell.ChangeRetainedPurgeResponse`.
   - `localSession.logout` resolves to `{status: 'signed_out'}`, now documented in Shell v1.
@@ -67,6 +77,7 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 ### Contract changes in this release
 
 - Shell v1 (PRD 0095, unreleased): a package that `readPluginReenableCatalog` returns can have `newInputs`, the network access and secrets that a release brought by an update declares for the first time. `requestPluginReenable` then needs exactly these in `approvedInputs`, each as `KIND:NAME`; otherwise it answers 409 `INPUTS_UNAPPROVED`. `administration.installPlugin` takes `approvedInputs`.
+- Application configuration v1 is removed before 1.0 (PRD 0066 S-3). [Settings v1](../contracts/settings/README.md) replaces it, also for infrastructure providers. `pluginConfiguration`, `pluginConfigurationContract`, their types and `ApplicationSummary.configurationPath` are gone from the TypeScript SDK. Use `pluginSettings` with the path from the settings declaration.
 - Appearance v1: the five operations gained the operationIds `readAccountAppearance`, `writeAccountAppearance`, `readOrganizationAppearance`, `readAdministrativeOrganizationAppearance` and `updateAdministrativeOrganizationAppearance`. The wire is unchanged.
 - Shell v1: the 200 response of `localLogout` now documents the `{"status": "signed_out"}` body that the Gateway and fp_auth already return.
 - Shell v1 (PRD 0019, unreleased): provider administration is a collection. `listConfiguredProviderProfiles` replaces `readConfiguredProviderProfile`, and staging, activation, the sign-in test and the discovery test take a `providerId` path parameter under `/api/v1/admin/authentication-providers`. `beginFederation`, `beginFederatedAccountLink` and `beginFederatedAccountUnlink` take a required `{providerId}` body, and `beginFederatedAccountMigration` is new. The facades follow: `administration.configuredProviders` returns the list, `changeConfiguredProvider`, `beginProviderSignInTest` and `testProviderDiscovery` take a provider ID, the `localSession` begin functions take one, and `localSession.beginBindingMigration` is new.

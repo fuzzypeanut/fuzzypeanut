@@ -12,7 +12,8 @@
 #                        revoked-version/, an index that revokes the pinned versions (A-45, PRD 0040 R-11)
 #   FP_TEST_UPDATE       optional: an HTTPS base URL serving update/ (a later release, signed with the other key this one
 #                        trusts and no longer committing this one's), update-tampered/, update-other-installer/ and
-#                        update-older/ (this release, signed with the later one's key): update, its refusals and rollback (A-50 to A-52; pull requests)
+#                        update-older/ (this release, signed with the later one's key): update, its refusals and rollback (A-50 to A-52; pull requests);
+#                        and stable/, a stable release promoted from this one, whose key this one also trusts (PRD 0095 R-11)
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
 # Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
@@ -176,7 +177,9 @@ suite=$installer/tools/installer/suite.sh
 started=$(date +%s)
 install_line() { curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash; }
 run_withheld "$work/install.out" install_line
-grep -q 'development release, not for production' "$work/install.out"
+notice='development release, not for production'
+[[ "$url" != */stable/ ]] || notice='stable release'
+grep -q "^FuzzyPeanut .*: $notice\.$" "$work/install.out"
 grep -q 'Linux AMD64 (x86-64) only; ARM64 is not supported yet' "$work/install.out"
 grep -q 'installed with all seven applications' "$work/install.out"
 version=$(cat "$installer/tools/installer/RELEASE")
@@ -417,6 +420,8 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     FP_RELEASE_URL=$later_url bash "$later_suite" update >"$work/update-again.out"
     grep -q "Already up to date ($later)" "$work/update-again.out"
     update_refused "${FP_TEST_UPDATE}update-older/" "${FP_TEST_UPDATE}update-older/ offers release $version, older than the installed $later" "$later_suite"
+    # PRD 0095 R-11: the stable release was made from $version, so $later has newer code and data.
+    update_refused "${FP_TEST_UPDATE}stable/" "the stable release .* was made from the development release $version, and this installation runs the newer $later" "$later_suite"
     runs_release "$later"
     pass "A-52 ($target): update to the earlier $version was refused as a downgrade and changed nothing; rerunning update changed nothing"
 
@@ -443,6 +448,39 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     browser apps
     pass "A-51 ($target): rollback returned to $version with its own kept installer, with no network, no curl and no image pulled: every platform image is $version's suite.json digest again, each application its pinned version, the trusted publisher keys are its own again, the seeded data is intact and the seven applications open"
     suite=$installer/tools/installer/suite.sh
+
+    # PRD 0095 R-11 (A-8): this development release commits the stable publisher key. Its own update moves the
+    # installation to a stable release that was promoted from it, and nothing but a rollback goes back.
+    stable_url=${FP_TEST_UPDATE}stable/
+    stable=$(curl -fsS "${stable_url}suite.json" | jq -er 'select(.channel == "stable") | .version')
+    stable_installer=$(dirname "$installer")/$stable
+    FP_RELEASE_URL=$stable_url bash "$suite" update 2>&1 | tee "$work/stable.out"
+    grep -q "Verified the installer of $stable; continuing the update with it" "$work/stable.out"
+    grep -q "Updated to $stable" "$work/stable.out"
+    runs_release "$stable"
+    trusts_keys_of "$stable_installer"
+    [[ "$(registry_sql "SELECT trust->'$dropped'->>'status' FROM registry_authority")" == revoked ]] ||
+        { echo "the development key $dropped is still trusted on stable" >&2; exit 1; }
+    suite=$stable_installer/tools/installer/suite.sh
+    healthy
+    browser signin
+    browser verify
+    browser apps
+    pass "PRD 0095 R-11 ($target): $version moved to the stable release $stable by its own update, with the seeded data and all seven applications; the Registry trusts exactly the stable publisher keys and no longer $dropped"
+    update_refused "$later_url" 'suite.json from .* is not a release signed' "$suite"
+    update_refused "$later_url" "this installation runs the stable release $stable" "$installer/tools/installer/suite.sh"
+    runs_release "$stable"
+    pass "PRD 0095 R-11, A-9 ($target): neither the stable nor the earlier development installer updates $stable to the development release $later, and nothing changed"
+    bash "$suite" rollback 2>&1 | tee "$work/stable-rollback.out"
+    grep -q "Rolled back to $version" "$work/stable-rollback.out"
+    runs_release "$version"
+    trusts_keys_of "$installer"
+    suite=$installer/tools/installer/suite.sh
+    healthy
+    browser signin
+    browser verify
+    browser apps
+    pass "PRD 0095 R-13 ($target): rollback returned from $stable to $version with its publisher keys, the data and all seven applications"
 
     # PRD 0095 R-20 (A-17): the administrator disabled Contacts, which Calendar requires. On Compose only, like the next
     # step: the shared steps are the same. The statement is that of the Shell's Disable.

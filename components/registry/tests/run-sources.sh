@@ -90,6 +90,7 @@ docker start -a "$project-admin"
 docker create --name "$project-install" --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-registry:/app/fp-registry:ro" \
     -v "$root/deps:/deps:ro" -v "$root/hosts:/hosts:ro" -v "$root/work:/work" -v "$PWD/contracts:/contracts:ro" \
+    -v "$PWD/components/registry/migrations:/migrations:ro" \
     -v "$PWD/components/registry/tests:/tests:ro" "$python" python -Bu /tests/source_install.py >/dev/null
 docker start -a "$project-install"
 # PRD 0054: capability provider administration, the selected bindings and the consumer intents, on the same database.

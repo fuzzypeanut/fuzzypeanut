@@ -1,11 +1,11 @@
 use super::*;
-use axum::extract::State;
+use axum::{body::to_bytes, extract::State};
 use base64::engine::general_purpose::STANDARD;
 use futures_util::StreamExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Dav {
+pub(crate) enum Dav {
     Contacts,
     Calendar,
     /// Files WebDAV (PRD 0048): the member's own files, with streamed bodies.
@@ -203,6 +203,7 @@ fn webdav_segment(raw: &str) -> bool {
         && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control()))
 }
 
+/// Above what Contacts takes for one contact with its photo (200 KB) and Calendar for one request (64 KiB).
 const BODY_LIMIT: usize = 256 * 1024;
 const REPLY_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -235,7 +236,7 @@ pub(crate) async fn discover(State(app): State<Arc<App>>, request: Request) -> R
         .map_err(|_| UNAVAILABLE)
 }
 
-fn reader(headers: &HeaderMap) -> Option<(Uuid, String)> {
+pub(crate) fn reader(headers: &HeaderMap) -> Option<(Uuid, String)> {
     let raw = unique_header(headers, "authorization")?;
     let (scheme, value) = raw.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("basic") || value.len() > 128 {
@@ -304,12 +305,6 @@ impl Admission {
     }
 }
 
-/// The account of a delegated proof that Identity has just issued over its authenticated connection.
-fn account(proof: &str) -> Option<Uuid> {
-    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof.split('.').nth(1)?).ok()?).ok()?;
-    Uuid::parse_str(claims["sub"].as_str()?).ok()
-}
-
 /// The device's body for the provider. It fails, and sets STALLED, when the device sends nothing for IDLE_LIMIT. Time
 /// in which the provider does not take data does not count.
 fn upload(body: Body, stalled: Arc<AtomicBool>) -> reqwest::Body {
@@ -375,6 +370,7 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     let Some(credential) = device(app, &command).await? else { return Ok(None) };
     if credential["organization"] != org { return Err(UNAVAILABLE) }
     let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?.to_owned();
+    app.places.note(&crate::places::device(id, password), account(&proof));
     access.check_delegation(&binding, &proof).await?;
     let (workload, _) = access.peer(&binding)?;
     let namespace = provider.dav();
@@ -410,6 +406,10 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
     if !dav.enabled(&app) {
         return Err(StatusCode::NOT_FOUND);
     }
+    serve(app, dav, request).await
+}
+
+pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<Response> {
     let (parts, body) = request.into_parts();
     let suffix = parts.uri.path().strip_prefix(dav.public()).ok_or(INVALID)?;
     if parts.uri.query().is_some()
@@ -432,11 +432,8 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
     let Some((id, password)) = reader(&parts.headers) else {
         return Ok(authenticate(dav));
     };
-    let permit = app
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| UNAVAILABLE)?;
+    let secret = crate::places::device(id, &password);
+    let place = app.places.open(&secret).await?;
     if dav == Dav::Files {
         // Files content streams in both directions: only admission is bounded by the check timeout, and the bodies
         // are never buffered here. Files bounds each request by the member's quota and its own size limits. While
@@ -445,8 +442,9 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         let confirmed = Confirmation::new(Instant::now());
         let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
         let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
-        let slots = app.streams.open(id, account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
-        drop(permit);
+        let slots = app.streams.open(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
+        drop(place);
+        app.places.recognize(&secret, parts.extensions.get());
         let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
         let body = (parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING))
             .then_some(body);
@@ -455,10 +453,19 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
             buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE);
     }
+    let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
+    let Some(Admitted { mut proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+    let mut slots = place;
+    let mut upload = Upload::new(body, app.pace, BODY_LIMIT);
+    if !upload.small().await? {
+        // Like an upload from an application in the browser: in a slot of its own, and checked again after the last byte.
+        slots = app.uploads.open(None, account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
+        upload.rest().await?;
+        (proof, _) = admission.check(&binding).await?;
+    }
+    let _slots = slots;
     timeout(CHECK_TIMEOUT,async {
-        let Some(Admitted { proof, workload, namespace, .. }) = admit(&app, dav, id, &password, book).await? else { return Ok(authenticate(dav)) };
-        let bytes=to_bytes(body,BODY_LIMIT).await.map_err(|_|StatusCode::PAYLOAD_TOO_LARGE)?;
-        let mut upstream=outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(bytes).send().await
+        let mut upstream=outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(upload.into_data()).send().await
             .map_err(|_|UNAVAILABLE)?;
         let response=reply(&upstream, dav)?;
         let mut data=Vec::new();
@@ -509,7 +516,7 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
             "requestId":uuid::Uuid::new_v4().to_string()}))).into_response());
     }
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let bytes = to_bytes(body, 4096).await.map_err(|_| INVALID)?;
+    let bytes = timeout(CHECK_TIMEOUT, to_bytes(body, 4096)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let input: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     let dav = Dav::from_protocol(input.get("protocol"))?;
     if !dav.enabled(&app) { return Err(StatusCode::NOT_FOUND) }
@@ -558,7 +565,7 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, request: Request) -> Res
         return Err(DENIED);
     }
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let bytes = to_bytes(body, 2048).await.map_err(|_| INVALID)?;
+    let bytes = timeout(CHECK_TIMEOUT, to_bytes(body, 2048)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct BodyInput {
@@ -614,17 +621,17 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_stalled_upload_loses_its_slots_and_a_slow_one_does_not() {
-        let streams = Arc::new(Streams::new());
-        let (device, account) = (Uuid::new_v4(), Uuid::new_v4());
+        let streams = Arc::new(Streams::new(WEBDAV));
+        let (device, account) = (Some(Uuid::new_v4()), Uuid::new_v4());
         let slots = streams.open(device, account, "one").unwrap();
         let started = Instant::now();
         let stalled = tokio::spawn(async move { let _slots = slots; uploaded(1, true).await });
         tokio::time::sleep(IDLE_LIMIT).await;
-        assert_eq!(streams.all.available_permits(), STREAMS - 1);
-        assert!(streams.open(Uuid::new_v4(), Uuid::new_v4(), "two").is_ok());
+        assert_eq!(streams.all.available_permits(), WEBDAV.all - 1);
+        assert!(streams.open(Some(Uuid::new_v4()), Uuid::new_v4(), "two").is_ok());
         assert_eq!(stalled.await.unwrap(), Err(StatusCode::REQUEST_TIMEOUT));
         assert!((IDLE_LIMIT * 5 / 3..IDLE_LIMIT * 2).contains(&started.elapsed()), "{:?}", started.elapsed());
-        assert_eq!(streams.all.available_permits(), STREAMS);
+        assert_eq!(streams.all.available_permits(), WEBDAV.all);
         // Much longer than the limit in all, but never without data for that long.
         assert_eq!(uploaded(6, false).await, Ok("6144".into()));
     }

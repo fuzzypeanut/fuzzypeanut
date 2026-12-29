@@ -27,7 +27,8 @@
 # bundle in FP_HOME/installers, so rollback restores the pre-update backup with the earlier release's own installer.
 official=$installer/official-release.json
 release_version=$(cat "$installer/RELEASE")
-# The one channel this installer belongs to (PRD 0095 R-4). It refuses a suite, an index and an installation of the other.
+# The one channel this installer belongs to (PRD 0095 R-4). It refuses a suite, an index and an installation of the
+# other, with one exception: update moves an installation from development to stable, never back (R-11, release_update).
 release_channel=$(jq -er .channel "$official")
 release_notice=$(jq -er .notice "$official")
 official_registry=$(jq -er .registry "$official")
@@ -431,7 +432,9 @@ for number, key in enumerate([document["publisher"], *document.get("overlapPubli
         continue
     raw = base64.urlsafe_b64decode(key["publicKey"] + "=")
     body = base64.b64encode(bytes.fromhex("302a300506032b6570032100") + raw).decode()
-    with open(f"/out/publisher-{number}.pem", "w") as output:
+    # The key that verifies a suite decides its channel: a stable key ID begins so, and no other does (R-10, R-11).
+    channel = "stable" if key["keyId"].startswith("org.fuzzypeanut.stable-") else "development"
+    with open(f"/out/publisher-{number}-{channel}.pem", "w") as output:
         output.write(f"-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n")' "$2"
 }
 
@@ -529,6 +532,29 @@ release_unpack() {
     mv "$work" "$target"
 }
 
+# The step from development to stable (PRD 0095 R-11) needs a development release that commits the stable publisher key,
+# so that the installation trusts it. An earlier one was never tested with this step.
+accepts_stable() {
+    local trusted
+    trusted=$(trusts_publisher "$(jq -er .publisher.keyId "$official")" "$(jq -er .publisher.publicKey "$official")") ||
+        fail 'The Registry cannot be asked which publisher keys it trusts. Start FuzzyPeanut, then run update again. Nothing was changed.'
+    [[ "$trusted" == t ]] ||
+        fail "Refused: this installation runs the development release $installed, which does not trust the key of the stable releases. Update it to the newest development release first, then to stable. Nothing was changed."
+}
+
+# The step to the verified stable release SUITE_JSON, asked of an installation of the development release $installed. A
+# stable release holds the code of its candidate. Newer development releases may have changed the data already, and
+# comparing 0.1.0-dev.N with 1.0.0 does not show that.
+stable_step() {
+    local candidate
+    candidate=$(jq -er .candidate.version "$1") || fail 'The stable release names no candidate. Nothing was changed.'
+    # Only the address decides that an installation leaves development, never what the development address serves.
+    [[ "$release_channel" == stable || "$tree" != "$(jq -er .source.url "$official")" ]] ||
+        fail "Refused: $tree is the address of the development releases, but it offers the stable release $offered. To move to stable, run update with the address of the stable releases in FP_RELEASE_URL. Nothing was changed."
+    ! version_before "$candidate" "$installed" ||
+        fail "Refused: the stable release $offered was made from the development release $candidate, and this installation runs the newer $installed. Moving to it would run older code on newer data. Wait for the next stable release, made from $installed or later. Until then this installation goes on as it is. Nothing was changed."
+}
+
 # suite.sh update on a release installation (R-8). Fetches suite.json and suite.sig of the release the tree offers
 # (FP_MIRROR, FP_RELEASE_URL or the official source) and verifies them with the publisher keys this installer
 # carries and the installation has not revoked. An older release is refused, and the installed one is already up to
@@ -537,13 +563,18 @@ release_unpack() {
 # its version, and that installer continues the update. Everything that can refuse is checked before anything is
 # unpacked or changed.
 release_update() {
-    local installed offered work name target key verified status revoked
+    local installed offered work name target key verified channel status revoked
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     # An unfinished update is rolled back first, by whichever installer runs update.
     [[ ! -f "$home/update-in-progress" ]] || { update; return; }
     refuse_unfinished_restore
     installed=$(cat "$home/tag")
-    refuse_other_channel
+    # A stable installer continues the update of a development installation that trusts its key already (R-11).
+    if [[ "$(release_kind "$release_version") $(release_kind "$installed")" == 'stable development' ]]; then
+        accepts_stable
+    else
+        refuse_other_channel
+    fi
     work=$(mktemp -d)
     # shellcheck disable=SC2064
     trap "rm -rf -- '$work'" EXIT
@@ -561,7 +592,8 @@ release_update() {
     verified=
     for key in "$work"/keys/publisher-*.pem; do
         status=0
-        bash "$installer/plan.sh" "$work/suite.json" "$work/suite.sig" "$key" "$(architecture)" --channel "$release_channel" \
+        channel=${key##*-}
+        bash "$installer/plan.sh" "$work/suite.json" "$work/suite.sig" "$key" "$(architecture)" --channel "${channel%.pem}" \
             >/dev/null 2>"$work/plan.refusal" || status=$?
         if [[ $status == 0 ]]; then
             verified=$key
@@ -578,6 +610,7 @@ release_update() {
     fi
     version_before "$offered" "$installed" &&
         fail "Refused: $tree offers release $offered, older than the installed $installed. To return to the release before the last update, use rollback. Nothing was changed."
+    [[ "$(release_kind "$installed") $(jq -r .channel "$work/suite.json")" != 'development stable' ]] || stable_step "$work/suite.json"
     if [[ "$offered" == "$release_version" ]]; then
         update
         return

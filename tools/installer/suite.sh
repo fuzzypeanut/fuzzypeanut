@@ -279,6 +279,7 @@ import_images() { :; }
 prepare_image() { :; }
 secure_sources() { :; }
 archive_cluster() { :; }
+archive_packages() { :; }
 restore_cluster() { :; }
 platform_logs() { dc logs --tail 30 "$@" >&2 || true; }
 # Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
@@ -301,7 +302,7 @@ release_kind() {
     else echo source; fi
 }
 # Fails when FP_HOME holds an installation, finished or not, that is not of this release installer's channel (PRD 0095
-# R-4). Moving one to the other channel needs both publisher keys (R-11).
+# R-4). Only release_update moves one to the other channel, from development to stable (R-11).
 refuse_other_channel() {
     local tag own found
     [[ -f "$home/tag" ]] || return 0
@@ -1088,9 +1089,102 @@ If the invitation expires before anyone enrolls, run: bash tools/installer/suite
 EOF
 }
 
-# Data primitives of backup and restore: the PostgreSQL cluster as SQL and the object store as a tar.gz stream.
-dump_database() {
-    dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec pg_dumpall -U postgres --clean --if-exists'
+# Data primitives of backup and restore: the PostgreSQL cluster as SQL and the object store as tar.gz streams.
+# dump_database writes every database as they all are at one moment, however long the writing takes. A session for each
+# database keeps its state (an exported snapshot), and a lock on its tables, so that nothing alters or empties one
+# before it is written. The holder of another lock may be paused, so one that is not free within 10 seconds ends the
+# backup. Then the roles are written and the line below, and the databases follow once a line arrives on the standard
+# input. The end of the standard input ends everything.
+#
+# PostgreSQL is process 1 of its container and inherits every process whose parent has ended. It takes one that ends by
+# a signal, or with a status above 1, for a crash of its own and restarts. So this script waits for what it stops, what
+# can outlive it ends with 0 or 1, and SIGPIPE is ignored.
+dump_kept='-- Every database is kept as it is now.'
+dump_script=$(cat <<'SCRIPT'
+set -euo pipefail
+trap '' PIPE
+export PGPASSWORD="$(cat /run/fp/admin-password)" PGUSER=postgres
+export PGOPTIONS='-c idle_in_transaction_session_timeout=0 -c transaction_timeout=0 -c statement_timeout=0 -c lock_timeout=10000'
+query=(psql -X -q -At -v ON_ERROR_STOP=1)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+"${query[@]}" -d postgres >"$work/databases" <<'SQL'
+SELECT datname FROM pg_database WHERE datallowconn AND datconnlimit <> -2 ORDER BY datname <> 'template1', datname
+SQL
+mapfile -t databases <"$work/databases"
+sessions=()
+for number in "${!databases[@]}"; do
+    exec {session}> >("${query[@]}" -d "${databases[number]}" >/dev/null || touch "$work/failed")
+    sessions[number]=$session
+    cat >&"$session" <<SQL
+SELECT coalesce('LOCK TABLE ' || string_agg(oid::regclass::text, ', ') || ' IN ACCESS SHARE MODE;', '') AS locks
+    FROM pg_class WHERE relkind IN ('r', 'p') AND relpersistence <> 't' AND oid >= 16384 \gset
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+:locks
+SELECT pg_export_snapshot() \g '$work/$number'
+SQL
+done
+for number in "${!databases[@]}"; do
+    until [[ -s "$work/$number" ]]; do
+        [[ ! -e "$work/failed" ]] || { echo 'The state of a database could not be kept.' >&2; exit 1; }
+        sleep 0.1
+    done
+done
+"${query[@]}" -d postgres <<'SQL'
+SELECT format('DROP DATABASE IF EXISTS %I;', datname) FROM pg_database
+    WHERE datallowconn AND datconnlimit <> -2 AND datname NOT IN ('template1', 'postgres') ORDER BY datname
+SQL
+pg_dumpall --globals-only --clean --if-exists
+printf '%s\n' "$1"
+read -r _
+for number in "${!databases[@]}"; do
+    options=(--create)
+    case "${databases[number]}" in template1 | postgres) options=(--clean --if-exists --create) ;; esac
+    # A session that has ended took its snapshot with it, and pg_dump refuses.
+    pg_dump "${options[@]}" --snapshot="$(cat "$work/$number")" --lock-wait-timeout=30000 -d "${databases[number]}" &
+    writer=$!
+    while kill -0 "$writer" 2>/dev/null; do
+        status=0
+        read -r -t 0.2 _ || status=$?
+        # Above 128: nothing arrived in time.
+        ((status == 0 || status > 128)) || { kill "$writer"; wait "$writer" || true; exit 1; }
+    done
+    wait "$writer"
+    session=${sessions[number]}
+    exec {session}>&-
+done
+SCRIPT
+)
+dump_database() { dc exec -T postgres bash -c "$dump_script" bash "$dump_kept"; }
+# start_dump FILE LIMIT returns when every database is kept as it is, or fails after LIMIT seconds (0: none).
+# finish_dump lets the databases be written and waits for them; stop_dump gives up. The dump also ends with this process.
+dump_pid=
+dump_input=
+start_dump() {
+    local began=$SECONDS
+    # The process that writes has only this script's end of the pipe as its standard input.
+    coproc DUMP { dump_database >"$1"; }
+    dump_pid=$DUMP_PID dump_input=${DUMP[1]}
+    until grep -Fqx -e "$dump_kept" "$1" 2>/dev/null; do
+        kill -0 "$dump_pid" 2>/dev/null || fail 'The state of the databases could not be kept: PostgreSQL did not answer, or a long transaction locks a table (lock timeout). Run backup again when that has ended.'
+        (($2 == 0 || SECONDS - began < $2)) || return 1
+        sleep 0.2
+    done
+}
+finish_dump() {
+    echo >&"$dump_input" || true
+    wait "$dump_pid" || fail 'The databases could not be copied: the connection to PostgreSQL broke off, or it refused.'
+    dump_pid=
+    exec {dump_input}>&-
+    dump_input=
+}
+stop_dump() {
+    [[ -z "$dump_input" ]] || exec {dump_input}>&-
+    dump_input=
+    [[ -n "$dump_pid" ]] || return 0
+    for _ in $(seq 1 50); do kill -0 "$dump_pid" 2>/dev/null || break; sleep 0.2; done
+    kill "$dump_pid" 2>/dev/null
+    dump_pid=
 }
 load_database() {
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
@@ -1100,12 +1194,29 @@ query_registry() {
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
         exec psql -X -v ON_ERROR_STOP=1 -U postgres -d fp_registry -Atc "$1"' sh "$1" </dev/null
 }
+# archive_objects DIRECTORY TOLERATED writes the object store the first time, and what changed or was deleted since then
+# the second time: GNU tar keeps what it saw in the snapshot DIRECTORY/.objects. TOLERATED is 1 while services write
+# (tar's status when a file changes as it reads it; the second archive then has that file again), and 0 otherwise.
+object_archive='tar czf - --listed-incremental="$1" --no-check-device -C /data . || [ $? = "$2" ]'
 archive_objects() {
-    docker run --rm --network none -v "${project}_storage-data:/data:ro" --entrypoint sh "$postgres_image" -ec 'tar czf - -C /data .'
+    docker run --rm --network none -v "${project}_storage-data:/data:ro" -v "$1:/snapshot" --entrypoint sh "$postgres_image" \
+        -ec "$object_archive" sh /snapshot/.objects "$2"
 }
+# Reads what the second archive compares, the names and times of all objects, so that the system has them in memory during
+# the pause. From a disk under load this took minutes for 300,000 objects, and about 15 seconds from memory.
+warm_objects='find /data -size +0 >/dev/null 2>&1 || true'
+read_objects() {
+    docker run --rm --network none -v "${project}_storage-data:/data:ro" --entrypoint sh "$postgres_image" -ec "$warm_objects"
+}
+# Restores the object store from BACKUP: the complete archive, then the changes, deletions included.
 restore_objects() {
+    local archive
     dc create storage >/dev/null 2>&1
-    docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec 'tar xzf - -C /data'
+    for archive in "$1/storage.tar.gz" "$1/storage-changes.tar.gz"; do
+        [[ -f "$archive" ]] || continue
+        docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" \
+            -ec 'tar xzf - --listed-incremental=/dev/null -C /data' <"$archive"
+    done
 }
 # Removes the PostgreSQL and object-storage volumes before a restore, once teardown has stopped everything using them.
 reset_data() { docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true; }
@@ -1138,6 +1249,13 @@ revoked_publishers() {
         CROSS JOIN LATERAL jsonb_each(trust) WHERE value->>'status'='revoked'$only"
     # Without data, starting PostgreSQL would only make an empty database.
     query_registry "$query" 2>/dev/null || { database_exists && database_up && query_registry "$query"; }
+}
+# Prints t if the Registry trusts the publisher key KEY_ID with PUBLIC_KEY, otherwise f. Both come from the installer's
+# checked release description.
+trusts_publisher() {
+    [[ "$1" =~ ^[A-Za-z0-9._:-]{1,128}$ && "$2" =~ ^[A-Za-z0-9_-]{43}$ ]] || return
+    query_registry "SELECT coalesce(bool_or(value->>'status'='active' AND value->>'public_key'='$2'),false)
+        FROM registry_authority CROSS JOIN LATERAL jsonb_each(trust) WHERE key='$1'"
 }
 # The publisher keys that the signed installer of release VERSION names as compromised (revokedPublishers), a JSON list.
 named_publishers() {
@@ -1239,25 +1357,227 @@ check_restored_trust() {
 # Records where a new installation runs. Compose has nothing to record.
 record_cluster() { :; }
 
+# Pausing for a backup. Files keeps its records in PostgreSQL and its content outside, and every service and application
+# has a database of its own, so the copies belong together only if nothing writes from the moment the databases are kept
+# until the storage is copied. Paused processes keep their connections and continue where they were.
+#
+# The containers that can change the installation's data, listed with the OPTIONS of docker ps: all of the Compose project and
+# all on its data networks (applications, plugins and their migrations), but not PostgreSQL itself.
+writers() {
+    docker ps --no-trunc "$@" --format '{{.ID}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.Networks}}' |
+        awk -F '|' -v project="$project" '
+            $2 == project { if ($3 != "postgres") print $1; next }
+            "," $4 "," ~ "," project "_(postgres|connected|storage)," { print $1 }' | sort
+}
+running_writers() { writers --filter status=running "$@"; }
+# What must not change during the pause.
+writer_states() { writers -a | xargs -r docker inspect --format '{{.Id}} {{.State.Paused}} {{.State.StartedAt}}'; }
+# The controllers are stopped, not paused: the deployment controller removes a workload when an answer of the Registry
+# is late, which it would be for a request open during the pause.
+# They stay stopped until the databases are written, because only they change a database's structure while the
+# installation runs.
+stopped_controllers=
+running_controllers() {
+    local service
+    for service in controller activator; do
+        docker ps -q --no-trunc --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$service"
+    done
+}
+stop_controllers() {
+    # shellcheck disable=SC2086
+    [[ -z "$stopped_controllers" ]] || docker stop $stopped_controllers >/dev/null
+}
+# Without dc, which needs disk space.
+start_controllers() {
+    # shellcheck disable=SC2086
+    [[ -z "$stopped_controllers" ]] || docker start $stopped_controllers >/dev/null
+}
+# Whether the migration of an application runs, which the controller started.
+migrating() { [[ -n "$(running_writers --filter label=fuzzypeanut.io/migration)" ]]; }
+pause_writers() {
+    local running
+    for _ in $(seq 1 10); do
+        running=$(running_writers)
+        [[ -n "$running" ]] || return 0
+        # A container that ends meanwhile makes this fail; the next round tells.
+        # shellcheck disable=SC2086
+        docker pause $running >/dev/null 2>&1 || true
+    done
+    fail 'Not every service could be paused, so no consistent backup is possible now. Run backup again.'
+}
+unpause_writers() {
+    local paused attempt
+    for attempt in $(seq 1 30); do
+        if paused=$(writers --filter status=paused); then
+            [[ -n "$paused" ]] || return 0
+            # shellcheck disable=SC2086
+            docker unpause $paused >/dev/null 2>&1 || true
+        fi
+        ((attempt < 3)) || sleep 1
+    done
+    return 1
+}
+
+# One command at a time changes what runs here. The number of its process is in FP_HOME/.lock; a process that is gone
+# holds nothing. A command that this one starts (FP_CLAIMED) belongs to it.
+claim_installation() {
+    local holder
+    [[ -d "$home" && "${FP_CLAIMED:-}" != "$home" ]] || return 0
+    exec 9>>"$home/.lock"
+    flock 9
+    holder=$(cat "$home/.lock")
+    if [[ -n "$holder" && "$holder" != "$$" ]] && { tr '\0' ' ' <"/proc/$holder/cmdline"; } 2>/dev/null | grep 'suite\.sh' >/dev/null; then
+        fail "Another command is working on this installation (process $holder). Nothing was changed. Try again when it has ended."
+    fi
+    # The guard of a backup that was killed starts the controllers again. Only then can this command find and stop them.
+    exec 8>>"$home/.guard"
+    flock -n 8 || { say 'Waiting until everything runs again after a backup that was killed'; flock -w 60 8; } || true
+    exec 8>&-
+    printf '%s\n' "$$" >"$home/.lock"
+    exec 9>&-
+    export FP_CLAIMED=$home
+}
+
+# Longer than this no pause lasts (seconds). Mail's claims on what it is sending hold for two minutes and are renewed
+# every 40 seconds, so they outlast a pause of one minute.
+pause_limit=${FP_BACKUP_PAUSE_LIMIT:-60}
+paused_at=
+# guard_backup PID LIMIT lets everything continue when process PID is killed, and ends the pause after LIMIT seconds
+# (0: there is no pause), whatever the copy is waiting for, also when the terminal suspends the command (Ctrl-Z). It
+# takes the place of an earlier guard. A command that comes after a killed backup waits for the lock on FP_HOME/.guard,
+# which is held until the guard ends.
+backup_guard=
+guard_backup() {
+    local earlier=$backup_guard holder
+    holder=$(cat "$home/.lock" 2>/dev/null) || true
+    exec 8>>"$home/.guard"
+    flock -s 8
+    (
+        trap - EXIT
+        trap '' HUP INT TERM PIPE TSTP TTIN TTOU
+        set +e
+        [[ -z "$dump_input" ]] || exec {dump_input}>&-
+        for ((second = 0; $2 == 0 || second < $2; second++)); do
+            kill -0 "$1" || break
+            sleep 1
+        done
+        # Again and again: a pause that took this long can still take effect.
+        while unpause_writers; sleep 1; kill -0 "$1"; do :; done
+        unpause_writers
+        # Docker gives a container ten seconds to stop, so a stop that PID began can still take effect after the first
+        # start. A command that did not wait any longer looks after the controllers itself.
+        for second in 12 0; do
+            [[ "$(cat "$home/.lock")" == "$holder" ]] || break
+            start_controllers
+            sleep "$second"
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    backup_guard=$!
+    exec 8>&-
+    [[ -z "$earlier" ]] || { kill -KILL "$earlier"; wait "$earlier"; } 2>/dev/null || true
+}
+end_guard() {
+    [[ -n "$backup_guard" ]] || return 0
+    kill -KILL "$backup_guard" 2>/dev/null
+    wait "$backup_guard" 2>/dev/null
+    backup_guard=
+}
+
+# Ends a backup that did not complete, whatever stopped it: everything runs again and the partial backup, which nothing
+# can restore, is gone.
+abandon_backup() {
+    local status=$? running=1
+    trap - EXIT
+    trap '' HUP INT TERM PIPE TSTP TTIN TTOU
+    set +e
+    end_guard
+    unpause_writers || running=0
+    stop_dump
+    # An interrupted pause can still take effect.
+    sleep 1
+    unpause_writers || running=0
+    rm -rf -- "$1"
+    start_controllers || running=0
+    if [[ -n "$paused_at" ]] && ((SECONDS - paused_at >= pause_limit)); then
+        cat >&2 <<EOF
+Error: The keys and the last changes in the storage could not be copied within $pause_limit seconds, the longest pause.
+Make the backup while FuzzyPeanut is stopped, which has no limit: suite.sh stop, suite.sh backup, suite.sh start.
+EOF
+    fi
+    echo 'The backup did not complete and was removed.' >&2
+    ((running)) || echo "Some services may still be paused. Run: bash $checkout/$installer/suite.sh start" >&2
+    exit "$status"
+}
+
 backup() {
-    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)}
+    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)} partial paused_for states owner limit=0
+    [[ "$pause_limit" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'FP_BACKUP_PAUSE_LIMIT must be a number of seconds from 1 to 9999.'
     [[ -f "$state/directory" ]] || fail 'There is no completed installation to back up.'
     [[ ! -e "$target" ]] || fail "$target already exists."
-    install -d -m 700 "$(dirname "$target")" "$target.partial"
+    partial=$target.partial owner=$(id -u):$(id -g)
+    [[ ! -e "$partial" ]] || fail "$partial is left from a backup that was interrupted. Remove it first."
+    install -d -m 700 "$(dirname "$target")" "$partial"
+    partial=$(cd "$partial" && pwd -P)
+    # shellcheck disable=SC2064
+    trap "abandon_backup $(printf %q "$partial")" EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 141' PIPE
+    trap 'exit 143' TERM
     say "Backing up to $target"
     database_up
-    dump_database | gzip >"$target.partial/postgres.sql.gz"
-    archive_objects >"$target.partial/storage.tar.gz"
-    archive_cluster "$target.partial"
+    say 'Copying the object storage while the services run'
+    # Only what changes from here on is copied again during the pause.
+    archive_objects "$partial" 1 >"$partial/storage.tar.gz"
+    # An update, or the operator, has stopped the services: then there is nothing to pause and no limit.
+    if [[ -n "$(running_writers)" ]]; then
+        stopped_controllers=$(running_controllers)
+        guard_backup $$ 0
+        stop_controllers
+        if migrating; then fail 'An application is being installed or updated. Run backup again when that has ended.'; fi
+        read_objects
+        say "Pausing the services for at most $pause_limit s"
+        paused_at=$SECONDS limit=$pause_limit
+        guard_backup $$ "$limit"
+        pause_writers
+    fi
+    states=$(writer_states)
+    # Only their state is kept now; they are written after the pause, which therefore does not depend on their size.
+    start_dump "$partial/postgres.sql" "$limit" || exit 1
+    archive_objects "$partial" 0 >"$partial/storage-changes.tar.gz"
+    archive_cluster "$partial"
     # Some private files belong to the service accounts, so the archive is written as root in a container. A release
     # installation's verified plan, which names its application versions, belongs to the backup too.
-    docker run --rm --network none -v "$home:/home:ro" -v "$target.partial:/backup" --entrypoint sh "$postgres_image" -ec \
+    docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; set -- settings tag state runtime; [ ! -d /home/verified-plan ] || set -- "$@" verified-plan
-         tar czf /backup/installation.tar.gz -C /home "$@"
-         chown '"$(id -u):$(id -g)"' /backup/installation.tar.gz'
-    (cd "$target.partial" && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS)
-    chmod 600 "$target.partial"/*
-    mv "$target.partial" "$target"
+         tar cf /backup/installation.tar --anchored --exclude=runtime/packages --exclude=runtime/sources -C /home "$@"'
+    # From the limit on services may have written, also before their states were noted. abandon_backup names the limit.
+    [[ -z "$paused_at" ]] || ((SECONDS - paused_at < pause_limit)) || exit 1
+    [[ "$(writer_states)" == "$states" ]] ||
+        fail 'A service started or continued during the pause, so the copies may not belong together. Run backup again.'
+    if [[ -n "$paused_at" ]]; then
+        unpause_writers || fail 'Not every service continued after the pause.'
+        paused_for=$((SECONDS - paused_at)) paused_at=
+        guard_backup $$ 0
+        say "The services continue after a pause of $paused_for s"
+    fi
+    say 'Copying the databases while the services run'
+    finish_dump
+    end_guard || true
+    start_controllers
+    # Packages are named by their digest, and nothing removes or changes one: these include all that the databases name.
+    archive_packages "$partial"
+    docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
+        'umask 077; cd /home; owner=$1; set --
+         for directory in runtime/packages runtime/sources; do [ ! -d "$directory" ] || set -- "$@" "$directory"; done
+         [ $# = 0 ] || tar rf /backup/installation.tar "$@" || [ $? = 1 ]
+         gzip /backup/installation.tar; rm -f /backup/.objects
+         chown "$owner" /backup/installation.tar.gz' sh "$owner"
+    gzip "$partial/postgres.sql"
+    (cd "$partial" && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS)
+    chmod 600 "$partial"/*
+    mv "$partial" "$target"
+    trap - EXIT HUP INT TERM PIPE
     echo "Backup complete: $target"
     echo 'It contains every private key and credential of this installation. Store it as you would a password.'
 }
@@ -1352,7 +1672,7 @@ restore() {
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
     import_images restore
-    restore_objects <"$source/storage.tar.gz"
+    restore_objects "$source"
     restore_cluster "$source"
     database_up
     # A full-cluster dump always re-creates the connected superuser, which fails harmlessly; any other error stops.
@@ -1425,17 +1745,20 @@ stage_application() {
     [[ "$previous" != "$version" || "${staged[$app]}" == "$original" ]] ||
         fail "$app: the signed package changed without a new version."
 }
-# Says why check-replacement-selections refused: OUTPUT is what it printed, with the applications concerned.
+# Says why check-replacement-requirements or check-replacement-selections refused: OUTPUT is what it printed, with the
+# applications concerned.
 refuse_selections() {
     printf '%s\n' "$1" >&2
     case "$1" in
+      *DEPENDENCY_MISSING*)
+        fail 'An application of this release requires another one that does not run, or not in a suitable version. Enable that one, or disable the applications that require it, then run update again. No applications have been retired.' ;;
       *PROVIDER_RESELECTION_REQUIRED*)
         fail 'An application requires a capability whose selected provider changes release. Disable that application first. Then either return to the default provider under Capability providers and update, or update and select the new release. Enable the application afterwards. No applications have been retired.' ;;
       *CONSUMER_INCOMPATIBLE*)
         fail 'An application requires another version of a capability than its selected provider offers. Disable that application and update. Then select a provider with a suitable version under Capability providers, or return to the default provider, and enable the application. No applications have been retired.' ;;
       *STALE_GENERATION*)
         fail 'The installed applications or their approvals changed during the update. Run update again. No applications have been retired.' ;;
-      *) fail 'The selected capability providers could not be checked. No applications have been retired.' ;;
+      *) fail 'What the applications of this release require could not be checked. No applications have been retired.' ;;
     esac
 }
 # Inputs the operator approved for this update with --approve-input PLUGIN:KIND:NAME.
@@ -1530,8 +1853,8 @@ replace_applications() {
         if [[ -n "${off[$plugin]:-}" ]]; then order+=("$plugin="); else order+=("$plugin=${staged[$app]}"); fi
     done
     (( ${#order[@]} == 0 )) ||
-        registry check-replacement-requirements "$FP_ORGANIZATION" "$(architecture)" "$generation" "${order[@]}" >/dev/null ||
-        fail 'An application of this release requires another one that does not run, or not in a suitable version. Enable that one, or disable the applications that require it, then run update again. No applications have been retired.'
+        checked=$(registry check-replacement-requirements "$FP_ORGANIZATION" "$(architecture)" "$generation" "${order[@]}" 2>&1) ||
+        refuse_selections "$checked"
     for app in "${retiring[@]}" "${disabled[@]}"; do
         operator_inputs "$app"
         prepare_image "$app"
@@ -1982,6 +2305,9 @@ if [[ "$fp_source" == release ]]; then
 fi
 
 case "${1:-}" in
+  install | backup | restore | update | rollback | start | stop | remove | reissue-certificates) claim_installation ;;
+esac
+case "${1:-}" in
   install)
     preflight
     [[ -f "$state/directory" ]] || identity_preflight
@@ -2020,6 +2346,8 @@ case "${1:-}" in
         fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
     [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     refuse_unfinished_restore
+    # A backup that was killed leaves services paused.
+    unpause_writers || fail 'Some services are paused and do not continue.'
     start_platform
     reconcile_applications
     finish Started ". Workspace: https://$FP_APP_HOST:$FP_APP_PORT"

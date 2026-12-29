@@ -159,12 +159,8 @@ export async function mount(container, context) {
             for item in value:
                 bind(item)
     bind(manifest)
-    test_configuration = os.environ.get("FP_TEST_PLUGIN_CONFIGURATION") == "1"
-    configuration_permission = plugin + ".configure"
-    configuration_path = f"/api/v1/plugins/{plugin}/settings"
-    configuration_schema = {"type":"object","additionalProperties":False,"required":["limit","credential"],
-                            "properties":{"limit":{"title":"Event limit","type":"integer","minimum":1,"maximum":50},
-                                          "credential":{"title":"Calendar credential","type":"string","x-secret-reference":True}}}
+    test_declarations = os.environ.get("FP_TEST_SETTINGS_DECLARATIONS") == "1"
+    settings_path = f"/api/v1/plugins/{plugin}/settings"
     test_managed = os.environ.get("FP_TEST_SERVER_SETTINGS") == "1"
     if test_managed:
         manifest["settings"] = [
@@ -189,14 +185,14 @@ export async function mount(container, context) {
         manifest["registrations"]["routes"][0]["methods"].append("POST")
         # Reading and changing settings are separate permissions on separate routes.
         manifest["registrations"]["routes"].append({**manifest["registrations"]["routes"][0], "id":"settings-write",
-            "prefix":configuration_path, "methods":["PUT"], "permission":plugin+".write"})
+            "prefix":settings_path, "methods":["PUT"], "permission":plugin+".write"})
         manifest["permissions"]["definitions"].append({"id":plugin+".write","description":"Change calendar settings"})
         manifest["permissions"]["requests"].append({"id":plugin+".write","optional":False})
         managed = {level:{"revision":0,"values":{}} for level in ("server","organization")}
         managed_replies = {}
         expired_reviews = set()
     personal_path = f"/api/v1/plugins/{plugin}/summary/settings"
-    if test_configuration:
+    if test_declarations:
         # More than 16 KiB. The ordinary catalog must never carry these payloads.
         manifest["settings"] = [{"id": f"{plugin}.choice-{index}", "title": f"Choice {index}",
             "description": "Public declaration " + "a" * 920, "levels": ["personal"],
@@ -215,19 +211,9 @@ export async function mount(container, context) {
         route = manifest["registrations"]["routes"][0]
         route["prefix"] += "/summary"
         route["methods"] = ["GET","PUT"]
-        contract = "/contracts/plugin-configuration/v1.openapi.yaml"
-        contract_blob = stage(Path(contract).read_bytes())
-        manifest["registrations"]["routes"].append({**route,"id":"settings","prefix":configuration_path,
-            "permission":configuration_permission,"methods":["GET","PUT"],
-            "contract":{"path":contract,"digest":contract_blob["digest"]}})
-        manifest["permissions"]["definitions"].append({"id":configuration_permission,"description":"Configure calendar"})
-        manifest["permissions"]["requests"].append({"id":configuration_permission,"optional":False})
         with open_settings(folder / "settings.sqlite") as db:
             db.execute("CREATE TABLE personal (organization text, actor text, revision integer, document text, PRIMARY KEY(organization,actor))")
             db.execute("CREATE TABLE responses (organization text, actor text, request text, command text, result text, PRIMARY KEY(organization,actor,request))")
-            db.execute("CREATE TABLE settings (organization text PRIMARY KEY, revision integer, document text)")
-            db.execute("CREATE TABLE journal (organization text, request text, actor text, command text, revision integer, PRIMARY KEY(organization, request))")
-            db.execute("INSERT INTO settings VALUES (?,0,?)",(org,json.dumps({"limit":10,"credential":"secret:fixture-calendar"})))
     key = Ed25519PrivateKey.generate()
     def sign(package):
         package["integrity"].pop("signature", None)
@@ -258,8 +244,6 @@ export async function mount(container, context) {
         grants = [permission]
         if test_managed and plugin_id == plugin:
             grants.append(plugin + ".write")
-        if test_configuration and plugin_id == plugin:
-            grants.append(configuration_permission)
         if test_switch:
             grants = [request["id"] for request in package["permissions"]["requests"]]
         approval.write_text(json.dumps({"grants":grants,"frontend":frontend}))
@@ -312,11 +296,14 @@ export async function mount(container, context) {
     catalog("controller-key","admit-activator","fixture-activator",org,"default",str(folder/"shell.pub"))
 
     def workload(port, plugin_id, principal, workload_key):
+        provider_settings = f"/api/v1/plugins/{plugin_id}/settings/"
+        stored = {"server":{"revision":1,"values":{plugin_id+".limit":{"max":50}}},
+                  "organization":{"revision":0,"values":{}}}
         class Workload(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
 
-            def settings_actor(self, personal=False):
+            def settings_actor(self):
                 try:
                     scheme, proof = self.headers["Authorization"].split()
                     head, payload, signature = proof.split(".")
@@ -325,16 +312,17 @@ export async function mount(container, context) {
                     public.verify(urlsafe_b64decode(signature+"=="),f"{head}.{payload}".encode())
                     claims = json.loads(urlsafe_b64decode(payload+"==="))
                     assert claims["iss"] == "fixture-delegate" and claims["aud"] == "fp.authorization"
-                    assert claims["organization_id"] == org and claims["resource_owner"] == plugin
+                    assert claims["organization_id"] == org and claims["resource_owner"] == plugin_id
                     if test_managed:
                         assert (claims["action"],claims["resource_id"]) == ((plugin+".write","settings-write")
                             if self.command == "PUT" else (plugin+".read","calendar"))
                         assert claims["delegated_by"] == "fixture-shell-session"
                         assert not any(name in self.headers for name in ("Origin","X-FP-Organization","If-Match","Idempotency-Key"))
-                    elif personal:
-                        assert claims["action"] == plugin+".read" and claims["resource_id"] == "calendar"
+                    elif test_switch:
+                        assert (claims["action"],claims["resource_id"]) == (plugin_id+".configure","settings")
+                        assert claims["delegated_by"] == "fixture-shell-session"
                     else:
-                        assert claims["action"] == configuration_permission and claims["resource_id"] == "settings"
+                        assert claims["action"] == plugin+".read" and claims["resource_id"] == "calendar"
                     assert claims["resource_type"] == "platform.route" and claims["nbf"] <= time.time() < claims["exp"]
                     return str(UUID(claims["sub"]))
                 except (AssertionError, AttributeError, KeyError, ValueError, InvalidSignature):
@@ -349,11 +337,29 @@ export async function mount(container, context) {
                 self.end_headers()
                 self.wfile.write(body)
 
+            def provider_settings(self):
+                # The mirror's own settings v1 store. The platform keeps no copy.
+                if not self.settings_actor():
+                    return
+                level = self.path.removeprefix(provider_settings)
+                assert level in stored
+                if self.command == "PUT":
+                    change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    assert set(change) == {"revision","requestId","values"} and str(UUID(change["requestId"]))
+                    if change["revision"] != stored[level]["revision"]:
+                        return self.settings_response(409,{"code":"STALE_REVISION"})
+                    merged = {**stored[level]["values"], **change["values"]}
+                    stored[level] = {"revision":change["revision"]+1,
+                                     "values":{name:value for name, value in merged.items() if value is not None}}
+                    return self.settings_response(200,stored[level])
+                inherited = {"inherited":stored["server"]["values"]} if self.headers.get("X-FP-Include-Inherited") else {}
+                self.settings_response(200,{**stored[level],**inherited})
+
             def managed_settings(self):
                 actor = self.settings_actor()
                 if not actor:
                     return
-                level = self.path.removeprefix(configuration_path + "/")
+                level = self.path.removeprefix(settings_path + "/")
                 if self.command == "POST":
                     # The declared test of the hidden tags for one member.
                     _, target, kind, setting = level.split("/")
@@ -483,7 +489,7 @@ export async function mount(container, context) {
 
             def personal_settings(self):
                 # Synthetic settings v1 application. No platform preference storage participates.
-                actor = self.settings_actor(personal=True)
+                actor = self.settings_actor()
                 if not actor:
                     return
                 tags, view, alerts, window = (plugin+"."+key for key in ("tags","view","alerts","window"))
@@ -538,54 +544,19 @@ export async function mount(container, context) {
             def do_PUT(self):
                 if test_managed:
                     return self.managed_settings()
-                if test_configuration and self.path == personal_path+"/personal":
+                if test_declarations and self.path == personal_path+"/personal":
                     return self.personal_settings()
-                if not test_configuration or self.path != configuration_path:
-                    self.send_error(404)
-                    return
-                actor = self.settings_actor()
-                if not actor:
-                    return
-                try:
-                    command = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                    request = str(UUID(command["requestId"]))
-                    values = command["values"]
-                    assert type(command["revision"]) is int and set(command) == {"revision","requestId","values"}
-                    assert set(values) == {"limit","credential"} and type(values["limit"]) is int
-                    assert 1 <= values["limit"] <= 50 and values["credential"] == "secret:fixture-calendar"
-                except (AssertionError, KeyError, TypeError, ValueError):
-                    self.settings_response(400,{"code":"INVALID_SETTINGS"})
-                    return
-                serialized = sha256(json.dumps(command,sort_keys=True).encode()).hexdigest()
-                with open_settings(folder/"settings.sqlite") as db:
-                    db.execute("BEGIN IMMEDIATE")
-                    prior = db.execute("SELECT actor,command,revision FROM journal WHERE organization=? AND request=?",(org,request)).fetchone()
-                    (revision,) = db.execute("SELECT revision FROM settings WHERE organization=?",(org,)).fetchone()
-                    if prior:
-                        status, payload = (200,{"revision":prior[2]}) if prior[:2] == (actor,serialized) else (409,{"code":"STALE_SETTINGS"})
-                    elif revision != command["revision"]:
-                        status, payload = 409,{"code":"STALE_SETTINGS"}
-                    else:
-                        db.execute("UPDATE settings SET revision=?, document=? WHERE organization=?",(revision+1,json.dumps(values),org))
-                        db.execute("INSERT INTO journal VALUES (?,?,?,?,?)",(org,request,actor,serialized,revision+1))
-                        status, payload = 200,{"revision":revision+1}
-                self.settings_response(status,payload)
+                if test_switch and self.path.startswith(provider_settings):
+                    return self.provider_settings()
+                self.send_error(404)
 
             def do_GET(self):
-                if test_managed and self.path.startswith(configuration_path + "/"):
+                if test_managed and self.path.startswith(settings_path + "/"):
                     return self.managed_settings()
-                if test_configuration and self.path in (personal_path+"/personal",personal_path+"/effective"):
+                if test_declarations and self.path in (personal_path+"/personal",personal_path+"/effective"):
                     return self.personal_settings()
-                if test_configuration and self.path == configuration_path:
-                    if self.settings_actor():
-                        with open_settings(folder/"settings.sqlite") as db:
-                            revision, data = db.execute("SELECT revision,document FROM settings WHERE organization=?",(org,)).fetchone()
-                        self.settings_response(200,{"revision":revision,"schema":configuration_schema,"values":json.loads(data)})
-                    return
-                if test_switch and self.path == f"/api/v1/plugins/{plugin_id}/settings":
-                    self.settings_response(200, {"revision":0, "schema":configuration_schema,
-                                                 "values":{"limit":5, "credential":"secret:fixture-mirror"}})
-                    return
+                if test_switch and self.path.startswith(provider_settings):
+                    return self.provider_settings()
                 assert self.path == f"/api/v1/plugins/{plugin_id}/summary"
                 assert self.headers.get("Authorization", "").startswith("Bearer ")
                 assert self.headers.get("Cookie") is None
@@ -597,7 +568,7 @@ export async function mount(container, context) {
                 self.wfile.write(body)
 
             def do_POST(self):
-                if test_managed and self.path.startswith(configuration_path + "/diagnosis/"):
+                if test_managed and self.path.startswith(settings_path + "/diagnosis/"):
                     return self.managed_settings()
                 assert self.path == "/.well-known/fp/readiness"
                 challenge = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["challenge"]
@@ -663,11 +634,16 @@ export async function mount(container, context) {
         mirror["capabilities"]["provided"][0]["version"] = "1.1.0"
         mirror["providerDeclarations"][0]["implements"] = "org.fuzzypeanut.provider.events"
         mirror["providerDeclarations"][0]["unsupportedFeatures"] = ["org.fuzzypeanut.mirror.recurrence"]
-        contract = "/contracts/plugin-configuration/v1.openapi.yaml"
+        # PRD 0054 P-2: settings v1 at the two administrative levels, on a route with its own permission. Nothing about
+        # the second field is protected: a secret belongs in secretRefs.
         configure = "org.fuzzypeanut.mirror.configure"
+        mirror["settings"] = [
+            {"id":"org.fuzzypeanut.mirror.limit", "title":"Event limit", "description":"Events per answer.",
+             "type":"number", "rule":"limit", "levels":["server","organization"]},
+            {"id":"org.fuzzypeanut.mirror.access-token", "title":"Access token", "description":"An ordinary text.",
+             "type":"text", "levels":["organization"]}]
         mirror["registrations"]["routes"].append({**mirror["registrations"]["routes"][0], "id":"settings",
-            "prefix":"/api/v1/plugins/org.fuzzypeanut.mirror/settings", "permission":configure, "methods":["GET","PUT"],
-            "contract":{"path":contract, "digest":stage(Path(contract).read_bytes())["digest"]}})
+            "prefix":"/api/v1/plugins/org.fuzzypeanut.mirror/settings", "permission":configure, "methods":["GET","PUT"]})
         mirror["permissions"]["definitions"].append({"id":configure, "description":"Configure the mirror"})
         mirror["permissions"]["requests"].append({"id":configure, "optional":False})
         mirror_server, activate_mirror = publish(mirror, generation, False, 8453)

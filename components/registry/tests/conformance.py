@@ -269,7 +269,9 @@ with tempfile.TemporaryDirectory() as tmp:
             ("typescript", ">=0.0.1 <0.1.0", "SDK_INCOMPATIBLE"),
             ("typescript", ">=99.0.0 <100.0.0", "SDK_INCOMPATIBLE"),
             ("rust", ">=0.1.0 <0.2.0", None),
-            ("python", "=0.1.1", None),
+            ("rust", ">=0.1.2 <0.2.0", None),
+            ("rust", ">=0.1.3 <0.2.0", "SDK_INCOMPATIBLE"),
+            ("python", "=0.1.2", None),
             ("python", "=0.0.9", "SDK_INCOMPATIBLE"),
         )):
             variant = copy.deepcopy(manifest)

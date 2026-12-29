@@ -245,7 +245,7 @@ case "${1:-}" in
     failed=() skipped=() expired=0
     for modes in 'FP_TEST_APPEARANCE=1' \
         'FP_TEST_OPTIONAL_BINDINGS=1' \
-        'FP_TEST_PLUGIN_CONFIGURATION=1' \
+        'FP_TEST_SETTINGS_DECLARATIONS=1' \
         'FP_TEST_CONTEXTUAL_ACTIONS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_APPLICATION_ACCESS=1' \

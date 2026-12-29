@@ -93,6 +93,9 @@ spec:
           {{- end }}
           resources:
             requests: {cpu: 10m, memory: 32Mi}
+            {{- with .memoryLimit }}
+            limits: {memory: {{ . | quote }}}
+            {{- end }}
           {{- include "fp.containerSecurity" . | nindent 10 }}
           volumeMounts:
             {{- include "fp.mounts" . | nindent 12 }}

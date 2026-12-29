@@ -16,7 +16,7 @@ This repository owns the platform. Use the [application and provider repositorie
 | `components/sdk-rust`, `sdk-python`, `sdk-typescript` | Public SDKs |
 | `components/deploy` | Compose files, Helm charts, the development deployment scripts and infrastructure tests |
 | `components/oidc-wrapper` | External OpenID Connect provider wrapper |
-| `contracts/` | Platform contracts: plugin manifest schema, Shell, Authorization, Registry handoff, plugin configuration, installation and AI |
+| `contracts/` | Platform contracts: plugin manifest schema, Shell, Authorization, Registry handoff, settings, installation and AI |
 | `docs/` | Architecture, ADRs, security, verification records and evidence |
 | `prds/` | Product requirements and acceptance criteria for the platform and the applications still in this repository, and the index of all PRDs |
 
@@ -44,7 +44,7 @@ Further reading: [architecture](architecture.md), [contracts](contracts.md), [se
 | Shell mount and discovery API | [contracts/shell/v1.openapi.yaml](../contracts/shell/v1.openapi.yaml) |
 | Authorization for workloads | [contracts/authorization/v1.openapi.json](../contracts/authorization/v1.openapi.json) |
 | Registry–controller handoff | [contracts/registry](../contracts/registry) |
-| Plugin configuration | [contracts/plugin-configuration/v1.openapi.yaml](../contracts/plugin-configuration/v1.openapi.yaml) |
+| Settings v1 | [contracts/settings/README.md](../contracts/settings/README.md), [OpenAPI](../contracts/settings/v1.openapi.json) |
 | Application APIs | `components/<app>/<app>.openapi.json` (or `.yaml` for Calendar) |
 | Contact suggestions capability | [fuzzypeanut/contacts contact-suggestions.openapi.json](https://github.com/fuzzypeanut/contacts/blob/623fd85f299ea53f02c4a1cb58037d40d98e9181/contact-suggestions.openapi.json) |
 | Mail scheduling delivery capability | [Mail scheduling contract](https://github.com/fuzzypeanut/mail/blob/main/mail-scheduling.openapi.json) |
