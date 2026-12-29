@@ -264,7 +264,8 @@ controller_hold() { dc exec -T controller /usr/local/bin/fp-deployment-controlle
 # The controller starts the workload of an active application again when it is missing. Not while this command works: it
 # may have stopped the workload on purpose, and starts it itself. The hold lasts until this process ends or its
 # controller does, so a new controller needs a new one. Without a controller, or with one of an earlier revision, there
-# is nothing to hold.
+# is nothing to hold. An attempt that is under way ends first. Commands that stop everything take no hold: they stop
+# the controller itself first (stop_applications, quiesce), whatever state it is in.
 repair_hold=
 hold_repairs() {
     local answer pid
@@ -273,11 +274,13 @@ hold_repairs() {
     answer=$(mktemp)
     exec {repair_hold}> >(controller_hold >"$answer" 2>/dev/null)
     pid=$!
-    # An attempt that is under way ends first.
     for _ in $(seq 1 300); do
         [[ ! -s "$answer" ]] && kill -0 "$pid" 2>/dev/null || break
         sleep 0.2
     done
+    if [[ ! -s "$answer" ]] && kill -0 "$pid" 2>/dev/null; then
+        echo 'Warning: the deployment controller did not answer within a minute. It may be starting a missing application again at the same time as this command.' >&2
+    fi
     rm -f "$answer"
 }
 # Runs an operator command like operator, with FILE readable at /enrollment/invitation.
@@ -1102,7 +1105,11 @@ stop_workload() {
 # Stops the default applications and every plugin installed in the Administrative Shell (all workloads the controller
 # runs on the connected network).
 stop_applications() {
-    local app container
+    local app container controllers
+    # The controllers first: an attempt that is under way would start an application again behind this command.
+    controllers=$(running_controllers)
+    # shellcheck disable=SC2086
+    [[ -z "$controllers" ]] || docker stop $controllers >/dev/null
     for app in "${apps[@]}"; do stop_workload "$app"; done
     for container in $(docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
         docker stop "$container" >/dev/null
@@ -2371,8 +2378,8 @@ case "${1:-}" in
   install | backup | restore | update | rollback | start | stop | remove | reissue-certificates) claim_installation ;;
 esac
 case "${1:-}" in
-  install | restore | update | rollback | start | stop | remove | reissue-certificates | mail-servers | \
-    files-external-storage | contacts-migration | contacts-migration-access) hold_repairs ;;
+  install | start | reissue-certificates | mail-servers | files-external-storage | contacts-migration | \
+    contacts-migration-access) hold_repairs ;;
 esac
 case "${1:-}" in
   install)

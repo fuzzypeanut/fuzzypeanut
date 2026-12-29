@@ -28,6 +28,7 @@
 | `tests/replicas.sh`, `tests/replicas.py` | Revocation, recovery, replica loss and a restart of the node, with three replicas on a disposable K3s node (`installer.yml` `helm-replicas`) |
 | `tests/replacement.sh` | Replacement of all seven applications by the releases of another checkout, on a disposable K3s node; run by hand |
 | `tests/backup-consistent.sh` | `backup` and `restore` of stand-in services that write all the time, on Compose or K3s: the copies belong together, and no failure, signal or full disk leaves a service paused (`installer.yml` `backup`) |
+| `tests/update-stops-first.sh` | The order of `update` on Compose and Kubernetes against stand-ins: the old release, its deployment controller first, has stopped before the Registry is migrated and the new release starts, and otherwise the update ends. Every command that stops the applications stops the controllers first (`installer.yml` `preflight`) |
 | `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for every K3s harness |
 | `tests/foundation-applications.sh`, `.mjs` | PRD 0061 application gates on Compose or Restricted K3s: shared-calendar CalDAV writes, also run by `installer.yml` (`clean-install`, `helm`), and, run by hand, sustained Office collaboration with six members per application and presenter and audience windows through reloads, a service restart and the end of the session ([record](../../docs/verification-prd-0061-application.md)) |
 

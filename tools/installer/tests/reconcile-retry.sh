@@ -74,3 +74,11 @@ began=$SECONDS
 hold_repairs 2>"$work/refused"
 [[ ! -s "$work/refused" ]] && ((SECONDS - began < 5))
 echo 'PASS a command holds the repairs until it ends, and goes on without a controller that knows them'
+
+# A controller that does not answer in time is named; the command goes on.
+controller_hold() { cat >/dev/null; }
+sleep() { command sleep 0.005; }
+( hold_repairs; echo went on ) >"$work/late" 2>&1
+[[ "$(cat "$work/late")" == 'Warning: the deployment controller did not answer within a minute.'*'went on' ]]
+unset -f sleep
+echo 'PASS a controller that does not answer in time is named'

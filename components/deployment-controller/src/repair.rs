@@ -66,6 +66,8 @@ pub struct Repairs {
     holds: Arc<RwLock<()>>,
     /// By fence. An installation whose workloads never went missing has no entry.
     attempts: HashMap<String, Attempts>,
+    /// By fence, why the last look did not tell whether the workload is there.
+    unseen: HashMap<String, &'static str>,
     failure: Option<&'static str>,
 }
 
@@ -80,8 +82,12 @@ impl Repairs {
             return None;
         };
         tokio::spawn(answer(listener, holds.clone()));
-        Some(Self { target: target.into(), organization: organization.into(), due: Instant::now() + FIRST, holds,
-            attempts: HashMap::new(), failure: None })
+        Some(Self::with(target, organization, holds))
+    }
+
+    fn with(target: &str, organization: &str, holds: Arc<RwLock<()>>) -> Self {
+        Self { target: target.into(), organization: organization.into(), due: Instant::now() + FIRST, holds,
+            attempts: HashMap::new(), unseen: HashMap::new(), failure: None }
     }
 
     pub async fn pass(&mut self) {
@@ -96,13 +102,35 @@ impl Repairs {
 
     async fn check(&mut self) -> Result<(), &'static str> {
         let installs = handoff::active_installations(&self.organization, &self.target).await?;
+        let (target, organization) = (self.target.clone(), self.organization.clone());
+        self.look_after(installs,
+            async |install| executor::missing(&target, &organization, &install.request_id, &install.fence, &install.services).await,
+            async |install| executor::restart(&target, &organization, &install.request_id, &install.fence).await).await;
+        Ok(())
+    }
+
+    /// An error at one installation says nothing about the others, so it never ends the pass.
+    async fn look_after(&mut self, installs: Vec<handoff::ActiveInstall>,
+        missing: impl AsyncFn(&handoff::ActiveInstall) -> Result<bool, &'static str>,
+        restart: impl AsyncFn(&handoff::ActiveInstall) -> Result<(), &'static str>)
+    {
         self.attempts.retain(|fence, _| installs.iter().any(|install| install.fence == *fence));
-        for install in installs {
+        self.unseen.retain(|fence, _| installs.iter().any(|install| install.fence == *fence));
+        for install in &installs {
             let (request, fence, plugin) = (install.request_id.as_str(), install.fence.as_str(), &install.plugin_id);
-            let missing = executor::missing(&self.target, &self.organization, request, fence, &install.services).await?;
+            let missing = match missing(install).await {
+                Ok(missing) => missing,
+                Err(error) => {
+                    if self.unseen.insert(fence.to_owned(), error) != Some(error) {
+                        eprintln!("{error} looking for the workload of {plugin} ({request})");
+                    }
+                    continue;
+                }
+            };
+            self.unseen.remove(fence);
             if !missing && !self.attempts.contains_key(fence) { continue; }
             // A command holds the repairs: what is missing may be so on purpose, and it says nothing about the workload.
-            let Ok(_attempt) = self.holds.try_write() else { return Ok(()) };
+            let Ok(_attempt) = self.holds.try_write() else { return };
             let attempts = self.attempts.entry(fence.to_owned()).or_insert_with(|| Attempts::new(Instant::now()));
             if attempts.found(missing) {
                 eprintln!("{plugin} ({request}) is active and its workload {}", if missing { "is missing" } else { "is there again" });
@@ -112,7 +140,7 @@ impl Repairs {
                 continue;
             }
             if Instant::now() < attempts.next { continue; }
-            let failure = match executor::restart(&self.target, &self.organization, request, fence).await {
+            let failure = match restart(install).await {
                 Ok(()) => None,
                 // The Pods of the removed workload are still ending; nothing was tried.
                 Err("ADAPTER_WORKLOAD_DELETING") => continue,
@@ -122,7 +150,6 @@ impl Repairs {
                 eprintln!("{error} starting {plugin} ({request}) again; next attempt in {} seconds", pause.as_secs());
             }
         }
-        Ok(())
     }
 }
 
@@ -157,8 +184,31 @@ pub fn hold() -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attempts, LONGEST, STEADY, pause};
-    use std::time::{Duration, Instant};
+    use super::{Attempts, LONGEST, Repairs, STEADY, pause};
+    use crate::handoff::ActiveInstall;
+    use std::{cell::RefCell, sync::Arc, time::{Duration, Instant}};
+
+    #[tokio::test]
+    async fn an_error_at_one_installation_does_not_keep_the_others_from_being_repaired() {
+        let installs = || ["unseen", "failing", "missing"].map(|name| ActiveInstall { request_id: name.into(),
+            fence: name.into(), plugin_id: name.into(), services: vec!["api".into()] }).into();
+        let mut repairs = Repairs::with("compose", "organization", Arc::default());
+        let started = RefCell::new(Vec::new());
+        for _ in 0..2 {
+            repairs.look_after(installs(),
+                async |install| if install.fence == "unseen" { Err("ADAPTER_UNAVAILABLE") } else { Ok(true) },
+                async |install| {
+                    started.borrow_mut().push(install.fence.clone());
+                    if install.fence == "failing" { Err("ADAPTER_START_FAILED") } else { Ok(()) }
+                }).await;
+        }
+        // In the second pass both wait for the end of their pause.
+        assert_eq!(*started.borrow(), ["failing", "missing"]);
+        assert_eq!(repairs.unseen.get("unseen"), Some(&"ADAPTER_UNAVAILABLE"));
+        assert!(!repairs.attempts.contains_key("unseen"));
+        repairs.look_after(installs(), async |_| Ok(false), async |_| Ok(())).await;
+        assert!(repairs.unseen.is_empty());
+    }
 
     #[test]
     fn the_pause_between_attempts_grows_to_ten_minutes() {

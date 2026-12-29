@@ -493,11 +493,10 @@ platform_ready() {
     run_pod "$spec" >/dev/null || fail 'Identity, Authorization or a sign-in service is not ready. See suite.sh status.'
 }
 # Stops every writer, keeping every object and claim: the controllers first, so that none restarts an application,
-# then the applications, then the platform, object storage and PostgreSQL.
+# then the applications, then the platform, object storage and PostgreSQL. An update migrates the Registry's database and
+# starts the new release after this, so no controller of the old release may be left.
 quiesce() {
     release_owned || return 0
-    ns scale deployment -l 'app.kubernetes.io/name in (controller,activator)' --replicas=0 >/dev/null
-    ns wait --for=delete pod -l 'app.kubernetes.io/name in (controller,activator)' --timeout=5m >/dev/null 2>&1 || true
     stop_applications
     platform_stop
 }
@@ -587,6 +586,16 @@ observe_running() {
 # Stops every workload of this installation; reconcile creates them again from their approved definitions, and the
 # controller enrolls each anew.
 stop_applications() {
+    local controllers='app.kubernetes.io/name in (controller,activator)' found
+    # The controllers first, as in suite.sh. The wait also fails when no Pod is there any more; therefore the Pods are
+    # counted. A Pod that ended is kept as a record and runs nothing.
+    found=$(ns get deployments -l "$controllers" -o name) ||
+        fail 'Kubernetes cannot say which controllers run, so nothing was stopped. Check that the cluster answers, then run the command again.'
+    [[ -z "$found" ]] || ns scale deployment -l "$controllers" --replicas=0 >/dev/null
+    ns wait --for=delete pod -l "$controllers" --timeout=5m >/dev/null 2>&1 || true
+    found=$(ns get pods -l "$controllers" --field-selector 'status.phase!=Failed,status.phase!=Succeeded' -o name) ||
+        fail 'Kubernetes cannot say whether the controllers have stopped. Check that the cluster answers, then run the command again.'
+    [[ -z "$found" ]] || fail "The controllers have not stopped: ${found//$'\n'/, }. See why with kubectl -n $namespace describe, then run the command again."
     kubectl -n "$workloads" delete deployment -l "$owned=$FP_INSTALLATION" --wait=true --ignore-not-found >/dev/null
 }
 platform_logs() {
@@ -670,12 +679,17 @@ forward() {
 }
 eval "compose_$(declare -f check_shells)"
 check_shells() {
-    local pids=() status=0
+    local pids=() status=0 name
     if [[ "$(exposure)" == ClusterIP ]] && ! curl -sk --max-time 2 -o /dev/null "https://127.0.0.1:$FP_APP_PORT/"; then
-        env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address 127.0.0.1 \
-        service/app "$FP_APP_PORT:$FP_APP_PORT" >/dev/null & pids+=($!)
-        env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address 127.0.0.1 \
-        service/admin "$FP_ADMIN_PORT:$FP_ADMIN_PORT" >/dev/null & pids+=($!)
+        for name in app admin; do
+            (
+                # Left behind, a port-forward must not keep the hold on the controller's repairs.
+                [[ -z "$repair_hold" ]] || exec {repair_hold}>&-
+                if [[ $name == app ]]; then port=$FP_APP_PORT; else port=$FP_ADMIN_PORT; fi
+                exec env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward \
+                    --address 127.0.0.1 "service/$name" "$port:$port" >/dev/null
+            ) & pids+=($!)
+        done
         sleep 3
         ( compose_check_shells 127.0.0.1 ) || status=$?
         kill "${pids[@]}" 2>/dev/null || true
@@ -808,10 +822,16 @@ restore_objects() {
 delete_owned() {
     kubectl -n "$1" delete "$2" -l "$owned=$FP_INSTALLATION" --cascade=foreground --wait=true --ignore-not-found >/dev/null
 }
-# Whether this installation's release exists. A release of any other installation stops before anything changes.
+# Whether this installation's release exists. A release of any other installation stops before anything changes. If Helm
+# cannot tell, the command stops too: "no" would leave a running release running under an update.
 release_owned() {
-    local owner
-    helm status fuzzypeanut -n "$namespace" >/dev/null 2>&1 || return 1
+    local owner answer
+    if ! answer=$(helm status fuzzypeanut -n "$namespace" 2>&1 >/dev/null); then
+        [[ "$answer" == *'release: not found'* ]] ||
+            fail "Helm cannot say whether the release fuzzypeanut exists, so nothing was stopped: $answer
+Check that the cluster answers (helm status fuzzypeanut -n $namespace, kubectl get nodes) and that your access to it is still valid. Then run the same command again. An update first returns to the earlier release and then asks you to run it once more."
+        return 1
+    fi
     owner=$(helm get values fuzzypeanut -n "$namespace" -o json | jq -r '.installation // ""')
     [[ "$owner" == "$FP_INSTALLATION" ]] ||
         fail "The release fuzzypeanut in $namespace belongs to another installation (${owner:-unlabelled}). Nothing was changed."

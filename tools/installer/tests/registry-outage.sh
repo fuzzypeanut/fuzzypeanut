@@ -6,6 +6,7 @@
 # controller would do so by itself, so its repairs are held until the end, where it has to.
 hold_controller() {
     [[ -z "${held:-}" ]] || exec {held}>&-
+    rm -f "$work/held" # the answer to an earlier hold
     if [[ ${FP_TARGET:-compose} == helm ]]; then
         exec {held}> >(kubectl -n fuzzypeanut-system exec -i deploy/controller -- \
             /usr/local/bin/fp-deployment-controller hold-repairs >"$work/held")
