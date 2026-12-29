@@ -1,0 +1,170 @@
+// The built Shell with simulated services: how long an application stays open without a confirmation, and what a member
+// sees and keeps after the computer slept.
+import assert from 'node:assert/strict'
+import * as playwright from 'playwright-core'
+
+const plugin = 'org.fuzzypeanut.fixture'
+const digest = 'sha256:' + 'a'.repeat(64)
+const catalogPath = '/api/v1/registry/contributions'
+const membershipPath = '/api/v1/session/organizations'
+const application = `
+export async function mount(host) {
+  host.innerHTML = '<h1>Private notes</h1><label>Note <input id="note"></label>' +
+    '<p id="inline">Inline text</p><div id="shadow"></div>' +
+    '<dialog id="edit"><label>Name <input id="name"></label></dialog><button id="open">Edit</button>'
+  host.querySelector('#shadow').attachShadow({mode: 'open'}).innerHTML = '<p>Shadow text</p>'
+  for (const element of [host.querySelector('#inline'), host.querySelector('#shadow').shadowRoot.querySelector('p')])
+    element.style.setProperty('visibility', 'visible', 'important')
+  const portal = document.createElement('div')
+  portal.id = 'portal'; portal.textContent = 'Outside the application'; document.body.append(portal)
+  window.keys = []
+  const key = event => window.keys.push(event.key)
+  document.addEventListener('keydown', key)
+  host.querySelector('#open').onclick = () => host.querySelector('#edit').showModal()
+  return {async unmount() { document.removeEventListener('keydown', key); portal.remove() }}
+}`
+const browser = await playwright[process.env.FP_TEST_ENGINE ?? 'chromium'].launch()
+
+async function open() {
+  const page = await (await browser.newContext()).newPage()
+  page.setDefaultTimeout(20000)
+  // What a sleep looks like for the page: the wall clock is an hour later, and no timer ran.
+  await page.addInitScript(() => {
+    const now = Date.now.bind(Date)
+    let slept = 0
+    Date.now = () => now() + slept
+    window.sleepOneHour = () => { slept += 3_600_000 }
+  })
+  const server = {answer: {}, applications: [{pluginId: plugin, label: 'Fixture', entryDigest: digest}], loads: 0,
+    open: 0, most: 0, asked: [], errors: []}
+  page.on('console', message => { if (/Content.Security.Policy/i.test(message.text())) server.errors.push(message.text()) })
+  page.on('pageerror', error => server.errors.push(String(error)))
+  await page.route('https://shell.invalid/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === catalogPath || path === membershipPath) {
+      if (path === catalogPath) { server.asked.push(Date.now()); server.most = Math.max(server.most, ++server.open) }
+      const answer = server.answer[path]
+      // An aborted question has no route any more.
+      try {
+        if (answer) { if (await answer(route) !== 'pass') return }
+        await route.fulfill({json: path === membershipPath ? {organizations: ['household'], multipleOrganizations: true}
+          : {applications: server.applications, unchecked: server.unchecked}})
+      } catch { /* aborted */ } finally { if (path === catalogPath) server.open-- }
+      return
+    }
+    if (path === '/api/v1/auth/methods') return route.fulfill({json: {local: true, federated: false, administration: false}})
+    if (path === '/api/v1/session') return route.fulfill({json: {actorId: 'actor-1', displayName: 'Member'}})
+    if (path === `/api/v1/ui/household/${plugin}/${digest.slice(7)}`) return route.fulfill({contentType: 'text/javascript', body: application})
+    if (path.startsWith('/api/')) return route.fulfill({status: 404, json: {code: 'NOT_FOUND'}})
+    if (path.startsWith('/assets/')) return route.fulfill({path: '/site' + path})
+    server.loads++
+    // The policy of the Gateway (SHELL_CSP).
+    return route.fulfill({path: '/site/index.html', headers: {'content-type': 'text/html', 'content-security-policy':
+      "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}})
+  })
+  await page.goto('https://shell.invalid/')
+  await page.getByRole('link', {name: 'Fixture'}).click()
+  await page.getByRole('heading', {name: 'Private notes'}).waitFor()
+  await page.locator('#note').fill('typed text')
+  return {page, server}
+}
+const after = ms => async () => { await new Promise(resolve => setTimeout(resolve, ms)); return 'pass' }
+const never = () => new Promise(() => {})
+const kept = async (page, server) => {
+  assert.equal(server.loads, 1, 'the page was not reloaded')
+  assert.equal(await page.locator('#note').inputValue(), 'typed text')
+  assert.deepEqual(server.errors, [])
+}
+async function reloaded(page, server) {
+  const started = Date.now()
+  await page.locator('#note').waitFor({state: 'detached'})
+  const gone = Date.now() - started
+  while (server.loads < 2) { assert.ok(Date.now() - started < 10_000, 'no reload'); await page.waitForTimeout(20) }
+  return gone
+}
+
+try {
+  {
+    const {page, server} = await open()
+    server.answer = {[catalogPath]: after(2400), [membershipPath]: after(2400)}
+    await page.waitForTimeout(15_000)
+    await kept(page, server)
+    assert.ok(server.most <= 2, `${server.most} catalog questions at once`)
+    await page.context().close()
+    console.log('PASS answers after 2.4 seconds keep the application open, with at most two questions at once')
+  }
+  for (const path of [catalogPath, membershipPath]) {
+    const {page, server} = await open()
+    server.answer[path] = never
+    const gone = await reloaded(page, server)
+    assert.ok(gone > 1500 && gone < 5000, `gone after ${gone} ms`)
+    await page.context().close()
+  }
+  console.log('PASS without any answer the application is gone within 5 seconds')
+  {
+    const {page, server} = await open()
+    let failures = 2
+    server.answer[catalogPath] = route => failures-- > 0 ? route.fulfill({status: 503, json: {code: 'UNAVAILABLE'}}) : 'pass'
+    await page.waitForTimeout(6000)
+    assert.ok(failures < 0)
+    await kept(page, server)
+    server.applications = []
+    server.unchecked = [plugin]
+    await page.waitForTimeout(2300)
+    Object.assign(server, {applications: [{pluginId: plugin, label: 'Fixture', entryDigest: digest}], unchecked: undefined})
+    await page.waitForTimeout(4000)
+    await kept(page, server)
+    server.applications = []
+    const gone = await reloaded(page, server)
+    assert.ok(gone < 2700, `gone after ${gone} ms`)
+    await page.context().close()
+    console.log('PASS a short failure or an unfinished check changes nothing, and a withdrawal acts with the next answer')
+  }
+  for (const modal of [false, true]) {
+    const {page, server} = await open()
+    if (modal) { await page.locator('#open').click(); await page.locator('#name').fill('typed name') }
+    const field = page.locator(modal ? '#name' : '#note')
+    await field.evaluate(input => { input.focus(); input.setSelectionRange(2, 5) })
+    server.answer = {[catalogPath]: after(1500), [membershipPath]: after(1500)}
+    await page.evaluate(() => { window.sleepOneHour(); window.dispatchEvent(new Event('focus')) })
+    await page.getByText('Checking your access').waitFor()
+    assert.equal(await page.evaluate(() => [document.getElementById('note'), document.getElementById('name'), document.getElementById('inline'),
+      document.getElementById('portal'), document.querySelector('nav'), document.getElementById('shadow').shadowRoot.querySelector('p')]
+      .some(element => element.checkVisibility({visibilityProperty: true, contentVisibilityAuto: true}))), false, 'everything is out of sight')
+    assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Private|Inline|Shadow|Outside|Fixture|Name/)
+    await page.keyboard.type('x')
+    await page.keyboard.press('Escape')
+    await page.getByText('Checking your access').waitFor({state: 'detached'})
+    await kept(page, server)
+    assert.deepEqual(await page.evaluate(() => window.keys), [], 'no key reached the application')
+    assert.deepEqual(await page.evaluate(() => [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd]),
+      [modal ? 'name' : 'note', 2, 5])
+    if (modal) assert.equal(await page.locator('#edit').evaluate(dialog => dialog.matches(':modal')), true)
+    await page.context().close()
+  }
+  console.log('PASS after a sleep the page is out of sight until the answer, and returns with text, focus and selection')
+  {
+    const {page, server} = await open()
+    server.applications = []
+    server.answer[catalogPath] = after(700)
+    // Every drawn frame after the sleep is looked at: the withdrawn application must be in none.
+    await page.evaluate(() => {
+      window.sleepOneHour()
+      window.dispatchEvent(new Event('focus'))
+      window.seen = 0
+      const look = () => {
+        const note = document.getElementById('note')
+        if (note?.checkVisibility({visibilityProperty: true})) { window.seen++; document.title = 'SEEN' }
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    let seen = false
+    const watch = setInterval(() => { page.title().then(title => { seen ||= title === 'SEEN' }, () => {}) }, 20)
+    await reloaded(page, server)
+    clearInterval(watch)
+    assert.equal(seen, false, 'the withdrawn application was shown after the sleep')
+    await page.context().close()
+    console.log('PASS an application that was withdrawn during a sleep is not shown again')
+  }
+} finally { await browser.close() }
