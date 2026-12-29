@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+import given_up
 import psycopg
 
 
@@ -172,6 +173,7 @@ def main():
         with subprocess.Popen([executable], env=runtime) as server:
             try:
                 wait_ready(server)
+                given_up.check(8443, "/fixture/ca.crt", urls["migration"], "organization_policy")
                 assert check()[1]["decision"] == "deny"
                 if previous:
                     assert memberships(actor) == (200, {"organizations":[legacy], "organizationLabels":{},
