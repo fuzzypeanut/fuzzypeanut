@@ -51,6 +51,8 @@ mounts=(-v "$repo:$repo:ro")
 source tools/installer/components.sh
 # shellcheck source=tools/distribution/oci.sh
 source tools/distribution/oci.sh
+# shellcheck source=tools/distribution/mail-gate.sh
+source tools/distribution/mail-gate.sh
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -84,13 +86,17 @@ verify_file() {
         "-sigfile", sys.argv[2] + ".sig", "-in", sys.argv[2]], check=True, stdout=subprocess.DEVNULL)' "$1" "$2" ||
         fail "$2: the signature does not verify with the committed publisher key"
 }
-# load_keys [index]: the keys in FP_RELEASE_KEYS, or with `index` only the index key.
-load_keys() {
+# check_keys [index]: that this release may be made and that its keys are there. Reads no key.
+check_keys() {
     keys=$(realpath "${FP_RELEASE_KEYS:?Set FP_RELEASE_KEYS to the private key directory}")
     # Only development releases are made here. Stable ones need the separate keys, gates and owner approval of PRD 0095.
     [[ "${1:-}" == index || "$(jq -er .channel "$official")" == development ]] ||
         fail 'This script makes only development releases; the release description names another channel'
     [[ -f "$keys/index/index.key" && ( "${1:-}" == index || -f "$keys/publisher/publisher.key" ) ]] || fail 'FP_RELEASE_KEYS lacks a key'
+}
+# load_keys [index]: the keys in FP_RELEASE_KEYS, or with `index` only the index key.
+load_keys() {
+    check_keys "$@"
     mounts+=(-v "$keys:$keys:ro")
     # Refuses the committed placeholders and any key whose public part differs from the committed one (R-4, R-5).
     if [[ "${1:-}" == index ]]; then
@@ -184,6 +190,15 @@ stage() {
     out=$(realpath "$4")
     [[ ! -e "$out/site" ]] || fail "$out already holds a release"
     mounts+=(-v "$artifacts:$artifacts:ro" -v "$official:$official:ro" -v "$out:$out")
+    check_keys
+    # Before any key is read: no hosting engine for Mail that is not cleared.
+    say 'Checking Mail against its hosting engine gate'
+    (
+        gate=$(mktemp -d) || exit 1
+        trap 'rm -rf -- "$gate"' EXIT
+        mounts+=(-v "$gate:$gate:ro")
+        for arch in "${architectures[@]}"; do mail_engine_gate "$artifacts" "$arch" "$gate"; done
+    ) || exit 1
     load_keys
     local revision name arch tag digest app suite_version repository source_revision
     revision=$(git rev-parse HEAD)

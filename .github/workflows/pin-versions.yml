@@ -7,6 +7,10 @@ on:
       - 'compat/suite.json'
       - 'tools/distribution/check-pin-versions.sh'
       - 'tools/distribution/tests/pin-versions.sh'
+      - 'tools/distribution/images.tsv'
+      - 'tools/distribution/mail-gate.sh'
+      - 'tools/distribution/release.sh'
+      - 'tools/distribution/tests/mail-gate.sh'
 concurrency:
   group: pin-versions-${{ github.ref }}
   cancel-in-progress: true
@@ -21,4 +25,5 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/tests/pin-versions.sh
+      - run: bash tools/distribution/tests/mail-gate.sh
       - run: bash tools/distribution/check-pin-versions.sh
