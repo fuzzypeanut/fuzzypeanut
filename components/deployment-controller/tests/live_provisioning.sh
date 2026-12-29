@@ -591,7 +591,7 @@ pass 'a shared database is dropped only after every organization that installed 
 node="$project-k3s"
 kube() { docker exec -i "$node" kubectl "$@"; }
 docker network create "$node" >/dev/null
-docker run -d --privileged --name "$node" --network "$node" \
+docker run -d --privileged --restart on-failure:3 --name "$node" --network "$node" \
     rancher/k3s@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65 server \
     --disable traefik --disable servicelb --disable metrics-server >/dev/null
 for _ in $(seq 1 90); do
@@ -602,6 +602,8 @@ done
 kube wait --for=condition=Ready nodes --all --timeout=120s >/dev/null
 for _ in $(seq 1 60); do kube -n kube-system get deployment coredns -o name >/dev/null 2>&1 && break; sleep 1; done
 kube -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null
+docker update --restart=no "$node" >/dev/null # A crash after the start must fail the test.
+echo "K3s restarts during the start: $(docker inspect --format '{{.RestartCount}}' "$node")"
 docker network connect "${project}_postgres" "$node"
 docker save "$FP_TEST_CONTROLLER_IMAGE" | docker exec -i "$node" ctr -n k8s.io images import - >/dev/null
 docker save "$fixture_repository:fast" | docker exec -i "$node" ctr -n k8s.io images import - >/dev/null
