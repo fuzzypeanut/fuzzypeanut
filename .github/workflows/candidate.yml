@@ -28,6 +28,8 @@ jobs:
   candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       revision: ${{ steps.release.outputs.revision }}
     steps:
@@ -35,12 +37,17 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           DIGEST: ${{ inputs.digest }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::start this workflow from main'; exit 1; }
           curl -fsS -o "$RUNNER_TEMP/suite.json" "${FP_RELEASE_URL}suite.json"
           served="$(jq -r .version "$RUNNER_TEMP/suite.json") sha256:$(sha256sum "$RUNNER_TEMP/suite.json" | cut -d' ' -f1)"
           [[ "$served" == "$VERSION $DIGEST" ]] || { echo "::error::$FP_RELEASE_URL serves $served"; exit 1; }
           revision=$(jq -r .revision "$RUNNER_TEMP/suite.json")
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::suite.json names no revision'; exit 1; }
+          # GitHub also serves commits that were never merged, for example of an open pull request.
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$revision...main" --jq .status)
+          [[ "$status" =~ ^(ahead|identical)$ ]] || { echo "::error::$revision is not a commit of main"; exit 1; }
           echo "revision=$revision" >>"$GITHUB_OUTPUT"
   qualify:
     needs: candidate

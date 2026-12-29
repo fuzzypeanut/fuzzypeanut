@@ -68,6 +68,7 @@ jobs:
           bash components/deploy/tests/owner-dev-audit.sh
           bash tools/installer/tests/packager-inputs.sh
           bash tools/installer/tests/withhold-test.sh
+          bash tools/installer/tests/candidate-test.sh
           bash tools/installer/tests/withhold-error-test.sh
           bash tools/installer/tests/reconcile-retry.sh
           bash tools/installer/tests/missing-applications.sh
