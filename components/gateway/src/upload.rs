@@ -207,7 +207,7 @@ pub(crate) mod tests {
         App { public_origin: ORIGIN.into(), application_origin: None, administration_only: false, registry: peer(),
             identity: peer(), authorization: peer(), registry_key: signer(), identity_key: signer(),
             workloads: BTreeMap::from([(text("workloadIdentity"), Arc::new(workload))]), dynamic: None,
-            places: places::Places::new(),
+            places: places::Places::new(), adapters: places::Adapters::new(),
             streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
             exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages: held::Pages::default(),
             modules: held::Modules::default(), pace: TEST, local_auth: None, local_provider_id: None,

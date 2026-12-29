@@ -18,6 +18,8 @@ Moving sign-in to another provider is separately admitted with Gateway `accountM
 
 Unlinking is separately admitted with Gateway `accountUnlinking` and the adapter's `identity:unlink-federated-account` scope. The wrapper uses `FP_OIDC_ACCOUNT_LINKING=1` for both account operations. The user starts from an active session on a different provider and verifies the identity being retired using the OIDC flow. Identity disables that exact binding and revokes its sessions while preserving the alternate sign-in. The retired identity key stays reserved to prevent reassignment. The protected operator and migration commands share the retirement function.
 
+A sign-in, a link and every other flow with the provider ends at a page of the Shell, also when the provider is slow. The provider has six seconds to confirm it. After that nothing was changed, and the page offers to try again. When Identity did not answer in time, the page says that the result is not known.
+
 ## Installing without fp_auth (PRD 0041)
 
 fp_auth is the default, not a requirement. An installation may select an external OpenID Connect provider instead (`FP_IDENTITY=oidc` with Compose, `identity.provider: oidc` with Helm; see [INSTALL.md](../INSTALL.md#using-an-external-identity-provider)). It then runs no fp_auth workload and has no fp_auth database. Two generic OIDC adapters, one per Shell origin, share one provider registration (`oidc`), one proof key and one database.
