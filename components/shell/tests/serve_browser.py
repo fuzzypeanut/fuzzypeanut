@@ -9,6 +9,7 @@ import subprocess
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from http.client import HTTPSConnection
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -128,6 +129,25 @@ def export_adapter(target, environment):
             value = value.replace("localhost","fp-client")
         lines.append(f"{name}={value}\n")
     (target/"adapter.env").write_text("".join(lines))
+
+
+def verify_client_addresses(ctx):
+    """The Gateway tells fp_auth who signs in, so one client's failed attempts do not refuse another client."""
+    def attempt(address, number):
+        connection = HTTPSConnection("localhost", 8446, context=ctx, source_address=(address, 0), timeout=20)
+        connection.request("POST", "/api/v1/auth/local/login", json.dumps({"login":f"unknown-{address}-{number}",
+            "password":"not-the-password","code":"000000"}), {"Origin":"https://localhost:8446","Content-Type":"application/json",
+            "X-FP-Client-Address":"192.0.2.1","X-Forwarded-For":"192.0.2.1"})
+        status = connection.getresponse().status
+        connection.close()
+        return status
+
+    if time.time() % 60 > 40:
+        time.sleep(60 - time.time() % 60 + .1)
+    replies = [attempt("127.0.0.2", number) for number in range(61)]
+    assert replies == [401] * 60 + [429], replies
+    assert attempt("127.0.0.3", 0) == 401
+    print("PASS sixty failed sign-ins from one client address refuse that address only")
 
 
 def run_browser(folder, stack, login, password, seed, recovery, actor, local_provider, ctx):
@@ -891,6 +911,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 (state/"source-unstaged.tmp").write_text(json.dumps(unstaged()))
                 (state/"source-unstaged.tmp").replace(state/"source-unstaged.json")
         if (state/"done").exists():
+            # An older fp_auth without this file does not take the address from the Gateway.
+            if not kubernetes and (folder/"client-address.pub").exists():
+                verify_client_addresses(ctx)
             if test_source_install:
                 from psycopg import connect
                 with connect(Path(database("authorization","second","migration")).read_text()) as db:

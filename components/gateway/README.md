@@ -119,9 +119,15 @@ its own over HTTP/2, so many cookies count as many fields. Cookies that another
 site sets for a shared parent domain come along too, and very large ones can lead
 to `431`. Then remove them, or give FuzzyPeanut a domain that no other site shares.
 
+The gateway tells fp_auth the client's address, which fp_auth needs for its limit
+of failed sign-ins. It is the address of the connection, in a proof signed with
+the session key (type `fp-client-address+jwt`, audience `fp.auth`). The gateway
+does not read `X-Forwarded-For` or a similar header.
+
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for
-reading a request stops uploads on slow connections.
+reading a request stops uploads on slow connections. All clients then have the
+proxy's address, see [the installation guide](../../INSTALL.md#clients-that-share-one-address).
 
 When a check cannot be completed, the client gets the status 503 without
 the reason. The gateway's log has one line that names the service, its path

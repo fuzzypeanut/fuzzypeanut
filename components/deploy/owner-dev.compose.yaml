@@ -21,6 +21,7 @@ x-auth: &auth
   FP_PROOF_ISSUER: fp.local.provider
   FP_PROVIDER_ID: fp_auth
   FP_LOCAL_ISSUER: urn:fp:auth:local
+  FP_GATEWAY_KEY_FILE: /run/fp/gateway.pub
 x-gateway: &gateway
   <<: *runtime
   image: fuzzypeanut-shell:owner-dev

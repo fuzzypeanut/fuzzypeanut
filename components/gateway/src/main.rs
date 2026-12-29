@@ -205,14 +205,30 @@ impl Signer {
 
     fn proof(&self, audience: &str, scope: &str, extra: Value) -> Result<String> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_secs();
-        let mut claims = json!({"iss":self.issuer,"sub":self.issuer,"aud":audience,
-            "iat":now,"exp":now+4,"scope":scope});
+        let mut claims = self.claims(now, audience, scope);
         let claims_object = claims.as_object_mut().ok_or(UNAVAILABLE)?;
         claims_object.extend(extra.as_object().ok_or(UNAVAILABLE)?.clone());
         if matches!(audience, "fp.audit" | "fp.identity" | "fp.authorization") {
             claims_object.insert("nbf".into(), json!(now));
         }
-        let header = json!({"alg":"EdDSA","typ":"JWT","kid":self.key_id});
+        self.sign("JWT", &claims)
+    }
+
+    /// States the address of a client to the credential provider, which limits failed attempts for each. Type, audience
+    /// and scope are used for nothing else, so no receiver takes this for another proof or another proof for this.
+    fn client_address(&self, address: std::net::IpAddr) -> Result<String> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_secs();
+        let mut claims = self.claims(now, "fp.auth", "auth:client-address");
+        claims["address"] = json!(address);
+        self.sign("fp-client-address+jwt", &claims)
+    }
+
+    fn claims(&self, now: u64, audience: &str, scope: &str) -> Value {
+        json!({"iss":self.issuer,"sub":self.issuer,"aud":audience,"iat":now,"exp":now+4,"scope":scope})
+    }
+
+    fn sign(&self, kind: &str, claims: &Value) -> Result<String> {
+        let header = json!({"alg":"EdDSA","typ":kind,"kid":self.key_id});
         let message = format!("{}.{}", URL_SAFE_NO_PAD.encode(header.to_string()),
             URL_SAFE_NO_PAD.encode(claims.to_string()));
         let signature = self.key.sign(message.as_bytes());
