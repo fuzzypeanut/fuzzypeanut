@@ -102,6 +102,10 @@ migration_fixture() {
         --security-opt no-new-privileges -p "$migration_address:9455-9457:9455-9457" -v "$work/import-source:/source" \
         -v "$PWD/tools/installer/tests/contacts-import-source.py:/source.py:ro" --entrypoint python "$migration_python" \
         -B /source.py >/dev/null
+    # The port that is never approved answers, so that a later refusal of it means something.
+    curl -fsS --retry 10 --retry-delay 1 --retry-all-errors --max-time 5 "http://$migration_address:9457/" | grep -q 'import source'
+    grep -qx UNLISTED "$work/import-source/requests"
+    : >"$work/import-source/requests"
     jq -n --rawfile ca "$work/import-source/ca.crt" --arg address "$migration_address" --arg redirect \
         "https://fp-app.localhost:${FP_APP_PORT:-8443}/apps/household/org.fuzzypeanut.contacts" '{destinations: [
             {origin: "https://dav.example.test:9456", carddav: true, address: $address, ca: $ca},
@@ -168,24 +172,43 @@ migration_restart_on_request() {
     fi
     rm "$work/restart-contacts"
 }
-# After the failures: neither Contacts' log nor a dump of its whole database holds the password of the source, in any
-# form it could take there. The dump does hold what was imported, and no photograph, which the source sent as well.
+# The forms of SECRET that migration_secrets looks for, one on each line: the text, hex, and Base64 at each of the three
+# offsets it can have in a longer value such as a Basic header, without the characters that depend on its neighbours.
+migration_forms() {
+    local before encoded bits
+    printf '%s\n' "$1"
+    printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'
+    echo
+    for before in '' x xx; do
+        encoded=$(printf '%s' "$before$1" | base64 -w0)
+        bits=$(((${#before} + ${#1}) * 8 / 6))
+        encoded=${encoded:0:bits}
+        printf '%s\n' "${encoded:$((${#before} * 8 / 6 + (${#before} > 0)))}"
+    done
+}
+# After the failures: neither Contacts' log nor a dump of its whole database holds the password of the source or the
+# client secret as text, hex or Base64. The dump does hold what was imported, and not the photograph as the source sent
+# it; contacts-import.mjs checks the photograph that Contacts would show.
 migration_secrets() {
-    local basic hex dump=$work/contacts.sql log=$work/contacts.log
+    local planted dump=$work/contacts.sql log=$work/contacts.log forms=$work/secret-forms
     migration_log
     # shellcheck disable=SC2016 # expanded in the database container
     migration_database 'pg_dump -d "$database"' >"$dump"
     grep -q 'one@import.invalid' "$dump" && grep -q 'dav.example.test:9456' "$dump" || { echo 'the dump is not that of Contacts' >&2; exit 1; }
     # Contacts writes a line only for a configuration it cannot use, so an empty log is what to expect.
     [[ -e "$log" ]] || { echo 'the log of Contacts was not read' >&2; exit 1; }
-    basic=$(printf 'source-user:fixture-secret-password' | base64)
-    hex=$(printf 'fixture-secret-password' | od -An -v -tx1 | tr -d ' \n')
-    if grep -qiF -e fixture-secret-password -e "$basic" -e "$hex" -e fixture-client-secret "$dump" "$log"; then
-        echo "Contacts' log or database holds a credential of the source." >&2; exit 1
-    fi
-    if grep -qF 'iVBORw0KGgoAAAANSUhEUg' "$dump"; then echo 'a direct import stored a photograph' >&2; exit 1; fi
-    rm "$dump"
-    pass "PRD 0055: neither Contacts' log ($(wc -c <"$log") bytes) nor its database holds the password of the source, and the photographs it sent were left out"
+    { migration_forms fixture-secret-password; migration_forms fixture-client-secret; } >"$forms"
+    # The search finds what it is meant to find: each value alone at the end of a copy of the dump.
+    for planted in fixture-secret-password "$(printf fixture-secret-password | base64)" "$(printf fixture-client-secret | base64)" \
+        "$(printf source-user:fixture-secret-password | base64 | tr -d =)" "$(printf 'u:fixture-secret-password' | base64)" \
+        "$(printf 'me:fixture-secret-password;' | base64)" "$(printf fixture-secret-password | od -An -v -tx1 | tr -d ' \n' | tr a-f A-F)"; do
+        { cat "$dump"; printf '%s\n' "$planted"; } >"$dump.planted"
+        grep -qiF -f "$forms" "$dump.planted" || { echo "the search misses ${planted:0:12}..." >&2; exit 1; }
+    done
+    if grep -qiF -f "$forms" "$dump" "$log"; then echo "Contacts' log or database holds a credential of the source." >&2; exit 1; fi
+    if grep -qF 'iVBORw0KGgoAAAANSUhEUg' "$dump"; then echo 'a direct import stored a photograph as the source sent it' >&2; exit 1; fi
+    pass "PRD 0055: Contacts' log ($(wc -c <"$log") bytes) and database hold neither the password of the source nor the client secret as text, hex or Base64"
+    rm "$dump" "$dump.planted" "$forms"
 }
 # Whether the running Contacts workload can open the source, or PORT at its address, from its own network namespace.
 migration_reaches() {

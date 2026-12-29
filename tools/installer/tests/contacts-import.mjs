@@ -65,6 +65,8 @@ try {
     assert.deepEqual(found.map(({name, profile, groups}) => ({name, emails: profile.emails, groups: [...groups].sort()})), [
       {name: 'Import One', emails: [{label: 'home', value: 'one@import.invalid'}], groups: ['Family']},
       {name: 'Import Two', emails: [{label: 'home', value: 'two@import.invalid'}], groups: ['Chess club', 'Family']}])
+    // Direct imports leave photographs out (the migration guide of Contacts).
+    for (const contact of found) assert.ok(!contact.profile.photo, 'a direct import stored a photograph')
   }
 
   const page = await context.newPage()
@@ -181,15 +183,20 @@ try {
     for (const id of [book, earlier]) assert.ok([403, 404].includes((await memberSend('GET', `/contacts?book=${id}`)).status()))
     pass('a second member can neither use nor close the connection, and sees neither private address book')
 
-    await behave('broken')
-    assert.deepEqual(await ask(send, read), [502, 'IMPORT_SOURCE_FAILED'])
-    assert.deepEqual(await names(), [])
     await behave('partial')
     const part = await ask(send, read)
     assert.deepEqual([part.contacts?.length, part.skipped], [1, ['two.vcf']], JSON.stringify(part))
     assert.equal(await bringIn(part), 1)
     assert.deepEqual(await names(), ['Import One'])
-    pass('a page that breaks off imports nothing, and a card the source left out is named')
+    // The answer to a page that breaks off carries no contact, so there is nothing to import, and the book stays as it is.
+    await behave('broken')
+    const broken = await send('POST', '/import-source', read)
+    const rest = await broken.json()
+    assert.deepEqual([broken.status(), rest.code, rest.contacts], [502, 'IMPORT_SOURCE_FAILED', undefined])
+    const nothing = await send('POST', `/import?format=vcard&book=${book}`, {text: '', skip_duplicates: true})
+    assert.ok(nothing.status() >= 400 && nothing.status() < 500, `an import without a contact answered ${nothing.status()}`)
+    assert.deepEqual(await names(), ['Import One'])
+    pass('a card the source left out is named, and a page that breaks off brings nothing to import')
 
     await behave('withdrawn')
     assert.deepEqual(await ask(send, read), [409, 'IMPORT_SOURCE_REFUSED'])
