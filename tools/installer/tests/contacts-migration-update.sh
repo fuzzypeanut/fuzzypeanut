@@ -176,7 +176,8 @@ migration_secrets() {
     # shellcheck disable=SC2016 # expanded in the database container
     migration_database 'pg_dump -d "$database"' >"$dump"
     grep -q 'one@import.invalid' "$dump" && grep -q 'dav.example.test:9456' "$dump" || { echo 'the dump is not that of Contacts' >&2; exit 1; }
-    [[ -s "$log" ]] || { echo 'Contacts wrote no log to search' >&2; exit 1; }
+    # Contacts writes a line only for a configuration it cannot use, so an empty log is what to expect.
+    [[ -e "$log" ]] || { echo 'the log of Contacts was not read' >&2; exit 1; }
     basic=$(printf 'source-user:fixture-secret-password' | base64)
     hex=$(printf 'fixture-secret-password' | od -An -v -tx1 | tr -d ' \n')
     if grep -qiF -e fixture-secret-password -e "$basic" -e "$hex" -e fixture-client-secret "$dump" "$log"; then
@@ -184,7 +185,7 @@ migration_secrets() {
     fi
     if grep -qF 'iVBORw0KGgoAAAANSUhEUg' "$dump"; then echo 'a direct import stored a photograph' >&2; exit 1; fi
     rm "$dump"
-    pass "PRD 0055: neither Contacts' log nor its database holds the password of the source, and the photographs it sent were left out"
+    pass "PRD 0055: neither Contacts' log ($(wc -c <"$log") bytes) nor its database holds the password of the source, and the photographs it sent were left out"
 }
 # Whether the running Contacts workload can open the source, or PORT at its address, from its own network namespace.
 migration_reaches() {
