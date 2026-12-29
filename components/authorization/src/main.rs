@@ -1,5 +1,6 @@
 mod appearance;
 mod admin;
+mod connections;
 mod group_membership;
 mod policy;
 mod settings;
@@ -250,7 +251,7 @@ async fn main() -> Result<()> {
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+            connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
     }

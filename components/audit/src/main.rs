@@ -1,3 +1,4 @@
+mod connections;
 mod ledger;
 mod diagnosis;
 mod retention;
@@ -360,7 +361,7 @@ async fn main() -> Result<()> {
                 .with_state(Arc::new(App { db, trust, capacity: tokio::sync::Semaphore::new(64),
                     exports: Arc::new(tokio::sync::Semaphore::new(EXPORTS)) }));
             let addr: SocketAddr = env::var("FP_AUDIT_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+            connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-audit [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|checkpoint ORG|verify ORG ANCHOR|sign-checkpoint ORG PRIVATE_KEY|advance-checkpoint ORG PRIVATE_KEY PREVIOUS PUBLIC_KEY|verify-signed ORG ANCHOR PUBLIC_KEY|sign-retention ORG TARGET CHECKPOINT PUBLIC_KEY PRIVATE_KEY OUTPUT PREVIOUS|apply-retention EVIDENCE PUBLIC_KEY DIRECTORY PREVIOUS CONFIRMATION|verify-retained EVIDENCE PUBLIC_KEY|sign-retained-checkpoint EVIDENCE PUBLIC_KEY PRIVATE_KEY|archive ORG CHECKPOINT PUBLIC_KEY PREVIOUS OPERATION OUTPUT]"),
     }

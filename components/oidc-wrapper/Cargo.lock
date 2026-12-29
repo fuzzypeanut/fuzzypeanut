@@ -615,6 +615,7 @@ dependencies = [
  "axum-server",
  "base64 0.22.1",
  "chrono",
+ "hyper-util",
  "jsonwebtoken",
  "openidconnect",
  "reqwest",

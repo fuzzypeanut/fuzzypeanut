@@ -437,7 +437,7 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/catalog/install", post(crate::catalog_admin::install_package)
             .layer(DefaultBodyLimit::max(80 * 1024)))
         .layer(DefaultBodyLimit::max(4096)).with_state(db);
-    axum_server::bind_rustls(listen, tls).serve(app.into_make_service()).await.map_err(|_| "LISTENER_UNAVAILABLE")
+    crate::connections::bind(listen, tls).serve(app.into_make_service()).await.map_err(|_| "LISTENER_UNAVAILABLE")
 }
 
 pub async fn manage(db: &PgPool, args: &[&str]) -> Result<Value, &'static str> {
