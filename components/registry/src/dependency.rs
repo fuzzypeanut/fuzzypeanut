@@ -74,7 +74,22 @@ pub fn retirement_order<'a>(manifests: impl IntoIterator<Item = &'a Value>, chan
     order(&affected)
 }
 
+/// Whether REQUIRED, the package to install and those that it is bound to, can run among MANIFESTS, the installed ones.
+/// Another application may lack its required provider, which an administrator disabled: it stays enabled without
+/// serving (PRD 0043) and does not stop this installation. A provider that is there in a wrong version is refused for
+/// every consumer, because the installation could otherwise break one that serves.
+pub fn installable<'a>(manifests: impl IntoIterator<Item = &'a Value>, required: &[&str]) -> Result<(), &'static str> {
+    resolve_for(manifests, Some(required)).map(drop)
+}
+
+/// The order of a complete set of packages. Each must find everything that it requires.
 pub fn resolve(manifests: &[Value]) -> Result<Resolution<'_>, &'static str> {
+    resolve_for(manifests, None)
+}
+
+fn resolve_for<'a>(manifests: impl IntoIterator<Item = &'a Value>, required: Option<&[&str]>)
+    -> Result<Resolution<'a>, &'static str>
+{
     let mut packages = BTreeMap::new();
     for manifest in manifests {
         let id = manifest["id"].as_str().ok_or("INVALID_MANIFEST")?;
@@ -84,6 +99,17 @@ pub fn resolve(manifests: &[Value]) -> Result<Resolution<'_>, &'static str> {
             return Err("DUPLICATE_ID");
         }
     }
+    // The packages that must find everything they require: REQUIRED with their providers, or all.
+    let needed = required.map(|required| {
+        let (mut needed, mut pending) = (BTreeSet::new(), required.to_vec());
+        while let Some(id) = pending.pop() {
+            if !needed.insert(id) { continue; }
+            let Some((manifest, _)) = packages.get(id) else { continue };
+            pending.extend(items(&manifest["dependencies"]).filter(|dependency| dependency["optional"] == false)
+                .filter_map(|dependency| dependency["id"].as_str()));
+        }
+        needed
+    });
     let mut graph: Graph<'_> = packages.keys().copied().map(|id| (id, BTreeSet::new())).collect();
     let mut candidates = BTreeSet::new();
     let mut unavailable: BTreeMap<_, Vec<_>> = BTreeMap::new();
@@ -95,6 +121,8 @@ pub fn resolve(manifests: &[Value]) -> Result<Resolution<'_>, &'static str> {
             let compatible = packages.get(target).map(|(_, version)| version::matches(range, version))
                 .transpose()?.unwrap_or(false);
             match (optional, compatible) {
+                (false, false) if !packages.contains_key(target)
+                    && needed.as_ref().is_some_and(|needed| !needed.contains(id)) => {}
                 (false, false) => return Err("DEPENDENCY_MISSING"),
                 (false, true) => { graph.get_mut(id).ok_or("REFERENCE_UNKNOWN")?.insert(target); }
                 (true, false) => unavailable.entry(id).or_default().push(target),
@@ -118,7 +146,7 @@ pub fn resolve(manifests: &[Value]) -> Result<Resolution<'_>, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve, retirement_order};
+    use super::{installable, resolve, retirement_order};
     use serde_json::{Value, json};
 
     fn package(id: &str, version: &str, dependencies: Value) -> Value {
@@ -163,6 +191,32 @@ mod tests {
         let calendar = package("org.fuzzypeanut.calendar", "1.0.0-dev.15",
             json!([{"id":"org.fuzzypeanut.contacts","range":">=1.0.0-dev.1 <2.0.0","optional":false}]));
         assert_eq!(resolve(&[calendar, future]).err(), Some("DEPENDENCY_MISSING"));
+    }
+
+    /// PRD 0095 R-20: Calendar stays enabled, without serving, while the Contacts that it requires is disabled.
+    #[test]
+    fn an_absent_requirement_of_another_application_does_not_stop_an_installation() {
+        let needs = |id, provider| package(id, "1.0.0", json!([{"id":provider,"range":">=1.0.0 <2.0.0","optional":false}]));
+        let (calendar, files) = (needs("calendar", "contacts"), package("files", "1.0.0", json!([])));
+        let contacts = |version| package("contacts", version, json!([]));
+        assert!(installable([&calendar, &files], &["files"]).is_ok());
+        assert_eq!(resolve(&[calendar.clone(), files.clone()]).err(), Some("DEPENDENCY_MISSING"), "a whole suite stays complete");
+        // Two applications can lack one each; their providers are enabled one after the other.
+        let mail = needs("mail", "directory");
+        assert!(installable([&calendar, &mail, &contacts("1.0.0")], &["contacts"]).is_ok());
+        // The installed package needs its own requirements, also those of the packages that it requires or is bound to.
+        assert_eq!(installable([&calendar, &files], &["calendar"]), Err("DEPENDENCY_MISSING"));
+        let tasks = needs("tasks", "calendar");
+        assert_eq!(installable([&calendar, &tasks], &["tasks"]), Err("DEPENDENCY_MISSING"));
+        assert!(installable([&calendar, &tasks, &files], &["files"]).is_ok());
+        assert_eq!(installable([&calendar, &files], &["files", "calendar"]), Err("DEPENDENCY_MISSING"));
+        assert!(installable([&calendar, &tasks, &contacts("1.0.0")], &["tasks"]).is_ok());
+        // A provider that is there in a wrong version is refused for everyone: an update could break a running consumer.
+        assert_eq!(installable([&calendar, &contacts("2.0.0")], &["contacts"]), Err("DEPENDENCY_MISSING"));
+        assert_eq!(installable([&calendar, &contacts("2.0.0"), &files], &["files"]), Err("DEPENDENCY_MISSING"));
+        // A cycle is refused, also beside an application that lacks its requirement.
+        let cycle = needs("contacts", "calendar");
+        assert_eq!(installable([&calendar, &cycle, &mail], &["contacts"]), Err("DEPENDENCY_CYCLE"));
     }
 
     /// PRD 0095 A-2: after stable 1.0.0, Calendar's range must name the next development base of Contacts.

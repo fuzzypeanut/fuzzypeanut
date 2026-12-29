@@ -1469,6 +1469,7 @@ refuse_inputs() {
 replace_applications() {
     local plan=$1 plugin app previous original request fence generation attempt retirement outcome checked
     local errors input accepted unapproved=
+    local -a order=()
     local -A staged=() approved=() off=()
     local -a retiring=() disabled=() held=() selected=() needed=()
     generation=$(jq -er '.generation' <<<"$plan")
@@ -1521,6 +1522,16 @@ replace_applications() {
         [[ -n "${approved[$app]:-}" ]] || unapproved=1
     done
     [[ -z "$unapproved" ]] || refuse_inputs "${needed[@]}"
+    # All packages together, in the order of their installation: an application that this update does not change may lack
+    # its own requirement, or require an earlier version of another.
+    for app in "${apps[@]}"; do
+        plugin="org.fuzzypeanut.$app"
+        [[ -n "${approved[$app]:-}" ]] || continue
+        if [[ -n "${off[$plugin]:-}" ]]; then order+=("$plugin="); else order+=("$plugin=${staged[$app]}"); fi
+    done
+    (( ${#order[@]} == 0 )) ||
+        registry check-replacement-requirements "$FP_ORGANIZATION" "$(architecture)" "$generation" "${order[@]}" >/dev/null ||
+        fail 'An application of this release requires another one that does not run, or not in a suitable version. Enable that one, or disable the applications that require it, then run update again. No applications have been retired.'
     for app in "${retiring[@]}" "${disabled[@]}"; do
         operator_inputs "$app"
         prepare_image "$app"
