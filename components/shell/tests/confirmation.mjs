@@ -119,7 +119,7 @@ for (const failure of [network(), new ApiError(500), new ApiError(503), new DOME
     const page = start([100, 'yes'], ...Array(20).fill([50, failure]))
     await pass(20_000)
     assert.equal(page.lost(), confirmedFor)
-    assert.deepEqual(page.asked, [0, 2000, 2550, 4250], 'soon after the failure, and once more shortly before the end')
+    assert.deepEqual(page.asked, [0, 2000, 3400, 4150], 'twice more before the end')
     assert.equal(page.most(), 1)
   })
 }
@@ -134,7 +134,7 @@ test('pages whose questions failed at the same moment do not ask again together'
     asked.push(page.asked.slice(2))
     assert.equal(page.lost(), confirmedFor, 'the end stays the same')
   }
-  assert.deepEqual(asked, [[2550, 4250], [2750, 4150], [4002.5]], 'one that would come shortly before the last is left out')
+  assert.deepEqual(asked, [[3400, 4150], [3340, 4090], [3251.5, 4001.5]])
 })
 
 test('a server that stays full does not postpone the end', async () => {
@@ -151,20 +151,20 @@ test('a pause that is not a time does not keep the timer busy', async () => {
     timers.clear()
     const page = start([100, 'yes'], ...Array(20).fill([50, full(seconds)]))
     await pass(20_000)
-    assert.deepEqual(page.asked, [0, 2000, 2550, 4250], String(seconds))
+    assert.deepEqual(page.asked, [0, 2000, 3400, 4150], String(seconds))
     assert.equal(page.lost(), confirmedFor)
   }
 })
 
-test('a last question goes out also when a full server has another one open', async () => {
+test('a late question goes out also when a full server has another one open', async () => {
   const page = start([100, 'yes'], [1500, full(1)], [], [100, 'yes'])
   await pass(4400)
-  assert.deepEqual(page.asked, [0, 2000, 3000, 4250])
+  assert.deepEqual(page.asked, [0, 2000, 3000, 3500])
   assert.equal(page.lost(), undefined)
 })
 
-test('an outage of two seconds loses no page, whenever it begins and however it shows', async () => {
-  for (const seconds of [undefined, 1]) for (const delay of [20, 300, 2000]) for (const chance of [0, 0.5, 0.99])
+test('a short outage loses no page, whenever it begins, however it shows, and also with slow answers after it', async () => {
+  for (const [outage, after] of [[2000, 100], [1000, 900]]) for (const seconds of [undefined, 1]) for (const delay of [20, 300, 2000]) for (const chance of [0, 0.5, 0.99])
     for (let begin = 4000; begin < 6200; begin += 100) {
       now = 0
       random = chance
@@ -173,15 +173,16 @@ test('an outage of two seconds loses no page, whenever it begins and however it 
       const question = new Confirmation({
         now: () => now, interval: () => 2000, random: () => random, judge: value => value, yes: () => {}, putAway: () => () => {},
         ask: () => {
-          const down = now >= begin && now < begin + 2000
-          return new Promise((resolve, reject) => setTimeout(() => down ? reject(full(seconds)) : resolve('yes'), down ? delay : 100))
+          const down = now >= begin && now < begin + outage
+          const wait = down ? delay : now < begin ? 100 : after
+          return new Promise((resolve, reject) => setTimeout(() => down ? reject(full(seconds)) : resolve('yes'), wait))
         },
         lost: () => { lost = now; question.stop() }
       })
       question.run()
       await pass(begin + 7000)
       question.stop()
-      assert.equal(lost, undefined, `from ${begin}, answers after ${delay} ms, chance ${chance}, Retry-After ${seconds}`)
+      assert.equal(lost, undefined, `${outage} ms from ${begin}, failures after ${delay} ms, answers after it ${after} ms, chance ${chance}, Retry-After ${seconds}`)
     }
 })
 
@@ -197,7 +198,7 @@ test('after a loss the usual pause holds again, also when the page stays', async
   assert.deepEqual(asked, [0, 2000, 3000, confirmedFor + 2000])
 })
 
-test('slow answers do not bring the last question forward', async () => {
+test('slow answers do not lead to more questions', async () => {
   const page = start([100, 'yes'], ...Array(20).fill([2300, 'yes']))
   await pass(9100)
   assert.deepEqual(page.asked, [0, 2000, 3000, 5000, 7000, 9000])
@@ -233,15 +234,15 @@ const full = seconds => new ApiError(503, undefined, undefined, undefined, undef
 test('a full server gets one question at a time', async () => {
   const page = start([100, 'yes'], [100, full(1)])
   await pass(20_000)
-  assert.deepEqual(page.asked, [0, 2000, 4250], 'nothing beside the last question, which hangs')
-  assert.equal(page.most(), 1)
+  assert.deepEqual(page.asked, [0, 2000, 3400, 4150], 'only the late question goes beside the one that hangs')
+  assert.equal(page.most(), 2)
   assert.equal(page.lost(), confirmedFor)
 })
 
-test('a full server is not asked before the time it named, but for the last question before the end', async () => {
+test('a full server is not asked before the time it named, but for the late questions', async () => {
   const page = start([100, 'yes'], [100, full(2)], [100, 'yes'])
   await pass(4400)
-  assert.deepEqual(page.asked, [0, 2000, 4250])
+  assert.deepEqual(page.asked, [0, 2000, 3400])
   assert.equal(page.lost(), undefined)
 })
 
@@ -249,18 +250,18 @@ test('full servers are not asked by all pages at the same moment, and a catalog 
   random = 0.5
   const page = start([100, 'yes'], [100, full(1)])
   await pass(4400)
-  assert.deepEqual(page.asked, [0, 2000, 4125])
+  assert.deepEqual(page.asked, [0, 2000, 3325, 4075])
   page.question.stop()
   now = 0
   const catalog = start([100, 'yes'], [100, {pause: 1}])
   await pass(4400)
-  assert.deepEqual(catalog.asked, [0, 2000, 4125], 'one at a time')
+  assert.deepEqual(catalog.asked, [0, 2000, 3325, 4075])
 })
 
 test('a yes that is still on its way does not shorten the pause of a full server', async () => {
   const page = start([100, 'yes'], [1500, 'yes'], [100, full(3)], [100, 'yes'])
   await pass(6500)
-  assert.deepEqual(page.asked, [0, 2000, 3000, 5500], 'the last question before the end, which is at 6500')
+  assert.deepEqual(page.asked, [0, 2000, 3000, 3400, 6100], 'one late question, and then the pause')
 })
 
 test('a withdrawal is acted on within 5 seconds, whenever it is committed and however slow the answers are', async () => {

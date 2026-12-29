@@ -8,13 +8,13 @@ export const confirmedFor = 4500
 /** A question without an answer gets one more beside it after this time. */
 export const askAgainAfter = 1000
 /**
- * The last question before the deadline goes out this long before it, and up to 250 ms earlier at random. It decides
- * whether a page outlives a short outage, such as a restart of a service. The later it goes out, the longer the outage
- * can be, but its answer must still have time to come: a little more than the last yes took.
+ * Without a newer yes, two late questions go out this long before the deadline, and up to 150 ms earlier at random. They
+ * decide whether a page outlives a short outage, such as a restart of a service. The first leaves time for the slow answers
+ * of a service that has just started. The second helps when the outage lasts longer and the answers are quick.
  */
-export const lastQuestion = (answered: number): number => Math.min(1000, Math.max(250, 100 + answered * 1.2))
-/** A repeated question that would go out this shortly before the last one is left to the last one. */
-const besideLast = 1400
+export const lateQuestions = [1100, 350]
+/** The question after a failure is left to the first late one when it would go out this shortly before it, or later. */
+const besideLate = 1400
 /** The first question of a page, before anything is shown, has this long. */
 export const firstLimit = 1800
 /** Past the deadline by more than this, the page did not run: the computer slept, or the browser held a hidden page. */
@@ -76,14 +76,12 @@ export class Confirmation<T> {
   /** The start of the last question that was answered with yes. */
   #confirmed: number | undefined
   #next: number
-  /** The server refused for want of a place: until it has answered again, only the last question goes out beside another. */
+  /** The server refused for want of a place: until it has answered again, only a late question goes out beside another. */
   #full = false
-  /** Not before this time, as such a server demanded. Only the last question before the deadline does not wait for it. */
+  /** Not before this time, as such a server demanded. Only the late questions do not wait for it. */
   #hold = 0
-  /** When the last question before the deadline is due. */
-  #last = Infinity
-  /** How long the last yes took. */
-  #took = 0
+  /** When the next late question is due, and the one after it. */
+  #late: number[] = []
   /** How many questions failed since the last yes. */
   #failed = 0
   #away: {since: number; back: () => void} | undefined
@@ -111,7 +109,7 @@ export class Confirmation<T> {
     clearTimeout(this.#timer)
     const now = this.#now()
     if (this.#overdue(now)) return
-    if (now >= this.#next && this.#room() || now >= this.#last && this.#room(true)) this.#ask(now)
+    if (now >= this.#next && this.#room() || now >= this.#nextLate() && this.#room(true)) this.#ask(now)
     this.#timer = setTimeout(this.run, Math.max(0, Math.min(tick, this.#due() - now)))
   }
 
@@ -135,7 +133,7 @@ export class Confirmation<T> {
   #hide(now: number): void {
     this.#drop()
     this.#next = now
-    this.#last = this.#lastBefore(now + confirmedFor)
+    this.#late = this.#lateBefore(now + confirmedFor)
     this.#failed = 0
     // Before the page is put away: that moves the focus, and the browser can call `run` in the middle of it.
     const away = {since: now, back: () => {}}
@@ -155,11 +153,13 @@ export class Confirmation<T> {
   #chance(): number { return (this.#rules.random ?? Math.random)() }
 
   /** The deadlines of the pages differ already, so a short spread is enough. */
-  #lastBefore(deadline: number): number { return deadline - lastQuestion(this.#took) - this.#chance() * 250 }
+  #lateBefore(deadline: number): number[] { return lateQuestions.map(before => deadline - before - this.#chance() * 150) }
 
-  /** The last question may go beside another one also when the server is full: without it the page is lost. */
-  #room(last = false): boolean {
-    return this.#open.length < (this.#confirmed === undefined || this.#full && !last ? 1 : 2)
+  #nextLate(): number { return this.#late[0] ?? Infinity }
+
+  /** A late question may go beside another one also when the server is full: without it the page is lost. */
+  #room(late = false): boolean {
+    return this.#open.length < (this.#confirmed === undefined || this.#full && !late ? 1 : 2)
   }
 
   #due(): number {
@@ -168,7 +168,7 @@ export class Confirmation<T> {
     else if (this.#confirmed !== undefined) due.push(this.#confirmed + confirmedFor)
     else if (this.#open.length) due.push(this.#open[0].start + firstLimit)
     if (this.#room()) due.push(this.#next)
-    if (this.#room(true)) due.push(this.#last)
+    if (this.#room(true)) due.push(this.#nextLate())
     return Math.min(...due)
   }
 
@@ -176,7 +176,7 @@ export class Confirmation<T> {
     const question = {start: now, end: new AbortController()}
     this.#open.push(question)
     this.#next = now + askAgainAfter
-    if (now >= this.#last) this.#last = Infinity
+    this.#late = this.#late.filter(at => at > now)
     this.#rules.ask(question.end.signal).then(value => this.#answered(question, {value}), failure => this.#answered(question, {failure}))
   }
 
@@ -200,11 +200,10 @@ export class Confirmation<T> {
       const newest = this.#open.at(-1)?.start ?? question.start
       this.#full = false
       this.#failed = 0
-      this.#took = now - question.start
       const usual = Math.max(now + (this.#open.length ? 0 : askAgainAfter), newest + this.#rules.interval())
       this.#next = Math.max(this.#hold, usual)
       // Slow answers must not lead to more questions.
-      this.#last = Math.max(this.#lastBefore(question.start + confirmedFor), usual)
+      this.#late = this.#lateBefore(question.start + confirmedFor).filter(at => at >= usual)
       this.#rules.yes(result.value)
       this.#return()
     } else {
@@ -221,7 +220,7 @@ export class Confirmation<T> {
       }
       next = Math.max(next, this.#hold)
       if (this.#open.length) next = Math.max(next, this.#next)
-      this.#next = next > this.#last - besideLast ? Infinity : next
+      this.#next = next > this.#nextLate() - besideLate ? Infinity : next
     }
     this.run()
   }
@@ -229,7 +228,7 @@ export class Confirmation<T> {
   #lose(failure: unknown): void {
     this.#drop()
     this.#confirmed = undefined
-    this.#last = Infinity
+    this.#late = []
     this.#failed = 0
     this.#next = this.#now() + this.#rules.interval()
     this.#rules.lost(failure)
