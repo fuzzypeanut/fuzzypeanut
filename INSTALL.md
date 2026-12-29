@@ -476,7 +476,7 @@ To return to the revision before the last update, run `bash tools/installer/suit
 bash tools/installer/suite.sh reissue-certificates
 ```
 
-It takes a few minutes without service. Accounts, sessions and data stay, and it needs no network. It renews the certificates of the platform services, PostgreSQL, the object storage, the Gateways and the applications, all at once, so that one renewal is enough for the next 90 days.
+It takes a few minutes without service, longer on a slow or busy host. An open application disappears from the page meanwhile, because the Shell cannot verify the member's access. Afterwards, members reload the page and go on in the same session. Accounts, sessions and data stay, and the command needs no network. It renews the certificates of the platform services, PostgreSQL, the object storage, the Gateways and the applications, all at once, so that one renewal is enough for the next 90 days.
 
 To renew them without having to think of it, let the host run it every week at a quiet time. With `--if-due`, it changes nothing until a certificate expires within 35 days. For example, in the crontab of the user who installed FuzzyPeanut, with the paths of your installation:
 
