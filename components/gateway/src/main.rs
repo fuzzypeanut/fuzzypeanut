@@ -1161,7 +1161,10 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/finish", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
-        .fallback(proxy).layer(axum::middleware::from_fn(connection::bounded))
+        .fallback(proxy)
+        // Nothing outside of this layer may answer a request itself: it counts the request as begun, and a request that
+        // is not counted looks like a head that never ends.
+        .layer(axum::middleware::from_fn(connection::bounded))
         .layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app);
     let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::default()));
     connection::limit(server.http_builder(), connection::KEPT_TIME);
