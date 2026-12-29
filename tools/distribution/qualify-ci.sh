@@ -240,7 +240,9 @@ case "${1:-}" in
       FP_TEST_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
       FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
       FP_TEST_OIDC_IMAGE=fp-ci-oidc-wrapper:local FP_TEST_AUDIT_IMAGE=fp-ci-audit:local
-    failed=()
+    # The step ends after 35 minutes and usually takes 13. Two groups that run out of time leave room for the others. After those two something
+    # general is wrong: stop, and name the groups that did not run.
+    failed=() skipped=() expired=0
     for modes in 'FP_TEST_APPEARANCE=1' \
         'FP_TEST_OPTIONAL_BINDINGS=1' \
         'FP_TEST_PLUGIN_CONFIGURATION=1' \
@@ -259,11 +261,17 @@ case "${1:-}" in
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1 FP_TEST_PROVIDER_MIGRATION=1' \
         'FP_TEST_ADMIN_K3S=1 FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1' \
         'FP_TEST_ADMIN_K3S=1 FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1 FP_TEST_PROVIDER_MIGRATION=1'; do
-      echo "::group::Browser suite ${modes:-default}"
+      if ((expired == 2)); then skipped+=("$modes"); continue; fi
+      echo "::group::Browser suite $modes"
+      # run-browser.sh limits the browser. This limit also covers the start and the end of the services.
+      status=0
       # shellcheck disable=SC2086 # Each entry is a list of NAME=1 assignments.
-      if ! env $modes bash components/shell/tests/run-browser.sh; then failed+=("${modes:-default}"); fi
+      env $modes timeout -k 60 420 bash components/shell/tests/run-browser.sh || status=$?
       echo '::endgroup::'
+      if ((status)); then failed+=("$modes (status $status)"); fi
+      if ((status == 124 || status == 137)); then expired=$((expired + 1)); fi
     done
+    if ((${#skipped[@]})); then printf 'Not run after two groups ran out of time: %s\n' "${skipped[@]}" >&2; fi
     if ((${#failed[@]})); then printf 'Browser suite failed: %s\n' "${failed[@]}" >&2; exit 1; fi
     ;;
   sources)

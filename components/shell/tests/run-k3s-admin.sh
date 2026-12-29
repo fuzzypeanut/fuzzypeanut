@@ -8,7 +8,7 @@ run_k3s_admin() {
     kube() { docker exec -i "$k3s" kubectl "$@"; }
     # FP_TEST_K3S_SUBNET: an explicit subnet for a host whose Docker address pools are exhausted.
     docker network create ${FP_TEST_K3S_SUBNET:+--subnet "$FP_TEST_K3S_SUBNET"} "$k3s" >/dev/null
-    docker run -d --privileged --name "$k3s" --network "$k3s" "$cluster" server \
+    docker run -d --privileged --restart on-failure:3 --name "$k3s" --network "$k3s" "$cluster" server \
         --disable traefik --disable servicelb --disable metrics-server >/dev/null
     local node=
     for _ in $(seq 1 120); do
@@ -23,6 +23,8 @@ run_k3s_admin() {
         sleep 1
     done
     kube -n kube-system rollout status deployment/coredns --timeout=120s
+    docker update --restart=no "$k3s" >/dev/null # A crash after the start must fail the test.
+    echo "K3s restarts during the start: $(docker inspect --format '{{.RestartCount}}' "$k3s")"
     docker network connect "${project}_postgres" "$k3s"
     kube create namespace fp-shell
     kube label namespace fp-shell pod-security.kubernetes.io/enforce=restricted
