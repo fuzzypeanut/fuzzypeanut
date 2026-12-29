@@ -16,7 +16,7 @@ Build with `docker build -f components/registry/Dockerfile -t fuzzypeanut-regist
 
 ## Durable operator catalog
 
-Provision `fp_registry` with the existing deployment database provisioner. Set `FP_DATABASE_URL_FILE` to the service-owned PostgreSQL operator URL with its trusted CA, and run `fp-registry catalog migrate`. Use the protected operator credential for these commands. The registry runtime role has no table privileges in this slice.
+Provision `fp_registry` with the existing deployment database provisioner. Set `FP_DATABASE_URL_FILE` to the service-owned PostgreSQL operator URL with its trusted CA, and run `fp-registry catalog migrate`. Use the protected operator credential for these commands. The registry runtime role has no table privileges in this slice. `migrate` applies every migration that the database lacks, also one with a lower number than the last applied.
 
 | Command after `fp-registry catalog` | Behavior |
 |---|---|
