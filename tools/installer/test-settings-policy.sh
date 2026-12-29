@@ -53,6 +53,21 @@ audit.write_text(json.dumps(current))
 subprocess.run(["python","/configure.py","audit-writers"],check=True)
 assert "audit:diagnosis" not in json.loads(audit.read_text())["owner-admin"]["scopes"]
 print("PASS",os.environ["FP_TARGET"],"diagnosis trust upgrade preserves scoped and withdrawn authority")
+# Each fp_auth has the public key of its own Gateway, also in an installation from before this file.
+keys = {"fp-auth":"owner-app","admin-auth":"owner-admin"}
+for upgraded in (False,True):
+    if upgraded:
+        for service in keys: Path("/owner",service,"gateway.pub").unlink()
+        subprocess.run(["python","/configure.py","audit-writers"],check=True)
+    for service, gateway in keys.items():
+        installed = Path("/owner",service,"gateway.pub")
+        assert installed.read_bytes() == Path("/owner/operator",f"{gateway}.pub").read_bytes()
+        config = json.loads(Path("/owner",gateway.removeprefix("owner-"),"gateway.json").read_text())
+        private = Path("/owner",gateway.removeprefix("owner-"),Path(config["sessionKey"]["privateKeyFile"]).name)
+        signing = subprocess.check_output(["openssl","pkey","-inform","DER","-in",private,"-pubout"])
+        assert signing == installed.read_bytes(), "the Gateway signs with another key"
+        assert installed.stat().st_gid == 999 and installed.stat().st_mode & 0o040, "fp_auth cannot read the key"
+print("PASS",os.environ["FP_TARGET"],"each credential provider knows the key of its Gateway, also after an update")
 trust = Path("/owner/identity/trust.json")
 server = "identity:administer-server-provider-policy"
 save = {f:json.loads(f.read_text()) for f in [*files,trust]}

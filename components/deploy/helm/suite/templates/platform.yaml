@@ -28,7 +28,8 @@
 {{- $db := dict "FP_DATABASE_URL_FILE" "/run/fp/database-url" }}
 {{- $auth := merge (dict "FP_PROOF_PRIVATE_KEY_FILE" "/run/fp/proof.key" "FP_TOTP_KEY_FILE" "/run/fp/totp-key"
     "FP_IDENTITY_CA_FILE" "/run/fp/ca.crt" "FP_IDENTITY_ORIGIN" "https://identity:8443"
-    "FP_PROOF_ISSUER" "fp.local.provider" "FP_PROVIDER_ID" "fp_auth" "FP_LOCAL_ISSUER" "urn:fp:auth:local") $db }}
+    "FP_PROOF_ISSUER" "fp.local.provider" "FP_PROVIDER_ID" "fp_auth" "FP_LOCAL_ISSUER" "urn:fp:auth:local"
+    "FP_GATEWAY_KEY_FILE" "/run/fp/gateway.pub") $db }}
 {{- /* Account security events and credential changes go to the installation organization's Audit ledger, each
     service signing with its own writer key (configure.py audit-writers), as in the Compose installation. The
     Registry's source and publisher-trust events go to the acting administrator's organization, so it takes no

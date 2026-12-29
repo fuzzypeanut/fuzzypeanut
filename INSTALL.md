@@ -29,6 +29,7 @@ bash tools/installer/suite.sh install
 4. [Trust the development certificate](#4-trust-the-development-certificate)
 5. [Enroll the first administrator](#5-enroll-the-first-administrator)
 6. [The two Shells and remote access](#6-the-two-shells-and-remote-access)
+    - [Clients that share one address](#clients-that-share-one-address)
 7. [Accounts, organizations and permissions](#7-accounts-organizations-and-permissions)
 8. [Storage and Mail](#8-storage-and-mail)
 9. [Start, stop, status and health](#9-start-stop-status-and-health)
@@ -247,6 +248,17 @@ Copy only `development-ca.crt` to the workstation and trust it there. The invita
 
 To serve a trusted private network directly, install with `FP_BIND` set to the server's private address and `FP_APP_HOST`/`FP_ADMIN_HOST` set to names that resolve to it on your network, for example through your router's local DNS. The host names are written into the certificates at install, so choose them before installing. Do not expose the ports to the internet.
 
+### Clients that share one address
+
+FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8 for one account. Successful sign-ins do not count. The client's address is that of the connection to the Shell. FuzzyPeanut 1.0 has no setting for a trusted proxy and does not read `X-Forwarded-For`, so in these cases all clients share one address and its limit:
+
+- **A reverse proxy or load balancer** in front of the Shells. Let the proxy itself limit the requests of each client to `/api/v1/auth/`. Without that, one client can use up the limit, and nobody can sign in through the proxy until the minute ends.
+- **The loopback binding**, also over SSH forwarding, and `suite.sh forward`. These are for a few people who trust each other.
+- **Kubernetes**, when its load balancer replaces the client's address. Whether it does depends on the load balancer, so check yours.
+- **An office or home** behind one IPv4 address. The limit is meant to be wide enough for that.
+
+People who are already signed in are not affected. Neither is a password sign-in on a browser where the member has signed in during the last 90 days: it has a limit of its own.
+
 ## 7. Accounts, organizations and permissions
 
 Use the Administrative Shell:
@@ -460,6 +472,7 @@ If the invitation expires, or the command is interrupted, run it again: it leave
 | `these applications could not be set up` (exit status 75) | `DATABASE_PROVISIONING_FAILED` or `MIGRATION_FAILED`: the controller tries again by itself, and its log has the reason. Uninstall the plugin in the Administrative Shell if it keeps failing. |
 | Browser certificate warning | Confirm `development-ca.crt` is trusted in this browser profile and run `health` for expiry. |
 | Authenticator code rejected | Wait for the next code; each is accepted once across both Shells. Check the machine clock. |
+| Too many attempts at sign-in | Wait a minute. If it comes back without mistyped passwords, see [Clients that share one address](#clients-that-share-one-address). |
 | Invitation rejected | It expires after one hour. Run `renew-enrollment`, or `recover-administrator` for a recovery invitation. |
 | An application is missing from navigation | Run `status`. A stopped workload or an unreconciled restart removes its route until `start`. |
 

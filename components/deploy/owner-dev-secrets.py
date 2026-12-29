@@ -199,6 +199,9 @@ copy("operator/owner-identity.pem","identity/audit.key")
 if not oidc:
     for service in auth_dirs:
         copy("operator/owner-auth.pem",f"{service}/audit.key")
+    # The public key of the Gateway before each, which states the client's address.
+    copy("operator/owner-app.pub","fp-auth/gateway.pub")
+    copy("operator/owner-admin.pub","admin-auth/gateway.pub")
 # The Registry signs source and publisher-trust administration events with its own writer key (PRD 0031).
 copy("operator/owner-registry-audit.pem","registry/audit.key")
 if oidc:

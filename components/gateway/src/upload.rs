@@ -86,7 +86,7 @@ impl Upload {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{PACE, Pace};
     use crate::{*, places::STRANGERS};
     use axum::{Json, body::to_bytes, routing::post};
@@ -170,6 +170,15 @@ mod tests {
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         address
+    }
+
+    /// The Gateway in front of a credential provider.
+    pub(crate) async fn with_provider(router: Router) -> App {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}/", listener.local_addr().unwrap()).parse().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let provider = Peer { origin, client: Client::builder().no_proxy().build().unwrap() };
+        App { local_auth: Some(provider), ..app(Arc::default()).await }
     }
 
     async fn app(world: Arc<World>) -> App {

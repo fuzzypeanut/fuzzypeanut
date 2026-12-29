@@ -591,6 +591,10 @@ def audit_writers():
                 secure(root / service / "audit.key", private.read_bytes())
         secure(root / "audit" / f"{name}.pub", public.read_bytes())
         entries[name] = {"keys": {"default": f"/run/fp/{name}.pub"}, "scopes": ["audit:write"]}
+    # The Gateway before each fp_auth states the client's address, which fp_auth's limit of failed sign-ins needs.
+    for service, gateway in (("fp-auth", "owner-app"), ("admin-auth", "owner-admin")):
+        if (root / service).is_dir() and not (root / service / "gateway.pub").exists():
+            secure(root / service / "gateway.pub", (operator / f"{gateway}.pub").read_bytes())
     # Upgrade the previous Gateway configuration exactly once. Never
     # restore a history permission removed after the upgrade.
     app_path = root / "app" / "gateway.json"

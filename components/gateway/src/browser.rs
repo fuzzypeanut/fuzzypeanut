@@ -1,5 +1,5 @@
 pub(crate) mod settings;
-use crate::upload::Upload;
+use crate::{connection::Refusal, upload::Upload};
 use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
@@ -94,6 +94,13 @@ fn signs_in(path: &str) -> bool {
         | "/api/v1/auth/local/passkeys/begin" | "/api/v1/auth/local/passkeys/finish")
 }
 
+fn known_browser(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';')).filter_map(|value| value.trim().strip_prefix("__Host-fp_browser="));
+    let (Some(value), None) = (values.next(), values.next()) else { return None };
+    (value.len() == 43 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))).then_some(value)
+}
+
 pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     // PRD 0041: without a native provider every native-credential route is absent.
     if app.local_auth.is_none() { return Err(StatusCode::NOT_FOUND); }
@@ -128,6 +135,15 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
         .await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let mut outbound = local.client.post(local.url(parts.uri.path(), None))
         .header(header::ORIGIN, &app.public_origin).header(header::CONTENT_TYPE, "application/json").body(body);
+    // Without it the provider would count the failed attempts of all clients together.
+    if let Some(address) = parts.extensions.get::<Refusal>().and_then(Refusal::address) && let Some(signer) = &app.session_key {
+        outbound = outbound.header("x-fp-client-address", signer.client_address(address)?);
+    }
+    // Tells the provider that the account has signed in on this browser before. It decides nothing but a limit, so a
+    // value that cannot be right is left out and refuses nobody.
+    if let Some(browser) = known_browser(&parts.headers) {
+        outbound = outbound.header(header::COOKIE, format!("__Host-fp_browser={browser}"));
+    }
     if administrator_role {
         let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
         let revision = unique_header(&parts.headers,"if-match").ok_or(StatusCode::PRECONDITION_REQUIRED)?;
@@ -2022,6 +2038,63 @@ mod sign_in_tests {
             assert!(!signs_in(&format!("/api/v1/auth/local/{path}")), "{path}");
         }
         assert!(!signs_in("/api/v1/admin/accounts/administrators"));
+    }
+
+    /// The credential provider limits failed attempts for each client, so it needs the client's address and not that of
+    /// the Gateway. What the client itself says does not count.
+    #[tokio::test]
+    async fn the_credential_provider_learns_the_address_of_the_connection() {
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = received.clone();
+        let provider = axum::Router::new().fallback(move |request: Request| async move {
+            recorded.lock().unwrap().extend(request.headers().get_all("x-fp-client-address").iter()
+                .map(|proof| proof.to_str().unwrap().to_owned()));
+            "{}"
+        });
+        let app = Arc::new(crate::upload::tests::with_provider(provider).await);
+        let gateway = axum::Router::new().fallback(local_auth).with_state(app.clone());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/api/v1/auth/local/login", listener.local_addr().unwrap());
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(crate::connection::Connections::default())
+            .serve(gateway.into_make_service()));
+        let reply = reqwest::Client::builder().no_proxy().build().unwrap().post(url).header("origin", &app.public_origin)
+            .header("x-fp-client-address", "192.0.2.1").header("x-forwarded-for", "192.0.2.1").body("{}").send().await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let received = received.lock().unwrap();
+        let [proof] = received.as_slice() else { panic!("{received:?}") };
+        let part = |number: usize| -> serde_json::Value {
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof.split('.').nth(number).unwrap()).unwrap()).unwrap()
+        };
+        assert_eq!(part(0)["typ"], "fp-client-address+jwt");
+        assert_eq!((&part(1)["aud"], &part(1)["scope"]), (&json!("fp.auth"), &json!("auth:client-address")));
+        assert_eq!(part(1)["address"], "127.0.0.1");
+    }
+
+    /// fp_auth keeps a limit of its own for a browser that an account has signed in on.
+    #[tokio::test]
+    async fn the_credential_provider_recognizes_the_browser() {
+        let token = "b".repeat(43);
+        let set = [format!("__Host-fp_session={}", "s".repeat(43)), format!("__Host-fp_browser={token}")];
+        let answered = set.clone();
+        let provider = axum::Router::new().fallback(move |request: Request| async move {
+            let received: Vec<_> = request.headers().get_all(header::COOKIE).iter().map(|value| value.to_str().unwrap().to_owned()).collect();
+            (axum::response::AppendHeaders(answered.map(|cookie| (header::SET_COOKIE, cookie))), axum::Json(json!(received)))
+        });
+        let app = Arc::new(crate::upload::tests::with_provider(provider).await);
+        for (cookies, expected) in [
+            (format!("other=1; __Host-fp_browser={token}"), vec![format!("__Host-fp_browser={token}")]),
+            // Never a reason to refuse a sign-in.
+            (format!("__Host-fp_browser={token}; __Host-fp_browser={token}"), vec![]),
+            ("__Host-fp_browser=short".into(), vec![]),
+        ] {
+            let request = Request::post("/api/v1/auth/local/login").header("origin", &app.public_origin)
+                .header(header::COOKIE, cookies).body(Body::from("{}")).unwrap();
+            let reply = local_auth(State(app.clone()), request).await.unwrap();
+            assert!(reply.headers().get_all(header::SET_COOKIE).iter().eq(&set));
+            let received: Vec<String> = serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(received, expected);
+        }
     }
 
     #[tokio::test]
