@@ -658,7 +658,8 @@ stop_workload() {
     expected=$(printf '%s' "$FP_ORGANIZATION/$request/$fence" | sha256sum | cut -c1-32)
     actual=$(kubectl -n "$workloads" get deployment "$host" -o jsonpath='{.metadata.labels.fuzzypeanut\.io/execution}' 2>/dev/null || true)
     if [[ "$actual" == "$expected" ]]; then
-        kubectl -n "$workloads" delete deployment "$host" --cascade=foreground --wait=true --timeout=2m >/dev/null
+        kubectl -n "$workloads" delete deployment "$host" --cascade=foreground --wait=true --timeout=2m >/dev/null ||
+            fail "The old Pod of ${1^} has not ended. The change is saved. Run the same command again."
     fi
 }
 
