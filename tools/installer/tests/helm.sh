@@ -393,7 +393,7 @@ data_intact() {
 source tools/installer/tests/contacts-migration-update.sh
 contacts_migration_update "$suite"
 
-bash "$suite" backup "$work/backup"
+expired_backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the Helm installation backed up to a 0700 directory of 0600 files'
@@ -453,6 +453,7 @@ grep -q 'Kept namespace fp-workloads' "$work/remove.out"
 pass 'remove --delete-data deleted the release, its volumes, its objects and its own namespace, and kept fp-workloads with the foreign Deployment and Service'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
+renewed_by_restore
 workloads_running 'after restore'
 forward
 bash "$suite" health
