@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
+// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | open_document | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
 //   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
@@ -30,6 +30,8 @@
 //   external  after suite.sh files-external-storage, an external folder on the approved destination stores and reads
 //           back a file (PRD 0048)
 //   seed    synthetic records in all seven applications, recorded for later phases
+//   open_document  opens the seeded document, creates /state/document-open, types while the suite is away (after
+//           /state/document-away) and again after /state/document-back, and finds all of it saved
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
 //           re-enrolls with the recovery invitation in a browser holding nothing, and the same account remains
@@ -2094,6 +2096,33 @@ try {
       file: file.id, digest: file.digest, calendar, office, template,
       more: {earlier: first.digest, trashed: trashed.id, trashedDigest: trashed.digest, book, portrait, photo, event}}), {mode: 0o600})
     pass('created synthetic records in all seven applications, including a 64 KiB file with two revisions in object storage, a file in the trash, a photo, a changed recurring event and shares with the members')
+  } else if (phase === 'open_document') {
+    const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
+    await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/org.fuzzypeanut.documents`)
+    await tab.getByRole('searchbox').fill(seed.name)
+    await tab.getByRole('link', {name: new RegExp(seed.name)}).first().click()
+    const editor = tab.locator('.fp-editor').first()
+    const saved = () => tab.getByRole('status').filter({hasText: /^\s*Saved/}).first().waitFor({timeout: 180000})
+    const words = ['before', 'during', 'after'].map(when => `${when} ${randomUUID().slice(0, 8)}`)
+    const type = async text => { await editor.click(); await tab.keyboard.press('Control+End'); await tab.keyboard.type(text + '. ') }
+    const file = async name => {
+      for (const deadline = Date.now() + 1800000; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 500))) {
+        if (await readFile('/state/' + name).then(() => true, () => false)) return
+      }
+      throw new Error(name + ' did not come')
+    }
+    await type(words[0])
+    await saved()
+    await writeFile('/state/document-open', '')
+    await file('document-away')
+    await type(words[1])
+    await file('document-back')
+    await type(words[2])
+    await saved()
+    const again = await context.newPage()
+    await again.goto(tab.url())
+    for (const text of words) await again.locator('.fp-editor').first().getByText(text).waitFor({timeout: 60000})
+    pass('a document that stayed open over the renewal kept what was typed before, during and after it, in the same session')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
     const contact = await api('GET', 'org.fuzzypeanut.contacts', `/contacts?id=${seed.contact}`)

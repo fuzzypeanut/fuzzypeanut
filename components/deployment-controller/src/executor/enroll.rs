@@ -414,6 +414,7 @@ impl Enrollment {
     pub(crate) async fn compose(
         &self,
         root: &Path,
+        owner: &str,
         identity: &str,
         name: &str,
         organization: &str,
@@ -458,7 +459,7 @@ impl Enrollment {
             .files
             .iter()
             .map(|(n, b)| (*n, b.as_slice()))
-            .chain([(MARKER, &b""[..])])
+            .chain([(MARKER, owner.as_bytes())])
         {
             let mut output = fs::OpenOptions::new()
                 .create_new(true)
@@ -507,6 +508,37 @@ impl Enrollment {
         self.withdraw(organization, identity).await?;
         fs::remove_dir_all(&bundle_dir).map_err(|_| "ENROLLMENT_STORAGE")
     }
+
+    /// Retires the bundles of an execution that has ended and whose containers were gone before their removal, so that
+    /// no label named them.
+    pub(crate) async fn retire_left(&self, root: &Path, owner: &str, organization: &str) -> Result<()> {
+        for identity in bundles_of(root, owner)? {
+            self.retire_compose(root, &identity, organization).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The workload identities whose bundle this controller wrote for the execution `owner`. The marker of an earlier
+/// controller is empty and names none.
+fn bundles_of(root: &Path, owner: &str) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries.map_err(|_| "ENROLLMENT_STORAGE")?,
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| "ENROLLMENT_STORAGE")?;
+        let Ok(identity) = entry.file_name().into_string() else { continue };
+        let marker = entry.path().join(MARKER);
+        if crate::executor::workload_identity(&identity)
+            && fs::symlink_metadata(&marker).is_ok_and(|marker| marker.is_file() && marker.len() == owner.len() as u64)
+            && fs::read(&marker).map_err(|_| "ENROLLMENT_STORAGE")? == owner.as_bytes()
+        {
+            found.push(identity);
+        }
+    }
+    Ok(found)
 }
 
 impl Adapter {
@@ -1086,6 +1118,21 @@ mod tests {
         assert!(compose_bundle_present(&bundle).unwrap());
         fs::write(root.join("file"), b"").unwrap();
         assert!(compose_bundle_present(&root.join("file")).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_marker_names_the_execution_that_a_bundle_belongs_to() {
+        let root = std::env::temp_dir().join(format!("fp-enroll-{}", random_id().unwrap()));
+        assert_eq!(bundles_of(&root, "owner"), Ok(vec![]));
+        let identity = |digit: &str| format!("fp.workload.{}", digit.repeat(64));
+        for (name, marker) in [(identity("a"), Some("owner")), (identity("b"), Some("other")), (identity("c"), Some("")),
+            (identity("d"), None), ("operator".into(), Some("owner"))]
+        {
+            fs::create_dir_all(root.join(&name)).unwrap();
+            if let Some(marker) = marker { fs::write(root.join(&name).join(MARKER), marker).unwrap(); }
+        }
+        assert_eq!(bundles_of(&root, "owner"), Ok(vec![identity("a")]));
         fs::remove_dir_all(&root).unwrap();
     }
 
