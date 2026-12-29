@@ -85,8 +85,9 @@ async fn establish_session(db: &PgPool, claims: Claims) -> Result<Establishment>
     }
     let expiry = DateTime::from_timestamp(claims.exp, 0).context("invalid proof expiry")?;
     let mut tx = db.begin().await?;
+    // The database's clock decides too: a replica whose clock is behind must not accept a proof whose row is gone.
     let inserted = sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at)
-        VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
+        SELECT $1,$2,$3 WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING")
         .bind(&claims.iss).bind(&claims.jti).bind(expiry).execute(&mut *tx).await?;
     if Utc::now() >= expiry {
         return Ok(Establishment::Expired);

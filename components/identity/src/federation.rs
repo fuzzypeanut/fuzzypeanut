@@ -40,8 +40,8 @@ pub async fn accept_invitation(State(app): State<Arc<App>>, headers: HeaderMap) 
     if !identifier(provider) || !bounded(issuer, 512) || !bounded(&claims.sub, 255) { return invalid(); }
     let accepted = async {
         let mut tx = app.db.begin().await?;
-        let fresh_proof = sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at) VALUES ($1,$2,$3)
-            ON CONFLICT DO NOTHING").bind(&claims.iss).bind(&claims.jti).bind(expiry).execute(&mut *tx).await?;
+        let fresh_proof = sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at)
+            SELECT $1,$2,$3 WHERE clock_timestamp() < $3 ON CONFLICT DO NOTHING").bind(&claims.iss).bind(&claims.jti).bind(expiry).execute(&mut *tx).await?;
         if fresh_proof.rows_affected() == 0 { return Ok::<_, sqlx::Error>(None); }
         let account: Option<Uuid> = sqlx::query_scalar("SELECT accept_federated_invitation($1,$2,$3,$4,$5,$6)")
             .bind(&token).bind(provider).bind(issuer).bind(&claims.iss).bind(&claims.sub).bind(expiry)
