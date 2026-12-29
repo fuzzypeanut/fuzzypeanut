@@ -5,11 +5,16 @@ import {ApiError} from '../../sdk-typescript/src/transport.ts'
  * was committed later shows within this time. It leaves half a second of the five that docs/security.md promises.
  */
 export const confirmedFor = 4500
-/**
- * A question without an answer gets one more beside it after this time. One that failed is repeated after it, and up to
- * half a second later at random.
- */
+/** A question without an answer gets one more beside it after this time. */
 export const askAgainAfter = 1000
+/**
+ * The last question before the deadline goes out this long before it, and up to 250 ms earlier at random. It decides
+ * whether a page outlives a short outage, such as a restart of a service. The later it goes out, the longer the outage
+ * can be, but its answer must still have time to come: a little more than the last yes took.
+ */
+export const lastQuestion = (answered: number): number => Math.min(1000, Math.max(250, 100 + answered * 1.2))
+/** A repeated question that would go out this shortly before the last one is left to the last one. */
+const besideLast = 1400
 /** The first question of a page, before anything is shown, has this long. */
 export const firstLimit = 1800
 /** Past the deadline by more than this, the page did not run: the computer slept, or the browser held a hidden page. */
@@ -71,10 +76,16 @@ export class Confirmation<T> {
   /** The start of the last question that was answered with yes. */
   #confirmed: number | undefined
   #next: number
-  /** The server refused for want of a place: until it has answered again, no question goes out beside another. */
+  /** The server refused for want of a place: until it has answered again, only the last question goes out beside another. */
   #full = false
-  /** Not before this time, as such a server demanded. */
+  /** Not before this time, as such a server demanded. Only the last question before the deadline does not wait for it. */
   #hold = 0
+  /** When the last question before the deadline is due. */
+  #last = Infinity
+  /** How long the last yes took. */
+  #took = 0
+  /** How many questions failed since the last yes. */
+  #failed = 0
   #away: {since: number; back: () => void} | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
   #stopped = false
@@ -100,7 +111,7 @@ export class Confirmation<T> {
     clearTimeout(this.#timer)
     const now = this.#now()
     if (this.#overdue(now)) return
-    if (now >= this.#next && this.#room()) this.#ask(now)
+    if (now >= this.#next && this.#room() || now >= this.#last && this.#room(true)) this.#ask(now)
     this.#timer = setTimeout(this.run, Math.max(0, Math.min(tick, this.#due() - now)))
   }
 
@@ -124,6 +135,8 @@ export class Confirmation<T> {
   #hide(now: number): void {
     this.#drop()
     this.#next = now
+    this.#last = this.#lastBefore(now + confirmedFor)
+    this.#failed = 0
     // Before the page is put away: that moves the focus, and the browser can call `run` in the middle of it.
     const away = {since: now, back: () => {}}
     this.#away = away
@@ -141,7 +154,13 @@ export class Confirmation<T> {
 
   #chance(): number { return (this.#rules.random ?? Math.random)() }
 
-  #room(): boolean { return this.#open.length < (this.#confirmed === undefined || this.#full ? 1 : 2) }
+  /** The deadlines of the pages differ already, so a short spread is enough. */
+  #lastBefore(deadline: number): number { return deadline - lastQuestion(this.#took) - this.#chance() * 250 }
+
+  /** The last question may go beside another one also when the server is full: without it the page is lost. */
+  #room(last = false): boolean {
+    return this.#open.length < (this.#confirmed === undefined || this.#full && !last ? 1 : 2)
+  }
 
   #due(): number {
     const due = [Infinity]
@@ -149,6 +168,7 @@ export class Confirmation<T> {
     else if (this.#confirmed !== undefined) due.push(this.#confirmed + confirmedFor)
     else if (this.#open.length) due.push(this.#open[0].start + firstLimit)
     if (this.#room()) due.push(this.#next)
+    if (this.#room(true)) due.push(this.#last)
     return Math.min(...due)
   }
 
@@ -156,6 +176,7 @@ export class Confirmation<T> {
     const question = {start: now, end: new AbortController()}
     this.#open.push(question)
     this.#next = now + askAgainAfter
+    if (now >= this.#last) this.#last = Infinity
     this.#rules.ask(question.end.signal).then(value => this.#answered(question, {value}), failure => this.#answered(question, {failure}))
   }
 
@@ -178,20 +199,29 @@ export class Confirmation<T> {
       this.#open = this.#open.filter(other => other.start > question.start)
       const newest = this.#open.at(-1)?.start ?? question.start
       this.#full = false
-      this.#next = Math.max(this.#hold, now + (this.#open.length ? 0 : askAgainAfter), newest + this.#rules.interval())
+      this.#failed = 0
+      this.#took = now - question.start
+      const usual = Math.max(now + (this.#open.length ? 0 : askAgainAfter), newest + this.#rules.interval())
+      this.#next = Math.max(this.#hold, usual)
+      // Slow answers must not lead to more questions.
+      this.#last = Math.max(this.#lastBefore(question.start + confirmedFor), usual)
       this.#rules.yes(result.value)
       this.#return()
     } else {
       this.#open = this.#open.filter(other => other !== question)
       const pause = 'value' in result ? this.#rules.pause?.(result.value)
         : result.failure instanceof ApiError ? result.failure.retryAfter : undefined
-      if (pause !== undefined) {
+      // Soon at first, for a failure that is over at once, then later. At random, so that pages whose questions failed
+      // together, for example when a service stopped, do not ask again together.
+      let next = now + (++this.#failed + this.#chance()) * 500
+      // Whatever a server sent: something that is not a number would keep the timer spinning.
+      if (typeof pause === 'number' && pause >= 0 && Number.isFinite(pause)) {
         this.#full = true
-        // Not all pages at the same moment.
         this.#hold = now + (pause + this.#chance() / 2) * 1000
       }
-      // Pages whose questions failed together, for example when a service stopped, must not ask again together.
-      this.#next = Math.max(this.#next, this.#hold, now + askAgainAfter + this.#chance() * 500)
+      next = Math.max(next, this.#hold)
+      if (this.#open.length) next = Math.max(next, this.#next)
+      this.#next = next > this.#last - besideLast ? Infinity : next
     }
     this.run()
   }
@@ -199,6 +229,8 @@ export class Confirmation<T> {
   #lose(failure: unknown): void {
     this.#drop()
     this.#confirmed = undefined
+    this.#last = Infinity
+    this.#failed = 0
     this.#next = this.#now() + this.#rules.interval()
     this.#rules.lost(failure)
     this.#return()

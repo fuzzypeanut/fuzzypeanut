@@ -177,8 +177,9 @@ exist.
 When the gateway or Identity has no free place for the catalog or for the list of
 organizations, the `503` carries `Retry-After: 1`. So does a catalog for which the
 Registry answered `503`, whatever its reason was. The Shell then waits that long, and
-up to half a second more at random, and has only one question open. This never
-extends the 4.5 seconds after which it closes an application that is not confirmed.
+up to half a second more at random, and has only one question open. One last
+question shortly before the end does not wait. This never extends the 4.5 seconds
+after which the Shell closes an application that is not confirmed.
 A `503` for another reason, also when the Registry gives no answer, has no such header.
 A catalog that lacks an open application for this reason says `retryAfter: 1` next to
 `unchecked`.
