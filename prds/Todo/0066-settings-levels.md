@@ -1,6 +1,6 @@
 # PRD 0066 — Server, organization and personal settings
 
-Status: **Implemented. The refusal of S-2 waits for its first hosted installation, and Mail lacks two tests, for S-5 and S-6 (2026-12-29).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
+Status: **Implemented. The refusal of S-2 waits for its first hosted installation, and the last two tests, for S-5 and S-6, wait for the merge of [Mail pull request 110](https://github.com/fuzzypeanut/mail/pull/110) (2026-12-29).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
 
 ## Decision
 
@@ -125,7 +125,7 @@ State on 2026-12-29, with the applications at the commits that [compat/suite.jso
 
 **Met:** S-1, S-3, S-4, S-7, S-8 and S-10 to S-15. **Met as proposed:** S-9, which waits for the owner's confirmation ([owner checklist](../../docs/owner-checklist.md#open-questions)).
 
-**Open:** S-2 until the seven pinned applications have been installed with the refusal in hosted CI. S-5 and S-6 until Mail has the two tests that the table names.
+**Open:** S-2 until the seven pinned applications have been installed with the refusal in hosted CI. S-5 and S-6 until [Mail pull request 110](https://github.com/fuzzypeanut/mail/pull/110) is merged; its two tests passed locally on 2026-12-29 (AMD64).
 
 | ID | Done | Open |
 | --- | --- | --- |
@@ -133,8 +133,8 @@ State on 2026-12-29, with the applications at the commits that [compat/suite.jso
 | S-2 | The Registry refuses a new package without a declaration with `SETTINGS_DECLARATION_REQUIRED`: upload, command line, review and fetch from a source, `fp.sh preflight` and `fp plugin validate`. One admitted earlier keeps its whole life cycle and can be reinstalled from its source with the same digest. The seven pinned applications and the three templates declare their settings; `fp-auth` is not a Registry package | A hosted `clean-install` and `helm` with the refusal |
 | S-3 | Contract, fixtures and generated SDK types. Calendar, Contacts, Files, Mail and the three Office editors check their answers against the contract. Application configuration v1 is removed: a new package that uses it is refused with `CONFIGURATION_CONTRACT_WITHDRAWN`, and one admitted earlier keeps running without that route in the Shell. Infrastructure providers use settings v1 at the server and organization levels | None |
 | S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Contacts, Documents, Files and Mail store and enforce all their levels, Mail also while it synchronizes and removes old content, Spreadsheets and Presentations their personal settings. Calendar serves one organization for each deployment and shares the server values through its database | None |
-| S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files, Mail and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | Mail: no test gives a member only the server grant or only the diagnosis grant |
-| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Contacts, Files, Mail and the Office editors read and write the same stored values as those pages. An open page finds an application that starts serving later, and asks again when an answer is missing | Mail: no browser test opens its settings on the Organization settings or the Personal settings page, or compares them with Mail's own screen |
+| S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files, Mail and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | The merge of [Mail pull request 110](https://github.com/fuzzypeanut/mail/pull/110): its service suite gives a member only the server grant, and then only the diagnosis grant |
+| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Contacts, Files, Mail and the Office editors read and write the same stored values as those pages. An open page finds an application that starts serving later, and asks again when an answer is missing | The merge of [Mail pull request 110](https://github.com/fuzzypeanut/mail/pull/110): its installed browser test opens Mail's settings on the Organization settings and Personal settings pages, and compares the Personal settings page with Mail's own screen |
 | S-7 | Sources, locks and limits in the editors | None |
 | S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application. Calendar, Contacts, Files, Mail and the Office editors answer the diagnosis route. Mail declares the only test, the check of a sender | None |
 | S-9 | Audit receipt before disclosure, and the member's own history (*proposed*). The record of a test names the tested setting. Calendar, Contacts, Files and Mail say in their settings that administrators can look. The Office editors have no such screen | The owner's confirmation |
