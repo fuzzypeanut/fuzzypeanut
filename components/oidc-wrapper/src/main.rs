@@ -1,4 +1,5 @@
 mod connections;
+mod pool;
 mod provider;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -467,6 +468,7 @@ async fn main() -> Result<()> {
     let options = PgConnectOptions::from_str(url.trim()).map_err(|_| anyhow::anyhow!("invalid database configuration"))?
         .ssl_mode(PgSslMode::VerifyFull).options([("statement_timeout","2300"),("lock_timeout","1500")]);
     let db = PgPoolOptions::new().max_connections(8).acquire_timeout(Duration::from_secs(2))
+        .after_release(|connection, _| Box::pin(pool::tidy(connection)))
         .connect_with(options).await.map_err(|_| anyhow::anyhow!("database connection failed"))?;
     match args.as_slice() {
         ["migrate"] => sqlx::migrate!().run(&db).await?,

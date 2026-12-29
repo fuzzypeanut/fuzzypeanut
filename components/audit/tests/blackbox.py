@@ -1,7 +1,7 @@
 """HTTP/TLS, PostgreSQL and independent-checkpoint tests for the Rust audit executable."""
-from base64 import urlsafe_b64encode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -10,6 +10,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+from threading import Event
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -18,6 +19,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import given_up
 import psycopg
 
 BASE = "https://localhost:8443"
@@ -144,6 +146,7 @@ def main():
             return http(tls, RECORDS + "?" + urlencode({"organizationId":target, **params}), token)
 
         try:
+            given_up.check(8443, "/fixture/ca.crt", migrator, "audit_record")
             with socket.create_connection(("localhost", 8443), timeout=2) as connection:
                 connection.sendall(b"GET /health/live HTTP/1.1\r\nHost: localhost\r\n\r\n")
                 try:
@@ -466,8 +469,39 @@ def main():
                     assert (destination / f"{expiry_id}.jws").read_bytes() == expiry.read_bytes()
                     db.execute("SELECT audit_release_hold(%s,%s)", (org, hold))
                     assert db.execute("SELECT min(sequence) FROM audit_record WHERE organization=%s", (org,)).fetchone()[0] == 1
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    list(pool.map(lambda _: cli(apply, expirer), range(2)))
+                def until(condition, seconds=20):
+                    limit = time.monotonic() + seconds
+                    while not condition():
+                        assert time.monotonic() < limit, "the overlap did not come about"
+                        time.sleep(.01)
+                def started(arguments, environment):
+                    return subprocess.Popen([executable, *map(str, arguments)], env=environment, text=True,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                def succeeded(run):
+                    _, error = run.communicate(timeout=40)
+                    assert run.returncode == 0, error
+                # Two runs with the same evidence. The other one applies it after this one has seen the whole ledger and
+                # before it checks that ledger: PostgreSQL grants the table in the order of the requests.
+                boundary = json.loads(urlsafe_b64decode(expiry.read_text().split(".")[1] + "=="))
+                with psycopg.connect(migrator) as holder, psycopg.connect(migrator) as other, \
+                        psycopg.connect(migrator, autocommit=True) as watch, ThreadPoolExecutor(max_workers=1) as pool:
+                    waiting = lambda: watch.execute("SELECT count(*) FROM pg_locks WHERE NOT granted "
+                                                    "AND relation='audit_record'::regclass").fetchone()[0]
+                    holder.execute("LOCK TABLE audit_record IN ACCESS EXCLUSIVE MODE")
+                    run = started(apply, expirer)
+                    until(lambda: waiting() == 1)
+                    other.execute("SET LOCAL synchronous_commit=off")
+                    locked = pool.submit(other.execute, "LOCK TABLE audit_record IN ACCESS EXCLUSIVE MODE")
+                    until(lambda: waiting() == 2)
+                    holder.rollback()
+                    locked.result(timeout=20)
+                    other.execute("SELECT audit_apply_expiration(%s,%s,%s,%s,%s,%s,%s,%s,%s)", (
+                        org, boundary["first"], boundary["through"]["sequence"], bytes.fromhex(boundary["through"]["digest"]),
+                        boundary["checkpoint"]["sequence"], bytes.fromhex(boundary["checkpoint"]["digest"]),
+                        boundary["retentionDays"], boundary["operation"], hashlib.sha256(expiry.read_bytes()).digest()))
+                    other.commit()
+                    succeeded(run)
+                cli(apply, expirer)
                 with psycopg.connect(runtime, autocommit=True) as db:
                     for statement in ("DELETE FROM audit_retired_event", "UPDATE audit_prune_boundary SET sequence=1",
                                       "UPDATE audit_retention_journal SET action='altered'"):
@@ -483,7 +517,15 @@ def main():
                 manual_command = ["apply-retention", manual, public_key, destination, expiry]
                 cli([*manual_command, "-"], purger, False)
                 cli([*manual_command, manual_id], expirer, False)
-                cli([*manual_command, manual_id], purger)
+                # Two runs that both saw the whole ledger, and then wait longer than a request may.
+                with psycopg.connect(migrator) as holder, psycopg.connect(migrator, autocommit=True) as watch:
+                    holder.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (org,))
+                    runs = [started([*manual_command, manual_id], purger) for _ in range(2)]
+                    until(lambda: watch.execute("SELECT count(*) FROM pg_locks WHERE NOT granted "
+                                                "AND locktype='advisory'").fetchone()[0] == 2)
+                    time.sleep(2)
+                    holder.rollback()
+                    for run in runs: succeeded(run)
                 verify_retained = ["verify-retained", manual, public_key]
                 assert json.loads(cli(verify_retained, custody_env))["sequence"] == first_sequence + 3
                 cli(["verify-retained", expiry, public_key], custody_env, False)
@@ -495,26 +537,130 @@ def main():
                     db.execute("UPDATE audit_record SET payload=jsonb_set(payload,'{target}','\"rewritten\"') "
                                "WHERE organization=%s AND sequence=%s", (org, first_sequence + 2))
                 cli(verify_retained, custody_env, False)
-                print("PASS independent archive, durable evidence on interrupted prune, holds, concurrent retry, confirmed purge, retired event replay and authenticated suffix rewrite detection")
+                print("PASS independent archive, durable evidence on interrupted prune, holds, overlapping runs, confirmed purge, retired event replay and authenticated suffix rewrite detection")
+                # A ledger that has grown for months, as the service would have written it.
+                size = int(os.environ.get("FP_TEST_AUDIT_RECORDS", "20000"))
+                large, previous = "large-" + uuid4().hex, bytes(32)
+                with psycopg.connect(migrator) as db:
+                    with db.cursor().copy("COPY audit_record (organization,sequence,issuer,event_id,payload,prior_digest,digest,"
+                                          "received_at) FROM STDIN") as copy:
+                        old = datetime.now(timezone.utc) - timedelta(days=100)
+                        for sequence in range(1, size + 1):
+                            item = {"id":str(uuid4()), "organizationId":large, "actorId":f"actor-{sequence % 50}",
+                                    "action":"test.write", "outcome":"success", "target":f"target-{sequence % 1000}",
+                                    "occurredAt":"2026-01-01T00:00:00+00:00", "requestId":f"request-{sequence}"}
+                            digest = hashlib.sha256(previous + json.dumps([large, sequence, "fixture", item],
+                                                    sort_keys=True, separators=(",", ":")).encode()).digest()
+                            copy.write_row((large, sequence, "fixture", item["id"], json.dumps(item), previous, digest, old))
+                            previous = digest
+                with psycopg.connect(migrator, autocommit=True) as db:
+                    db.execute("ANALYZE audit_record")
+                def write_large():
+                    event = make_event(large)
+                    token = make_token(key, {"scope":"audit:write", "organization_id":large, "action":event["action"],
+                                             "target":event["target"], "event_id":event["id"]})
+                    began = time.monotonic()
+                    answer = http(tls, RECORDS, token, event)
+                    return answer[0], time.monotonic() - began
+                def remaining():
+                    with psycopg.connect(migrator) as db:
+                        return db.execute("SELECT count(*),min(sequence) FROM audit_record WHERE organization=%s", (large,)).fetchone()
+                def timed(name, arguments, environment):
+                    began = time.monotonic()
+                    output = cli(arguments, environment)
+                    durations[name] = round(time.monotonic() - began, 1)
+                    return output
+                durations, head, evidence = {}, folder / "large-checkpoint", folder / "large.jws"
+                assert write_large()[0] == 201
+                head.write_text(timed("sign-checkpoint", ["sign-checkpoint", large, private_key], custody_env))
+                timed("sign-retention", ["sign-retention", large, "expire", head, public_key, private_key, evidence, "-"], custody_env)
+                prune = ["apply-retention", evidence, public_key, destination, "-", "-"]
+                # A prune that has not ended holds up neither the members' events nor a hold, and the hold still counts.
+                hold = uuid4()
+                with psycopg.connect(migrator) as holder, psycopg.connect(migrator, autocommit=True) as watch:
+                    holder.execute("SELECT 1 FROM audit_record WHERE organization=%s AND sequence=1 FOR UPDATE", (large,))
+                    run = started(prune, expirer)
+                    def deleting():
+                        assert run.poll() is None, run.communicate()[1]
+                        return watch.execute("SELECT count(*) FROM pg_locks WHERE NOT granted "
+                                             "AND locktype='transactionid'").fetchone()[0] == 1
+                    until(deleting, 60 + size / 1000)
+                    during = [write_large() for _ in range(5)]
+                    assert [status for status, _ in during] == [201] * 5, during
+                    watch.execute("SET lock_timeout='1s'")
+                    watch.execute("SELECT audit_establish_hold(%s,%s)", (large, hold))
+                    holder.rollback()
+                    _, error = run.communicate(timeout=60 + size / 1000)
+                    assert run.returncode != 0 and "Active retention hold" in error, error
+                    assert remaining() == (size + 6, 1)
+                    watch.execute("SELECT audit_release_hold(%s,%s)", (large, hold))
+                ended, appended, pruning = Event(), [], []
+                def members():
+                    with psycopg.connect(migrator, autocommit=True) as watch:
+                        while not ended.is_set():
+                            appended.append(write_large())
+                            if watch.execute("SELECT count(*) FROM pg_locks WHERE granted AND locktype='advisory'").fetchone()[0]:
+                                pruning.append(time.monotonic())
+                            time.sleep(.05)
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    writing = pool.submit(members)
+                    try:
+                        timed("apply-retention", prune, expirer)
+                    finally:
+                        ended.set()
+                    writing.result()
+                assert appended and all(status == 201 for status, _ in appended), appended
+                assert remaining() == (6 + len(appended), size + 1)
+                durations["of it the transaction"] = round(pruning[-1] - pruning[0], 1) if pruning else 0
+                timed("verify-retained", ["verify-retained", evidence, public_key], custody_env)
+                print(f"PASS a prune of {size} records, in seconds {durations}, beside {len(appended)} new events of the same "
+                      f"organization, the slowest {max(took for _, took in appended) * 1000:.0f} ms; a hold set during a prune stops it")
+            # Audit answers 503 when the ledger or the machine is too slow. A writer then sends the same event again.
+            refused = []
+            def patient(request):
+                for _ in range(5):
+                    answer = request()
+                    if answer[0] != 503:
+                        break
+                    refused.append(answer)
+                    time.sleep(.2)
+                return answer
+            def rows():
+                with psycopg.connect(migrator) as db:
+                    return db.execute("SELECT count(*) FROM audit_record WHERE organization=%s", (org,)).fetchone()[0]
+            before = rows()
+            with psycopg.connect(migrator) as holder:
+                holder.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (org,))
+                delayed = make_event(org)
+                answer = write(delayed)
+                assert (answer[0], answer[1]["code"]) == (503, "AUDIT_UNAVAILABLE"), answer
+            assert patient(lambda: write(delayed))[0] in (200, 201)
+            assert rows() == before + 1
+            print("PASS an event refused while the ledger was locked is stored once when it is sent again")
             idle_start = snapshot(proc)
             time.sleep(2)
             idle_end = snapshot(proc)
             batches = []
             for _ in range(3):
-                starting = snapshot(proc)
+                starting, stored = snapshot(proc), rows()
+                refused.clear()
                 wall = time.monotonic()
                 def operation(index):
                     start = time.monotonic()
                     if index % 5 == 0:
-                        assert query(limit=5)[0] == 200
+                        answer = patient(lambda: query(limit=5))
+                        assert answer[0] == 200, answer
                     else:
-                        assert write(make_event(org))[0] == 201
+                        event = make_event(org)
+                        answer = patient(lambda: write(event))
+                        assert answer[0] in (200, 201), answer
                     return round((time.monotonic()-start)*1000,3)
                 with ThreadPoolExecutor(max_workers=8) as pool:
                     readings = list(pool.map(operation, range(100)))
                 elapsed = time.monotonic()-wall
                 ended = snapshot(proc)
-                batches.append({"latency_ms":readings,"elapsed_s":elapsed,
+                assert rows() == stored + 80, "each event is stored once"
+                batches.append({"latency_ms":readings,"refused":len(refused),"elapsed_s":elapsed,
                                 "cpu_s":ended["cpu_seconds"]-starting["cpu_seconds"],
                                 "rss_KiB":ended["VmRSS_KiB"],"peak_KiB":ended["VmHWM_KiB"]})
             with psycopg.connect(migrator) as db:

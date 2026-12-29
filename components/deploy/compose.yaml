@@ -17,9 +17,10 @@ services:
     tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777", "/var/run/postgresql:rw,nosuid,nodev,noexec,mode=1777"]
     user: "999:999"
     # One PostgreSQL serves every service and application database, so running out of memory stops all of them for a
-    # crash recovery. With 768 MiB the kernel killed it when 18 members edited in three applications. This is a limit,
-    # not a reservation; the 4 GiB small-host qualification caps the whole installation.
-    mem_limit: 1536m
+    # crash recovery. With 768 MiB the kernel killed it when 18 members edited in three applications. The largest
+    # workbook that Spreadsheets accepts takes up to about 1,170 MiB in one statement (measured with a stand-in table).
+    # This is a limit, not a reservation; the 4 GiB small-host qualification caps the whole installation.
+    mem_limit: 2560m
     # Every Shell confirms its applications each two seconds. With one CPU, 18 active members exhausted it.
     # Docker refuses a limit above the host's CPUs; suite.sh sets 1 on a one-CPU host.
     cpus: ${FP_POSTGRES_CPUS:-2}

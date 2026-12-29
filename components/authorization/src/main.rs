@@ -3,6 +3,7 @@ mod admin;
 mod connections;
 mod group_membership;
 mod policy;
+mod pool;
 mod settings;
 mod application_access;
 mod sharing;
@@ -202,6 +203,7 @@ async fn main() -> Result<()> {
         .ssl_mode(PgSslMode::VerifyFull)
         .options([("statement_timeout", "2000"), ("lock_timeout", "1500")]);
     let db = PgPoolOptions::new().max_connections(8).acquire_timeout(Duration::from_secs(2))
+        .after_release(|connection, _| Box::pin(pool::tidy(connection)))
         .connect_with(options).await.map_err(|_| anyhow::anyhow!("database connection failed"))?;
     let args: Vec<String> = env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {

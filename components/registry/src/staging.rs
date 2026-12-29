@@ -290,7 +290,6 @@ pub(crate) fn verify_manifest(
     let manifest = crate::validate_manifest(&crate::validator()?, manifest)?;
     let candidate = signature::verify(manifest.clone(), trust.clone())?;
     version::check_sdks(&manifest)?;
-    crate::manifest::check_settings(&manifest)?;
     if manifest["id"] != plugin
         || manifest["publisher"] != selection.publisher.as_str()
         || manifest["version"] != release
@@ -591,6 +590,7 @@ async fn run(
     fs::create_dir_all(dir).map_err(|_| "STORAGE_UNAVAILABLE")?;
     let (_, snapshot) = trust(db).await?;
     let plan = plan(&request, settings, &snapshot, dir, progress).await?;
+    catalog::check_new(db, &plan.manifest, &plan.candidate).await?;
     let taken: bool = sqlx::query_scalar("SELECT registry_fetch_version_taken($1,$2,$3)")
         .bind(&job.plugin)
         .bind(&plan.release)

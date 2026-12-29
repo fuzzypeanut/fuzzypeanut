@@ -5,11 +5,14 @@ Sustained Office collaboration and shared-calendar CalDAV writes, run from 2026-
 Compose, and a single-node K3s with Restricted admission.
 
 The images are the applications pinned in `compat/suite.json` (Calendar `186f559`, Contacts `b7e5032`, Files `bf5b64c`,
-Mail `96942a4`), except the three editors, which have the fixes below and are not pinned yet:
+Mail `96942a4`), except the three editors, which had these fixes, not pinned at the time of the runs:
 [Documents #9](https://github.com/fuzzypeanut/documents/pull/9) at `fd1da74`,
 [Spreadsheets #10](https://github.com/fuzzypeanut/spreadsheets/pull/10) at `315e1d8` and
 [Presentations #9](https://github.com/fuzzypeanut/presentations/pull/9) at `d5c2561`. Changes merged into those branches
 later, such as personal settings (PRD 0071), were not part of the runs.
+
+The pins of 2026-12-29 (Documents `c65a108`, Spreadsheets `5a5f7a7`, Presentations `989a276`) contain these fixes and the later
+ones named in this record. The Office and presenter tests have not run with them yet.
 
 ## Shared-calendar CalDAV writes
 
@@ -107,8 +110,8 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 
 PRD 0016 left open: signed-in presenter and audience windows, reconnect and session expiry through the Shell. Run on
 2026-12-28 on local AMD64 Compose with `FP_TEST_PHASES=presenter`, one fresh installation, and Presentations `579f24b`
-([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the pinned commit.
-Restricted K3s has not run.
+([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the commit pinned then.
+The pin of 2026-12-29 contains that fix, but the test has not run with it. Restricted K3s has not run.
 
 **Pass condition.** Both windows show the same slide, animation step and black screen. After the end of access both drop the
 presentation within five seconds of the change ([PRD 0002](../prds/Done/0002-identity-authorization-audit.md)), do not show it
@@ -143,7 +146,7 @@ its show. The final run had no such reload, so P2 and the simulated test show th
 
 | Defect | Fix |
 | --- | --- |
-| The kernel killed PostgreSQL at its 768 MiB limit (512 MiB in the `fuzzypeanut` chart). All services were away until it recovered. The load needs about 860 MiB. | 1.5 GiB on Compose and in both charts |
+| The kernel killed PostgreSQL at its 768 MiB limit (512 MiB in the `fuzzypeanut` chart). All services were away until it recovered. The load needs about 860 MiB. | 1.5 GiB on Compose and in both charts, later raised to 2.5 GiB for the largest workbooks that Spreadsheets accepts |
 | PostgreSQL planned the Registry's serving views again for each use, 30 to 70 ms of planning for 1 to 2 ms of work. With one CPU, Shell refreshes missed their 1.8 s limit and pages reloaded, 33 to 44 times per application in 90 seconds. | Generic plans, four Registry connections, a narrower route lookup, two CPUs |
 | One failed request for an application's frontend left "The application could not be loaded." until the member reloaded the page. | The Shell repeats it while the service is away |
 | Presentations offered to restore a draft that lacked another member's saved change, which took that change back (found in review). | Such a draft can only be downloaded |

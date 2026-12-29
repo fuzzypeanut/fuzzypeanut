@@ -121,19 +121,13 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             println!("{}", signature::verify(manifest, trust)?);
             Ok(())
         }
-        ["verify-package", path, trust, blobs, target, options @ ..]
-            if options.is_empty() || options == ["--require-settings"] => {
+        ["verify-package", path, trust, blobs, target] => {
             let manifest = validate(&validator()?, path)?;
             let trust = read_json(trust).map_err(|_| "INVALID_TRUST_STORE")?;
             let digest = signature::verify(manifest.clone(), trust)?;
             version::check_sdks(&manifest)?;
             manifest::check_settings(&manifest)?;
             artifact::verify(&manifest, Path::new(blobs), target)?;
-            // S-2 adoption rehearsal only. Do not enable general refusal until
-            // every first-party release declares its settings.
-            if !options.is_empty() && manifest.get("settings").is_none() {
-                return Err("SETTINGS_DECLARATION_REQUIRED");
-            }
             println!("{digest}");
             Ok(())
         }
@@ -146,7 +140,7 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             }
             Ok(())
         }
-        _ => Err("USAGE: fp-registry serve-handoff | watch-fetches | catalog ... | validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH [--require-settings] | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
+        _ => Err("USAGE: fp-registry serve-handoff | watch-fetches | catalog ... | validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
     }
 }
 
@@ -188,14 +182,18 @@ mod settings_declaration_tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn settings_are_optional_during_adoption_but_checked_when_present() {
+    fn admission_requires_a_declaration_and_every_declaration_is_checked() {
         let schema = validator().expect("schema");
         let mut app: Value = serde_json::from_str(include_str!("../../../contracts/fixtures/application.json")).unwrap();
         let settings: Value = serde_json::from_str(include_str!("../../../contracts/fixtures/settings-declarations.json")).unwrap();
+        app.as_object_mut().unwrap().remove("settings");
+        // An omission is refused for a new package only. An admitted one stays readable.
         assert!(validate_manifest(&schema, app.clone()).is_ok());
+        assert_eq!(check_settings(&app), Err("SETTINGS_DECLARATION_REQUIRED"));
         for declaration in [json!([]), settings.clone()] {
             app["settings"] = declaration;
             assert!(validate_manifest(&schema, app.clone()).is_ok());
+            assert_eq!(check_settings(&app), Ok(()));
         }
         // An infrastructure provider has no members of its own, and nobody publishes the withdrawn contract any more.
         let mut provider = app.clone();

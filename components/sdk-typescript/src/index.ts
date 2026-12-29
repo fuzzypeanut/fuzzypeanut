@@ -39,6 +39,8 @@ export interface AuthenticationMethods {
   administratorStepUp?: 'local' | 'provider'
   /** Connected-device passwords can be issued (false without fp_auth). */
   deviceCredentials?: boolean
+  /** Administrative Shell only: when the first TLS certificate of the installation expires (RFC 3339). */
+  certificatesExpireAt?: string
 }
 
 const etag = (revision: number) => `"${revision}"`

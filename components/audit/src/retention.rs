@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use std::{fs, io::{Read, Write}, os::unix::fs::OpenOptionsExt, path::Path};
 use uuid::Uuid;
 use crate::ledger::{self, Checkpoint};
@@ -72,6 +72,14 @@ fn durable_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The service's limits are for requests. A statement of an operator over months of records takes minutes, or waits for
+/// another run that does. It does not hold up the requests meanwhile (migration 0008); the limit ends one that hangs.
+async fn patient(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
+    sqlx::query("SELECT set_config('lock_timeout','30min',true),set_config('statement_timeout','30min',true)")
+        .execute(&mut **tx).await?;
+    Ok(())
+}
+
 pub async fn sign(db: &PgPool, org: &str, target: &str, checkpoint: Checkpoint,
     previous: Option<(&str, &str)>, key: &str, output: &str) -> Result<()> {
     let prior = previous.map(|(file, public)| load(file, public)).transpose()?;
@@ -82,8 +90,10 @@ pub async fn sign(db: &PgPool, org: &str, target: &str, checkpoint: Checkpoint,
     }
     let manual = target != "expire";
     let end = if manual { target.parse()? } else {
+        let mut tx = db.begin().await?;
+        patient(&mut tx).await?;
         sqlx::query_scalar::<_, Option<i64>>("SELECT audit_expiry_candidate($1)")
-            .bind(org).fetch_one(db).await?.context("no eligible records")?
+            .bind(org).fetch_one(&mut *tx).await?.context("no eligible records")?
     };
     let first = base.map_or(1, |(seq, _)| seq + 1);
     ensure!(end >= first && end < checkpoint.sequence, "range must end before the signed checkpoint");
@@ -121,8 +131,14 @@ pub async fn apply(db: &PgPool, evidence: &str, public: &str, destination: &str,
         "wrong preceding retention evidence");
     let base = start(prior.as_ref().map(|(prior, _)| prior), org)?;
     if verify(db, evidence, public).await.is_err() {
-        ledger::verify_range(db, org, Some(b.checkpoint.clone()), base, None, None).await?;
-        ledger::verify_range(db, org, Some(b.through.clone()), base, Some(b.through.sequence), None).await?;
+        let complete = async {
+            ledger::verify_range(db, org, Some(b.checkpoint.clone()), base, None, None).await?;
+            ledger::verify_range(db, org, Some(b.through.clone()), base, Some(b.through.sequence), None).await
+        };
+        if let Err(error) = complete.await {
+            // Another run can have applied this same evidence since the first look. Then the ledger begins after it.
+            verify(db, evidence, public).await.map_err(|_| error)?;
+        }
     }
     let path = Path::new(destination).join(format!("{}.jws", b.operation));
     durable_file(&path, &bytes)?;
@@ -131,11 +147,14 @@ pub async fn apply(db: &PgPool, evidence: &str, public: &str, destination: &str,
     } else {
         "SELECT audit_apply_expiration($1,$2,$3,$4,$5,$6,$7,$8,$9)"
     };
+    let mut tx = db.begin().await?;
+    patient(&mut tx).await?;
     sqlx::query(statement)
         .bind(org).bind(b.first).bind(b.through.sequence).bind(hex::decode(b.through.digest)?)
         .bind(b.checkpoint.sequence).bind(hex::decode(b.checkpoint.digest)?).bind(b.retention_days)
         .bind(b.operation).bind(Sha256::digest(&bytes).to_vec())
-        .execute(db).await?;
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
     println!("{}", path.display());
     Ok(())
 }

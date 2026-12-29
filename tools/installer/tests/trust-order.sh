@@ -40,7 +40,7 @@ jq -n --arg b "$(key B)" --arg c "$(key C)" '{namespace: "org.fuzzypeanut", publ
 
 say() { :; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-for name in quiesce import_images operator start_platform reconcile_applications secure_packages index_fingerprint \
+for name in quiesce certificates sync_secrets import_images operator start_platform reconcile_applications secure_packages index_fingerprint \
     secure_sources configure_source directory require_images administration_notice; do eval "$name() { :; }"; done
 architecture() { echo amd64; }
 installer_revision() { echo 1.0.1; }
@@ -48,6 +48,7 @@ installed_apps() { printf '%s\n' "${apps[@]}"; }
 installed_version() { cat "$state/active/$1"; }
 source_version() { if [[ " $unchanged " == *" $1 "* ]]; then echo 1.0.0; else echo 1.0.1; fi; }
 backup() { mkdir -p "$1"; }
+finish() { printf '%s%s\n' "$1" "$2"; }
 rollback_update() { echo 'rolled back' >>"$work/log"; }
 release_fetch() {
     mkdir -p "$1/verified-plan"

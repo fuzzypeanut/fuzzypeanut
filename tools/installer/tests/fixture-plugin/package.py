@@ -53,6 +53,7 @@ health = {"path": "/health", "timeoutSeconds": 2, "periodSeconds": 10}
 manifest = {
     "schemaVersion": "1.0.0", "id": PLUGIN, "name": "Ledger", "description": "Fixture plugin for installation tests.",
     "publisher": "net.example", "version": "1.0.0", "license": "Apache-2.0", "category": "application",
+    "settings": [],
     "platform": ">=1.0.0 <2.0.0", "sdks": {"python": ">=0.1.0 <0.2.0", "typescript": ">=0.1.0 <0.2.0"},
     "dependencies": [], "capabilities": {"provided": [], "consumed": []},
     "permissions": {"definitions": [{"id": ACTION, "description": "Open the ledger fixture"}],

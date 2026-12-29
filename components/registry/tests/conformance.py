@@ -224,19 +224,18 @@ with tempfile.TemporaryDirectory() as tmp:
     entry["namespace"] = manifest["publisher"]
     trust_path.write_text(json.dumps({key_id: entry}))
     run("verify-package", package, trust_path, blobs, "amd64")
-    run("verify-package", package, trust_path, blobs, "amd64", "--require-settings",
-        error="SETTINGS_DECLARATION_REQUIRED")
     strict = folder / "declared-package.json"
-    for fields in [[],json.loads((FIXTURES / "settings-declarations.json").read_text())]:
+    for fields in [None,[],json.loads((FIXTURES / "settings-declarations.json").read_text())]:
         declared = copy.deepcopy(manifest)
-        declared["settings"] = fields
+        del declared["settings"]
+        if fields is not None: declared["settings"] = fields
         del declared["integrity"]["signature"]
         declared["integrity"]["signature"] = encoded(key.sign(
             json.dumps(declared, separators=(",", ":"), sort_keys=True).encode("ascii")))
         strict.write_text(json.dumps(declared))
-        expected = run("verify-package", strict, trust_path, blobs, "amd64")
-        assert run("verify-package", strict, trust_path, blobs, "amd64", "--require-settings") == expected
-    print("PASS settings adoption preflight rejects an omission and accepts signed empty and populated declarations")
+        run("verify-package", strict, trust_path, blobs, "amd64",
+            error=None if fields is not None else "SETTINGS_DECLARATION_REQUIRED")
+    print("PASS admission refuses a signed package without a settings declaration and accepts empty and populated ones")
     if os.environ.get("FP_TEST_CATALOG") == "1":
         connections = {}
         for role in ("migration", "runtime"):
@@ -506,6 +505,28 @@ with tempfile.TemporaryDirectory() as tmp:
                     degraded = time.monotonic()
                     assert inspect(token())[0] == 503
                     print(f"PASS unavailable controller authority failed closed in {time.monotonic()-degraded:.3f}s")
+                # More requests than the pool has connections, each with a statement that fails after its request ended.
+                with connect_database(valid_url) as db:
+                    db.execute("LOCK TABLE registry_execution_observation IN ACCESS EXCLUSIVE MODE")
+                    given_up = lambda: inspect(token(scope="registry:submit-execution:compose"), operation="submitted/compose")[0]
+                    for _ in range(12):
+                        assert given_up() == 503
+                        time.sleep(0.5)
+                time.sleep(3)
+                assert [inspect(token())[0] for _ in range(6)] == [200]*6
+                # One connection is enough for that. All four of the pool wait at the table at the same time.
+                with connect_database(valid_url) as db, connect_database(valid_url, autocommit=True) as watcher, \
+                        ThreadPoolExecutor(max_workers=8) as pool:
+                    db.execute("LOCK TABLE registry_execution_observation IN ACCESS EXCLUSIVE MODE")
+                    requests, waiting = [pool.submit(given_up) for _ in range(8)], 0
+                    while not all(sent.done() for sent in requests):
+                        waiting = max(waiting, watcher.execute(
+                            "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted "
+                            "AND relation='registry_execution_observation'::regclass").fetchone()[0])
+                        time.sleep(0.05)
+                assert waiting == 4, f"{waiting} of 4 connections are left"
+                time.sleep(3)
+                print("PASS the Registry kept all its connections after requests that gave up on a blocked database")
                 assert inspect(token()) == (200, snapshot)
                 assert inspect(token(org="org-b"), org="org-b")[0] == 403
                 assert inspect(token(exp=int(time.time()) - 1))[0] == 403

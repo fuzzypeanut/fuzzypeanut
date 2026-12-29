@@ -18,7 +18,14 @@ message=$(psql -X -qAt -v ON_ERROR_STOP=1 -v plan="$1" -v org="$2" -v plugin="$3
 SELECT fp_retained.purge(:'plan', :'org', :'plugin', :'scope');
 SQL
 )
-[ "$message" = "fp.retained-purge.v1/deleted/$1" ]
+case "$message" in
+    "fp.retained-purge.v1/deleted/$1") ;;
+    fp.retained-purge.v1/waiting/*)
+        # Rows are gone, content outside the database is not. The application's guide says how to remove it.
+        echo "Not signed: ${message##*/} stored contents still wait for their removal. Remove them, then run this again." >&2
+        exit 3 ;;
+    *) echo 'Not signed: the application did not confirm the deletion.' >&2; exit 1 ;;
+esac
 printf '%s' "$message" >"$temporary/message"
 openssl pkeyutl -sign -rawin -inkey "$FP_PURGE_RECEIPT_KEY_FILE" -in "$temporary/message" -out "$temporary/signature"
 signature=$(openssl base64 -A -in "$temporary/signature" | tr '/+' '_-' | tr -d '=')

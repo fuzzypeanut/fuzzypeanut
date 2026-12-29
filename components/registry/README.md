@@ -2,7 +2,7 @@
 
 The initial Rust implementation provides an offline manifest and dependency validator. It embeds the canonical Manifest 1.0.0 schema and disables external schema retrieval. It verifies strict JSON, local references, namespaces, method-aware routes and the selected package dependency graph. Use the CLI from a container with read-only manifest mounts.
 
-- `validate-local MANIFEST` validates structural constraints and cross-references within one manifest, and refuses the withdrawn configuration contract and personal settings of a provider, as admission does.
+- `validate-local MANIFEST` validates structural constraints and cross-references within one manifest, and refuses a missing settings declaration, the withdrawn configuration contract and personal settings of a provider, as admission does.
 - `version-matches RANGE VERSION` applies the manifest comparator grammar.
 - `resolve-dependencies MANIFEST...` accepts a bounded set of locally validated manifests and emits deterministic provider-before-consumer order for declared package dependencies, with unavailable optional dependencies.
 - `verify-signature MANIFEST TRUST_STORE` verifies canonical detached Ed25519 and prints the SHA-256 candidate identity. The operator trust store maps key IDs to publisher, namespace, status and raw base64url public key. Mount it from an independently controlled source.
@@ -39,7 +39,7 @@ Catalog mutations take the publisher-authority lock before any organization lock
 
 ### Private controller transport
 
-The serving Registry keeps its four database connections open and runs the reads that a Shell waits for on each of them every 30 seconds, for an organization that does not exist. PostgreSQL then has their plans ready. Planning them takes about 0.3 seconds on each new connection, and more than the limit of a request on a small busy host. When PostgreSQL does not answer them within 15 seconds, the Registry closes that connection and opens another one.
+The serving Registry keeps its four database connections open and runs the reads that a Shell waits for on each of them every 30 seconds, for an organization that does not exist. PostgreSQL then has their plans ready. Planning them takes about 0.3 seconds on each new connection, and more than the limit of a request on a small busy host. When PostgreSQL does not answer them within 15 seconds, the Registry closes that connection and opens another one. In `pg_stat_activity` such a connection has the application name `serving reads planned` from the first time on. Its latest statement is always `BEGIN; ROLLBACK`: the pool sends that when a connection comes back, to end a transaction that a cancelled request left open.
 
 The Registry reads its database credential only when it starts. After a change of the password, restart it. A connection lives for up to 30 minutes, so without a restart the Registry fails only when it opens the next one.
 

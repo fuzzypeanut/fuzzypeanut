@@ -25,7 +25,7 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
-        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
+        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -e FP_TEST_CALENDAR_ORIGIN -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$@" | tee -a "$results"
 }
@@ -76,7 +76,9 @@ registry_sql() {
 }
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
-    docker rm -f fp-ci-mailserver >/dev/null 2>&1 || true
+    docker rm -f fp-ci-mailserver fp-ci-calendar-server >/dev/null 2>&1 || true
+    docker network disconnect -f fp-ci-calendar "$node" >/dev/null 2>&1 || true
+    docker network rm fp-ci-calendar >/dev/null 2>&1 || true
     if declare -F migration_cleanup >/dev/null; then migration_cleanup; fi
     [[ ! -d "$work/newer" ]] || git worktree remove --force "$work/newer" >/dev/null 2>&1 || true
 }
@@ -163,40 +165,12 @@ credentials=$(jq -r '.spec.volumes[] | select(.name == "workload-credentials") |
 kubectl -n fp-workloads get secret "$credentials" -o jsonpath='{.data.application\.json}' | base64 -d |
     jq -e '.databaseUrl | test("^postgresql://fp_a[0-9a-f]{16}_r:[0-9a-f]{64}@postgres[.]fuzzypeanut-system[.]svc[.]cluster[.]local:5432/fp_a[0-9a-f]{16}$")' >/dev/null
 pass 'the running Ledger Pod mounts its administrator secret from the controller'"'"'s projected fp-generated Secret, and its enrolled application.json carries the derived runtime databaseUrl at the cluster name of PostgreSQL'
-# Mail shares a connected mailbox, and PRD 0042 CA-7 needs one for Compose email, so the member and actions phases
-# need a mail server, as on Compose: a disposable GreenMail outside the cluster, on Docker's default bridge next to the
-# K3s node, standing in for a server on the household network. mail-servers approves it by address: the chart's
-# mail-destinations policy then admits only its address and its two ports, and its certificate names that address.
+# The member and actions phases (PRD 0042 CA-7: Compose email) need a mail server, as on Compose (mail-server.sh).
+# mail-servers approves it by address: the chart's mail-destinations policy then admits only that and its two ports.
 mail_server=fp-ci-mailserver
-python_image=$(sed -n "s/^python_image=//p" "$suite")
-mkdir -m 0755 "$work/mailserver"
-mail_password="mail-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-greenmail=greenmail/standalone@sha256:d556b8c7df01ba04a0e0f67dacab2c5f75a61207a51774e0654c179b83a671e1
-docker pull -q "$greenmail" >/dev/null
-# The certificate must name the address Docker assigns at start, so the server waits for its keystore before running
-# the image's own entrypoint.
-greenmail_start=$(docker image inspect -f '{{join .Config.Entrypoint " "}} {{join .Config.Cmd " "}}' "$greenmail")
-docker run -d --name "$mail_server" --network bridge \
-    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 512m \
-    -v "$work/mailserver:/certs:ro" -e JAVA_OPTS=-Xmx256m \
-    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email -Dgreenmail.users=alice:$mail_password@example.test -Dgreenmail.tls.keystore.file=/certs/mail.p12 -Dgreenmail.tls.keystore.password=qualification" \
-    --entrypoint sh "$greenmail" -c "until [ -s /certs/mail.p12 ]; do sleep 1; done; exec $greenmail_start" >/dev/null
-mail_address=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$mail_server")
-[[ "$mail_address" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "GreenMail has no bridge address" >&2; exit 1; }
-docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/mailserver:/out" -w /out -e ADDRESS="$mail_address" \
-    "$python_image" sh -ec '
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=qualification-mail-ca \
-        -keyout ca.key -out ca.crt 2>/dev/null
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=mail -keyout tls.key -out tls.csr 2>/dev/null
-    printf "subjectAltName=IP:%s\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n" "$ADDRESS" >tls.ext
-    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt 2>/dev/null
-    openssl pkcs12 -export -in tls.crt -inkey tls.key -name greenmail -passout pass:qualification -out mail.p12.partial
-    chmod 0644 mail.p12.partial
-    mv mail.p12.partial mail.p12'
-jq -n --rawfile ca "$work/mailserver/ca.crt" --arg address "$mail_address" '{servers: [{id: "household",
-    name: "Household mail", ca: $ca, network: "\($address)/32",
-    imap: {host: $address, port: 3993, security: "tls"}, smtp: {host: $address, port: 3465, security: "tls"},
-    domains: ["example.test"]}]}' >"$work/mail-servers.json"
+source tools/installer/tests/mail-server.sh
+start_mail_server "$mail_server" bridge
+mail_address=$(jq -r '.servers[0].imap.host' "$work/mail-servers.json")
 # Without network, Helm refuses the server and changes nothing.
 jq 'del(.servers[0].network)' "$work/mail-servers.json" >"$work/mail-servers-no-network.json"
 if bash "$suite" mail-servers "$work/mail-servers-no-network.json" >"$work/mail-servers.out" 2>&1; then
@@ -237,6 +211,12 @@ browser carddav
 browser webdav
 bash tools/installer/tests/webdav-sync.sh "$work" | tee -a "$results"
 browser webdav_revoke
+# The calendar server is on a network of the node, without a way out.
+python_image=$(sed -n "s/^python_image=//p" "$suite")
+source tools/installer/tests/outside-access-installed.sh
+docker network create --internal --subnet 192.88.99.0/27 fp-ci-calendar >/dev/null
+docker network connect fp-ci-calendar "$node"
+outside_access fp-ci-calendar
 browser seed
 browser verify
 # PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
@@ -249,6 +229,7 @@ pass 'rerunning install on a finished Helm installation changed nothing'
 bash tools/installer/tests/check-suite-dependencies.sh "fuzzypeanut-registry:$(cat "$FP_HOME/tag")" "$FP_HOME/runtime/operator"
 bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
+source tools/installer/tests/certificate-renewal.sh
 bash "$suite" stop
 [[ -z $(kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/part-of=fuzzypeanut --field-selector=status.phase=Running -o name) ]]
 # Simulate kubelet image garbage collection while a workload is stopped.
@@ -264,6 +245,7 @@ $FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut
     home=$FP_HOME
     auth_services=()
     check_shells() { :; }
+    architecture() { docker version --format '{{.Server.Arch}}'; }
     source tools/installer/kubernetes.sh
     fp_source=local
     FP_SECRETS_DIR=$FP_HOME/runtime
@@ -285,7 +267,10 @@ workloads_running 'after stop and start'
 forward
 bash "$suite" health
 browser verify
-pass 'stop and start on Kubernetes preserved the account, session and data'
+outside_opened 'after stop and start'
+browser subscriptions on
+pass 'stop and start on Kubernetes preserved the account, session, data and outside access'
+certificate_renewal
 
 # Objects of something else in the shared workload namespace, shaped to pass the controller's admission policy.
 foreign=fp-f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0
@@ -395,6 +380,8 @@ bash "$work/newer/$suite" status >/dev/null
 check_provider_update "$work/update.out" "$consumer_digests"
 browser replaced calendar
 browser verify
+outside_opened 'after update' "$work/newer/$suite"
+browser subscriptions on
 pass "update to $new applied its chart and kept the account and data, and every application opens"
 started=$(date +%s)
 bash "$work/newer/$suite" rollback | tee "$work/rollback.out"
@@ -405,6 +392,7 @@ bash "$suite" health
 browser signin
 browser verify
 foreign_intact
+outside_opened 'after rollback'
 pass "rollback restored $old with that revision's own chart and the account and data from before the update"
 
 # PRD 0055: newly declared inputs and Contacts' access to import sources, on the chart.
@@ -419,7 +407,7 @@ data_intact() {
 source tools/installer/tests/contacts-migration-update.sh
 contacts_migration_update "$suite"
 
-bash "$suite" backup "$work/backup"
+expired_backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the Helm installation backed up to a 0700 directory of 0600 files'
@@ -479,6 +467,7 @@ grep -q 'Kept namespace fp-workloads' "$work/remove.out"
 pass 'remove --delete-data deleted the release, its volumes, its objects and its own namespace, and kept fp-workloads with the foreign Deployment and Service'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
+renewed_by_restore
 workloads_running 'after restore'
 forward
 bash "$suite" health
@@ -486,6 +475,9 @@ browser signin
 browser apps
 browser verify
 foreign_intact
+outside_opened 'after restore'
+browser subscriptions on
+outside_stop_server
 pass 'restore from the backup recovered the account and data on a cluster without the installation'
 
 # Operator recovery of the first administrator after losing every browser-held factor (AR-3), on Helm. Audit, Identity
@@ -506,7 +498,7 @@ bash "$suite" health
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover
 browser apps
-browser verify
+browser verify restore-trash
 # PRD 0042 and issue #115: disabling Calendar and Mail withdraws their actions from an open Contacts tab, and
 # re-enabling them in Manage plugins brings the actions back to it (CA-2) and the applications back with their data.
 # It needs the re-enrolled administrator, so it runs before the recovery reruns (which contain the administrator

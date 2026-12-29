@@ -10,7 +10,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from http.client import HTTPSConnection
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -46,6 +46,8 @@ def configure_browser(folder, origin):
                                     "authorizationOrigin":"https://fp-client:5556"}]},
         "registryKey":signer, "identityKey":signer, "workloads":{},
         "localEnrollment":os.environ.get("FP_TEST_ENROLLMENT")=="1",
+        # Ten days from now, so that the administrative Overview names the renewal.
+        "certificatesExpireAt":(datetime.now(timezone.utc)+timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     trust = {"fixture-shell-session":{"public_key_file":str(pem), "keys":{"default":str(pem)},
                                      "scopes":["identity:inspect","identity:appearance","identity:delegate","identity:revoke"]},

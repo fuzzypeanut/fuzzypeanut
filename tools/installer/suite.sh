@@ -3,8 +3,10 @@
 #
 #   suite.sh install | update | rollback [--ignore-revocations] | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data [--ignore-revocations]
-#            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
+#            | renew-enrollment | recover-administrator | reissue-certificates [--if-due] | mail-servers FILE
 #            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
+#            | outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off
+#              | calendar-subscriptions add|remove HOST]
 #            | grant-administration APPLICATION
 #            | update [--approve-input PLUGIN:egress|secret:NAME ...]
 #            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
@@ -25,7 +27,8 @@
 #   FP_APP_HOST / FP_ADMIN_HOST   browser host names      default fp-app.localhost / fp-admin.localhost
 #   FP_APP_PORT / FP_ADMIN_PORT   HTTPS ports             default 8443 / 8444
 #   FP_BIND          listen address                       default 127.0.0.1 (loopback only)
-#   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
+#   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail). Read at the first
+#                                 install only, like the next one; afterwards outside-access changes both
 #   FP_FILES_EXTERNAL_STORAGE=1   let Files reach the external storage an operator approves with files-external-storage
 #                                 (default: no outbound storage traffic; INSTALL.md, "External storage for Files")
 #   FP_CONTACTS_MIGRATION=1       let Contacts reach the import sources an operator approves with contacts-migration
@@ -99,8 +102,8 @@ requested_identity=${FP_IDENTITY:-}
 requested_migration=${FP_CONTACTS_MIGRATION:-}
 settings="$home/settings"
 if [[ -f "$settings" ]]; then
-    # Settings saved before this one existed mean off, whatever the environment says.
-    FP_CONTACTS_MIGRATION=0
+    # Settings saved before these existed mean off, whatever the environment says.
+    FP_CONTACTS_MIGRATION=0 FP_FILES_EXTERNAL_STORAGE=0
     # shellcheck disable=SC1090
     source "$settings"
 else
@@ -136,7 +139,7 @@ for value in "$FP_APP_PORT" "$FP_ADMIN_PORT"; do
     [[ "$value" =~ ^[0-9]{2,5}$ ]] || { echo "Invalid port: $value" >&2; exit 2; }
 done
 FP_FILES_EXTERNAL_STORAGE=${FP_FILES_EXTERNAL_STORAGE:-0}
-export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET FP_IDENTITY
+export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET FP_IDENTITY FP_POD_CIDR
 export FP_OIDC_ISSUER=${FP_OIDC_ISSUER:-} FP_OIDC_CLIENT_ID=${FP_OIDC_CLIENT_ID:-} FP_OIDC_EGRESS=${FP_OIDC_EGRESS:-} FP_OIDC_STEP_UP_ACR=${FP_OIDC_STEP_UP_ACR:-}
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 # What this installer installs: its release's version, or this checkout's revision.
@@ -201,25 +204,25 @@ configure() {
     docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
 }
-# Saves FP_CONTACTS_MIGRATION=VALUE in the installation's settings, replacing or adding that one line.
-save_contacts_migration() {
-    { sed '/^FP_CONTACTS_MIGRATION=/d' "$settings" && printf 'FP_CONTACTS_MIGRATION=%q\n' "$1"; } >"$settings.partial"
+# Saves NAME=VALUE in the installation's settings, replacing or adding that one line.
+save_setting() {
+    { sed "/^$1=/d" "$settings" && printf '%s=%q\n' "$1" "$2"; } >"$settings.partial"
     chmod --reference="$settings" "$settings.partial"
     mv "$settings.partial" "$settings"
-    FP_CONTACTS_MIGRATION=$1
+    printf -v "$1" '%s' "$2"
 }
-# Compose: the network of Contacts' contacts-migration egress profile, internal unless the operator allowed imports.
-# A network of the other kind is replaced. Contacts' container is removed with it, because the controller refuses a
-# kept container whose networks differ from the approved ones; reconciling creates it again.
-contacts_migration_network() {
-    local name="${project}_contacts-migration" internal=true host='' other options=()
-    if [[ "$FP_CONTACTS_MIGRATION" == 1 ]]; then internal=false; else options=(--internal); fi
+# egress_network APP NAME OPEN SUBNET: Compose: the network of an egress profile of APP, internal unless OPEN is 1. A
+# network of the other kind is replaced. APP's container is removed with it, because the controller refuses a kept
+# container whose networks differ from the approved ones; reconciling creates it again.
+egress_network() {
+    local app=$1 name="${project}_$2" open=$3 subnet=$4 internal=true host='' other options=()
+    if [[ "$open" == 1 ]]; then internal=false; else options=(--internal); fi
     [[ "$(docker network inspect "$name" --format '{{.Internal}}' 2>/dev/null)" != "$internal" ]] || return 0
-    [[ ! -f "$state/workload-contacts" ]] || host=$(sed -n 2p "$state/workload-contacts")
+    [[ ! -f "$state/workload-$app" ]] || host=$(sed -n 2p "$state/workload-$app")
     if docker network inspect "$name" >/dev/null 2>&1; then
         other=$(docker network inspect "$name" --format '{{range .Containers}}{{println .Name}}{{end}}' | grep -vx "$host" | grep . || true)
-        [[ -z "$other" ]] || fail "Another container uses the network $name: $other. Stop it first."
-        stop_workload contacts
+        [[ -z "$other" ]] || fail "Another container uses the network $name: $other. Stop it, then run the same command again."
+        stop_workload "$app"
     fi
     # Also after an interruption between the two: the container may still name the earlier network.
     if [[ -n "$host" ]] && docker inspect "$host" --format '{{json .NetworkSettings.Networks}}' 2>/dev/null |
@@ -227,8 +230,20 @@ contacts_migration_network() {
         docker rm -f "$host" >/dev/null
     fi
     if docker network inspect "$name" >/dev/null 2>&1; then docker network rm "$name" >/dev/null; fi
-    [[ -z "${FP_CONTACTS_MIGRATION_SUBNET:-}" ]] || options+=(--subnet "$FP_CONTACTS_MIGRATION_SUBNET")
+    [[ -z "$subnet" ]] || options+=(--subnet "$subnet")
     docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "$name" >/dev/null
+}
+# These networks have no member until their applications run, so Compose would not create them. All are internal unless
+# the operator allowed the access at the first install, with contacts-migration-access or with outside-access.
+egress_networks() {
+    egress_network mail mail "$FP_MAIL_PUBLIC_HOSTS" "${FP_MAIL_SUBNET:-}"
+    egress_network calendar calendar "$(calendar_subscriptions_open)" "${FP_CALENDAR_SUBNET:-}"
+    egress_network files files-external "$FP_FILES_EXTERNAL_STORAGE" "${FP_FILES_EXTERNAL_SUBNET:-}"
+    egress_network contacts contacts-migration "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}"
+}
+# The calendar servers approved with outside-access, as [{origin, cidr, ports}]. Without any, Calendar's network is closed.
+calendar_subscriptions_open() {
+    if [[ -s "$state/calendar-subscriptions.json" && "$(cat "$state/calendar-subscriptions.json")" != '[]' ]]; then echo 1; else echo 0; fi
 }
 # Whether the installation Contacts runs has both import inputs approved, as the controller sees it.
 contacts_migration_approved() {
@@ -240,18 +255,88 @@ contacts_migration_approved() {
         .inputs.egress["contacts-migration"] == "contacts-migration" and
         .inputs.secrets["contacts-migration-oauth"] == "operator"' <<<"$handoff" >/dev/null
 }
-# Starts Contacts again with its current inputs and network.
-start_contacts() {
+# Starts APP again with its current inputs and network.
+start_application() {
     local fence host request
-    { read -r fence; read -r host; read -r request; } <"$state/workload-contacts"
+    { read -r fence; read -r host; read -r request; } <"$state/workload-$1"
     sync_inputs
-    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
-        fail 'Contacts did not restart. See suite.sh status.'
-    workload_ready "$host" || fail 'Contacts did not become ready. See suite.sh status.'
+    reconcile_connected "$request" "$fence" ||
+        fail "${1^} did not restart, but the change is saved. Run the same command again."
+    workload_ready "$host" || fail "${1^} did not become ready. See suite.sh status."
+}
+# Gives the running installation the network access that the settings and approvals name now. APP is the application
+# concerned.
+apply_outside_access() {
+    if [[ "$fp_target" == kubernetes ]]; then
+        release true
+        # Also for a disabled application, which reads them when an administrator enables it.
+        sync_inputs
+        # A new Pod, so that a connection opened before does not outlive the policy.
+        stop_workload "$1"
+    else
+        # The container goes first, also when only its inputs changed.
+        stop_workload "$1"
+        egress_networks
+        approve_inputs
+        refresh_controller
+        hold_repairs
+    fi
+}
+# The address of HOST as this machine finds it now, IPv4 if there is one.
+server_address() {
+    local found
+    found=$(getent ahostsv4 "$1" || getent ahostsv6 "$1") || return
+    awk 'NR == 1 {print $1}' <<<"$found"
+}
+show_outside_access() {
+    on_off() { if [[ "$1" == 1 ]]; then echo on; else echo off; fi; }
+    printf '%-24s %s\n' mail-public-hosts "$(on_off "$FP_MAIL_PUBLIC_HOSTS")" \
+        files-external-storage "$(on_off "$FP_FILES_EXTERNAL_STORAGE")" \
+        calendar-subscriptions "$([[ "$(calendar_subscriptions_open)" == 0 ]] && echo off ||
+            jq -r '[.[] | "\(.origin) (\(.cidr | split("/")[0]))"] | join(", ")' "$state/calendar-subscriptions.json")"
+    echo "Contacts' import sources: $(on_off "$FP_CONTACTS_MIGRATION") (contacts-migration-access)"
 }
 certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
+}
+# Certificates last 90 days. Every start, update and restore renews them once they have less than this many days left,
+# also after they have expired: services refuse each other then, for example when the suite was off for a long time or
+# a backup is old. Meanwhile the commands an administrator runs, and the Administrative Shell, name the renewal.
+certificate_days=35
+# renew_due_certificates [stop]: with stop, services may be running. They read their certificate only when they start, so
+# they stop first; interrupted afterwards, the suite is stopped and a start continues.
+renew_due_certificates() {
+    ! no_certificate_due "$certificate_days" || return 0
+    say "Certificates have expired or expire within $certificate_days days. Renewing them" >&2
+    if [[ "${1:-}" == stop ]]; then quiesce; fi
+    certificates reissue "$certificate_days" && return
+    # Those that are left are still from the same authorities, so the suite works with them until the first one ends.
+    certificates check 0 >/dev/null ||
+        fail 'A certificate has expired and could not be renewed, so the services cannot start. Repair the cause named above, then run the same command again.'
+    echo 'Warning: the certificates could not be renewed. The suite starts with those it has.' >&2
+}
+# no_certificate_due DAYS: fails if one is due. Ends the command, before it stops anything, if they cannot be renewed.
+no_certificate_due() {
+    local status=0
+    certificates check "$1" >/dev/null || status=$?
+    ((status < 2)) || fail 'The certificates cannot be checked. Nothing was changed.'
+    return "$status"
+}
+# Tells the administrative Gateway when the certificates expire. A Gateway of an earlier release refuses a setting that it
+# does not know, so only this installer's own Gateway is told for the first time.
+announce_certificates() {
+    local first=()
+    [[ "$(installer_revision)" != "$FP_SUITE_TAG" ]] || first=(new)
+    certificates announce "${first[@]}"
+}
+certificate_warning() {
+    local listed
+    listed=$(certificates check "$certificate_days") ||
+        echo "Warning: a certificate expires within $certificate_days days. Run: bash tools/installer/suite.sh reissue-certificates" >&2
+    # Certificates that the operator put in place are only named.
+    awk -v days="$certificate_days" '/yours to renew$/ && ($1 == "?" || $1 + 0 < days) {
+        print "Warning: a certificate of your own needs attention:" $0 }' <<<"$listed" >&2
 }
 # The platform publisher reads standard input for install-index.
 publisher() {
@@ -260,6 +345,29 @@ publisher() {
 }
 fp_target=compose
 controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
+controller_hold() { dc exec -T controller /usr/local/bin/fp-deployment-controller hold-repairs; }
+# The controller starts the workload of an active application again when it is missing. Not while this command works: it
+# may have stopped the workload on purpose, and starts it itself. The hold lasts until this process ends or its
+# controller does, so a new controller needs a new one. Without a controller, or with one of an earlier revision, there
+# is nothing to hold. An attempt that is under way ends first. Commands that stop everything take no hold: they stop
+# the controller itself first (stop_applications, quiesce), whatever state it is in.
+repair_hold=
+hold_repairs() {
+    local answer pid
+    [[ -d "$state" ]] || return 0
+    [[ -z "$repair_hold" ]] || exec {repair_hold}>&-
+    answer=$(mktemp)
+    exec {repair_hold}> >(controller_hold >"$answer" 2>/dev/null)
+    pid=$!
+    for _ in $(seq 1 300); do
+        [[ ! -s "$answer" ]] && kill -0 "$pid" 2>/dev/null || break
+        sleep 0.2
+    done
+    if [[ ! -s "$answer" ]] && kill -0 "$pid" 2>/dev/null; then
+        echo 'Warning: the deployment controller did not answer within a minute. It may be starting a missing application again at the same time as this command.' >&2
+    fi
+    rm -f "$answer"
+}
 # Runs an operator command like operator, with FILE readable at /enrollment/invitation.
 operator_file() {
     local file=$1 service=$2 database=$3
@@ -277,6 +385,7 @@ refresh_controller() { dc up -d --wait --no-deps --force-recreate controller >/d
 # the controller rotated. The Compose controller loads
 # images itself and reads FP_HOME/runtime/sources and the application inputs directly.
 import_images() { :; }
+sync_secrets() { :; }
 prepare_image() { :; }
 secure_sources() { :; }
 archive_cluster() { :; }
@@ -558,6 +667,7 @@ upgrade_sign_in_policy() {
 }
 
 start_platform() {
+    renew_due_certificates stop
     upgrade_sign_in_policy
     # Installations created before Identity, fp_auth and the Registry wrote to Audit gain their writer keys here;
     # existing keys stay.
@@ -580,6 +690,7 @@ start_platform() {
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
     configure settings-gateway
+    announce_certificates
     if ! done_stage authorization-controller; then
         dc up -d --wait postgres >/dev/null
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
@@ -592,21 +703,7 @@ start_platform() {
             'mkdir -p /data/fuzzypeanut-files && chown 999:999 /data /data/fuzzypeanut-files && chmod 0700 /data'
         mark storage-volume
     fi
-    # The approved egress networks of Mail, Calendar and Files' external storage have no member until those workloads
-    # run, so Compose would not create them. All are internal; Mail's is not if the operator allowed public mail hosts at
-    # installation, nor is external storage's if the operator allowed it (FP_FILES_EXTERNAL_STORAGE=1).
-    local name options
-    for name in mail calendar files-external; do
-        docker network inspect "${project}_$name" >/dev/null 2>&1 && continue
-        options=(--internal)
-        [[ "$name" == mail && "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && options=()
-        [[ "$name" == mail && -n "${FP_MAIL_SUBNET:-}" ]] && options+=(--subnet "$FP_MAIL_SUBNET")
-        [[ "$name" == calendar && -n "${FP_CALENDAR_SUBNET:-}" ]] && options+=(--subnet "$FP_CALENDAR_SUBNET")
-        [[ "$name" == files-external && "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] && options=()
-        [[ "$name" == files-external && -n "${FP_FILES_EXTERNAL_SUBNET:-}" ]] && options+=(--subnet "$FP_FILES_EXTERNAL_SUBNET")
-        docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
-    done
-    contacts_migration_network
+    egress_networks
     # An installation made by an earlier release receives the Identity scopes this release grants.
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-trust
@@ -617,6 +714,7 @@ start_platform() {
     # current networks on every start; the controller also needs the connected network's ID.
     approve_inputs
     refresh_controller
+    hold_repairs
     platform_ready
 }
 
@@ -900,7 +998,7 @@ reconcile_connected() {
         if answer=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 >/dev/null); then return 0; fi
         # Kubernetes gives the Pods of a removed workload 30 seconds to end.
         [[ "$answer" != *ADAPTER_WORKLOAD_DELETING* ]] || limit=15
-        [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED|WORKLOAD_DELETING) ]] &&
+        [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED|CLEANUP_FAILED|WORKLOAD_DELETING) ]] &&
             (( attempt < limit )) || break
         sleep 3
     done
@@ -1081,7 +1179,11 @@ stop_workload() {
 # Stops the default applications and every plugin installed in the Administrative Shell (all workloads the controller
 # runs on the connected network).
 stop_applications() {
-    local app container
+    local app container controllers
+    # The controllers first: an attempt that is under way would start an application again behind this command.
+    controllers=$(running_controllers)
+    # shellcheck disable=SC2086
+    [[ -z "$controllers" ]] || docker stop $controllers >/dev/null
     for app in "${apps[@]}"; do stop_workload "$app"; done
     for container in $(docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
         docker stop "$container" >/dev/null
@@ -1631,6 +1733,13 @@ teardown() {
         docker rm -f "$container" >/dev/null
     done
     dc down --remove-orphans >/dev/null 2>&1 || true
+    # What comes next may be older, or an earlier release that takes an existing network as it is. start creates them.
+    local network
+    for network in mail calendar files-external contacts-migration; do
+        [[ "$(docker network inspect "${project}_$network" --format '{{.Internal}}' 2>/dev/null)" != false ]] ||
+            docker network rm "${project}_$network" >/dev/null 2>&1 ||
+            echo "Warning: the network ${project}_$network could not be removed and still reaches outside. An earlier release would use it as it is." >&2
+    done
 }
 
 # Stop every writer: the controllers first, so that none restarts an application, then the applications, then the
@@ -1707,10 +1816,11 @@ restore() {
          ! tar tzf /installation.tar.gz verified-plan >/dev/null 2>&1 || rm -rf /home/verified-plan
          tar xzpf /installation.tar.gz --same-owner -C /home'
 
-    FP_CONTACTS_MIGRATION=0
+    FP_CONTACTS_MIGRATION=0 FP_FILES_EXTERNAL_STORAGE=0
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
+    renew_due_certificates
     import_images restore
     restore_objects "$source"
     restore_cluster "$source"
@@ -2015,11 +2125,26 @@ update() {
     rm -rf -- "$home"/backups/before-update-*.partial
     printf '%s %s %s\n' "$old" "$new" "$target" >"$home/update-in-progress"
     say 'Stopping FuzzyPeanut for the update'
-    quiesce
-    backup "$target"
-    say "Updating $old -> $new"
     # errexit is ignored inside a subshell used as a condition, so the status is taken afterwards instead.
     local status=0
+    set +e
+    ( set -e
+        quiesce
+        # Before anything asks the database, which may have refused, and before the backup: an earlier installer that a
+        # rollback uses may not renew them, so all of them get their full 90 days.
+        say 'Renewing the certificates'
+        certificates reissue 91
+        sync_secrets
+        backup "$target"
+    )
+    status=$?
+    set -e
+    if [[ $status != 0 ]]; then
+        echo 'The update could not begin; starting the installation from before it again.' >&2
+        rollback_update
+        fail "Update to $new did not begin, for the reason above. Nothing was lost."
+    fi
+    say "Updating $old -> $new"
     set +e
     ( set -e
         export FP_SUITE_TAG=$new
@@ -2107,8 +2232,10 @@ update() {
         exit 1
     fi
     mv -f "$home/update-in-progress" "$home/last-update"
-    echo "Updated to $new. The backup from before the update is $target; suite.sh rollback returns to it."
+    unstarted=0
+    finish "Updated to $new" ". The backup from before the update is $target; suite.sh rollback returns to it." || unstarted=$?
     administration_notice
+    return "$unstarted"
 }
 
 # Records the keys that a rollback keeps revoked (carried, set by rollback_update), as the last step before the teardown,
@@ -2147,13 +2274,23 @@ unapproved_notice() {
 # Applications that did not start afterwards set unstarted to finish's status.
 # --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
 # The same holds after an unfinished restore of another backup, whose database can lack the keys, the journal or both.
+# renewable_backup SUITE: whether the installer SUITE can bring back $target. One from before certificates were renewed at
+# a restore deletes the current data first and then cannot start with expired certificates.
+renewable_backup() {
+    [[ -d "$target" ]] && ! grep -q '^renew_due_certificates()' "$1" || return 0
+    docker run --rm --network none --tmpfs /owner -v "$target/installation.tar.gz:/installation.tar.gz:ro" \
+        -v "$checkout/$installer/certificates.py:/certificates.py:ro" --entrypoint sh "$python_image" -ec \
+        'tar xzf /installation.tar.gz -C /owner --strip-components=1 --exclude=runtime/packages --exclude=runtime/sources runtime
+         python -B /certificates.py check 0' >/dev/null
+}
 rollback_update() {
     local carried='' unfinished='' record old new target tooling signer named trusted requested=1 revoked='{}' status=0 revocations=$home/revoked-publishers.json
     local -a action
-    local start='bash tools/installer/suite.sh start'
+    local start='bash tools/installer/suite.sh start' expired_backup
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
+    expired_backup="The certificates in the backup from before the update have expired, and the installer of $old cannot renew them, so $old could not start. Nothing was changed."
     [[ ! -f "$home/update-in-progress" ]] || requested=0
     if [[ -d "$target" ]]; then
         check_backup "$target" "$old"
@@ -2206,6 +2343,8 @@ rollback_update() {
         fi
         carried=$revoked
     fi
+    # The earlier installer's start may not renew certificates.
+    [[ ${action[0]} != start ]] || renew_due_certificates stop
     if [[ "$(installer_revision)" == "$old" ]]; then
         if [[ ${action[0]} == restore ]]; then
             restore "${action[@]:1}"
@@ -2218,6 +2357,7 @@ rollback_update() {
         # unpacked and checked before anything is stopped.
         tooling=$(dirname "$checkout")/$old
         release_previous "$old"
+        renewable_backup "$tooling/$installer/suite.sh" || fail "$expired_backup"
         record_revocations
         teardown
         # An earlier installer's restore does not record that it deletes the data.
@@ -2237,6 +2377,11 @@ rollback_update() {
         git -C "$checkout" worktree add -q --detach "$tooling/checkout" "$old" || {
             rmdir "$tooling"
             fail "Rollback needs revision $old in this checkout. Fetch it, then run rollback again. Nothing was changed."
+        }
+        renewable_backup "$tooling/checkout/$installer/suite.sh" || {
+            git -C "$checkout" worktree remove --force "$tooling/checkout"
+            rmdir "$tooling"
+            fail "$expired_backup"
         }
         record_revocations
         teardown
@@ -2350,6 +2495,10 @@ case "${1:-}" in
   install | backup | restore | update | rollback | start | stop | remove | reissue-certificates) claim_installation ;;
 esac
 case "${1:-}" in
+  install | start | mail-servers | files-external-storage | contacts-migration | \
+    contacts-migration-access) hold_repairs ;;
+esac
+case "${1:-}" in
   install)
     preflight
     [[ -f "$state/directory" ]] || identity_preflight
@@ -2392,6 +2541,7 @@ case "${1:-}" in
     unpause_writers || fail 'Some services are paused and do not continue.'
     start_platform
     reconcile_applications
+    certificate_warning
     finish Started ". Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
     ;;
   stop)
@@ -2402,8 +2552,11 @@ case "${1:-}" in
   status)
     [[ ! -f "$state/directory" ]] || follow_workloads
     show_status
+    [[ ! -f "$state/directory" ]] || certificate_warning
     ;;
   health)
+    [[ ! -f "$state/initialized" ]] || certificates check 0 >/dev/null ||
+        fail 'A certificate has expired, so services refuse each other. Run: bash tools/installer/suite.sh reissue-certificates'
     check_shells
     # The Shells answer without asking the services behind them.
     platform_ready 15
@@ -2415,17 +2568,31 @@ case "${1:-}" in
     [[ -z "$stopped" ]] || fail "Installed but not running: $stopped. To start them: bash tools/installer/suite.sh start"
     [[ -z "$broken" ]] || fail "Installed but not running: $broken."
     if [[ -z "$waiting$unfinished" ]]; then echo 'Every installed application is running.'; else echo 'Every other installed application is running.'; fi
-    certificates check 14 >/dev/null ||
-        echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
+    certificate_warning
     ;;
   reissue-certificates)
-    [[ -f "$state/initialized" ]] || fail 'There is no installation to reissue certificates for.'
-    certificates reissue 30
-    platform_restart
-    platform_ready
-    stop_applications
+    [[ -z "${2:-}" || "${2:-}" == --if-due ]] || fail 'Usage: suite.sh reissue-certificates [--if-due]'
+    [[ -f "$state/directory" ]] || fail 'There is no installation to reissue certificates for.'
+    [[ ! -f "$home/update-in-progress" ]] ||
+        fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
+    refuse_unfinished_restore
+    [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
+        fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG, or run update with a newer installer, which renews the certificates too. Nothing was changed."
+    if [[ "${2:-}" == --if-due ]] && no_certificate_due "$certificate_days"; then
+        echo "No certificate expires within $certificate_days days. Nothing was changed."
+        exit 0
+    fi
+    no_certificate_due 0 || true
+    unpause_writers || fail 'Some services are paused and do not continue.'
+    # Stopped first, as in renew_due_certificates. 91 days is longer than any of them lasts, so all are renewed.
+    quiesce
+    # Whatever happens to the renewal, the suite starts again. The check below then reports the failure.
+    certificates reissue 91 || echo 'The certificates could not be renewed; starting again.' >&2
+    start_platform
     reconcile_applications
-    certificates check 30 >/dev/null && echo 'Every certificate is valid for at least 30 more days.'
+    certificates check 80 >/dev/null || fail 'A certificate was not renewed.'
+    echo 'Every certificate was renewed and is valid for 90 days.'
+    finish 'Restarted the services and applications' .
     ;;
   mail-servers)
     # Approve private IMAP/SMTP servers for Mail (INSTALL.md, "Connecting a private mail server"), replacing any earlier
@@ -2447,7 +2614,7 @@ case "${1:-}" in
     { read -r fence; read -r host; read -r request; } <"$state/workload-mail"
     sync_inputs
     stop_workload mail
-    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+    reconcile_connected "$request" "$fence" ||
         fail 'Mail did not restart. See suite.sh status.'
     workload_ready "$host" || fail 'Mail did not become ready. See suite.sh status.'
     echo 'Mail restarted with the approved servers.'
@@ -2459,7 +2626,7 @@ case "${1:-}" in
     follow_workloads
     [[ -f "${2:-}" ]] || fail 'Usage: suite.sh files-external-storage FILE'
     [[ "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] ||
-        echo 'Warning: this installation was made without FP_FILES_EXTERNAL_STORAGE=1, so Files cannot reach external storage.' >&2
+        echo 'Files cannot reach it yet. To allow it, run: bash tools/installer/suite.sh outside-access files-external-storage on' >&2
     scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.files | tr -d '\r')
     docker run --rm -i --network none -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" \
@@ -2467,7 +2634,7 @@ case "${1:-}" in
     { read -r fence; read -r host; read -r request; } <"$state/workload-files"
     sync_inputs
     stop_workload files
-    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+    reconcile_connected "$request" "$fence" ||
         fail 'Files did not restart. See suite.sh status.'
     workload_ready "$host" || fail 'Files did not become ready. See suite.sh status.'
     echo 'Files restarted with the approved external storage.'
@@ -2490,7 +2657,7 @@ case "${1:-}" in
         release true
     fi
     stop_workload contacts
-    start_contacts
+    start_application contacts
     echo 'Contacts restarted with the approved import sources.'
     [[ "$FP_CONTACTS_MIGRATION" == 1 ]] ||
         echo 'Contacts cannot reach them yet. To allow it, run: bash tools/installer/suite.sh contacts-migration-access on'
@@ -2503,22 +2670,68 @@ case "${1:-}" in
     [[ -f "$state/workload-contacts" ]] || fail 'Contacts is not installed. Run install first.'
     follow_workloads
     contacts_migration_approved || fail 'Contacts has no approved import inputs yet. Nothing was changed.'
-    save_contacts_migration "$([[ "$2" == on ]] && echo 1 || echo 0)"
-    if [[ "$fp_target" == kubernetes ]]; then
-        release true
-        # A new Pod, so that a connection opened before does not outlive the policy.
-        stop_workload contacts
-    else
-        contacts_migration_network
-        approve_inputs
-        refresh_controller
-    fi
-    start_contacts
+    save_setting FP_CONTACTS_MIGRATION "$([[ "$2" == on ]] && echo 1 || echo 0)"
+    apply_outside_access contacts
+    start_application contacts
     if [[ "$2" == on ]]; then
         echo 'Contacts may reach the import sources approved with suite.sh contacts-migration FILE.'
     else
         echo 'Contacts can no longer reach any import source. The approved sources stay on file.'
     fi
+    ;;
+  outside-access)
+    # Show, allow or end the network access of Mail, Files and Calendar to servers outside this installation, and save
+    # the choice for every later start, update and release (INSTALL.md, "Access to servers outside"). Safe to repeat,
+    # also after an interruption.
+    [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    if (( $# == 1 )); then show_outside_access; exit 0; fi
+    usage='Usage: suite.sh outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off | calendar-subscriptions add|remove HOST]'
+    if (( $# == 4 )) && [[ "$2" == calendar-subscriptions && "$3" =~ ^(add|remove)$ ]]; then server=${4#https://} server=${server%/}; else (( $# == 3 )) && server= || fail "$usage"; fi
+    case $2 in
+      mail-public-hosts) app=mail setting=FP_MAIL_PUBLIC_HOSTS ;;
+      files-external-storage) app=files setting=FP_FILES_EXTERNAL_STORAGE ;;
+      calendar-subscriptions) app=calendar setting= ;;
+      *) fail "$usage" ;;
+    esac
+    [[ "$3" =~ ^(on|off)$ || -n "$server" ]] || [[ -z "$setting" && -f "$3" ]] || fail "$usage"
+    [[ -n "$setting" || "$3" != on ]] || fail "$usage"
+    claim_installation
+    [[ ! -f "$home/update-in-progress" ]] || fail 'An update did not finish. Run update or rollback first. Nothing was changed.'
+    refuse_unfinished_restore
+    [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
+        fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG. Nothing was changed."
+    [[ -f "$state/workload-$app" ]] || fail "${app^} is not installed. Nothing was changed."
+    hold_repairs
+    installs=$(installed_workloads) || fail 'The platform did not answer. Nothing was changed.'
+    follow_workloads
+    scope=$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$app" </dev/null | tr -d '\r')
+    if [[ -z "$setting" ]]; then
+        change=()
+        if [[ -n "$server" ]]; then
+            servers= change=("$3" "https://$server")
+            if [[ "$3" == add ]]; then
+                address=$(server_address "${server%:*}") || fail "No address was found for ${server%:*}. Nothing was changed."
+                echo "${server%:*} has the address $address now."
+                change+=("$address")
+            fi
+        elif [[ "$3" == off ]]; then servers='{"destinations": []}'; else servers=$(cat "$3"); fi
+        docker run --rm -i --network none -e FP_TARGET -e FP_POD_CIDR -v "$FP_SECRETS_DIR:/owner" \
+            -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py \
+            calendar-subscriptions "$scope" "$(id -u)" "${change[@]}" <<<"$servers" >"$state/calendar-subscriptions.json.partial" ||
+            { rm -f "$state/calendar-subscriptions.json.partial"; exit 1; }
+        mv "$state/calendar-subscriptions.json.partial" "$state/calendar-subscriptions.json"
+    else
+        save_setting "$setting" "$([[ "$3" == on ]] && echo 1 || echo 0)"
+        [[ "$app" != mail ]] || configure mail-public-hosts "$scope" "$(id -u)"
+    fi
+    apply_outside_access "$app"
+    if grep -q " org.fuzzypeanut.$app\$" <<<"$installs"; then
+        start_application "$app"
+        echo "${app^} restarted. It may now reach:"
+    else
+        echo "${app^} is disabled, so nothing was started. Once it is enabled, it may reach:"
+    fi
+    show_outside_access | grep "^$2 "
     ;;
   grant-administration)
     # Give the first administrator an application's administrative permissions, as a new installation does (INSTALL.md,
@@ -2559,7 +2772,10 @@ case "${1:-}" in
     rollback_update "${2:-}"
     exit "$unstarted"
     ;;
-  backup) backup "${2:-}" ;;
+  backup)
+    backup "${2:-}"
+    certificate_warning
+    ;;
   restore)
     restore "${2:-}" "${3:-}" "${4:-}"
     # The rollback that runs this checks at its own end, and names the right installer.
@@ -2633,5 +2849,5 @@ If it expires, run recover-administrator again.
 EOF
     ;;
   remove) remove_installation "${2:-}" ;;
-  *) sed -n '2,10p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,12p' "$0" >&2; exit 2 ;;
 esac

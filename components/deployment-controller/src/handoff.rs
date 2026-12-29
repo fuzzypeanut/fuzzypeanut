@@ -113,6 +113,24 @@ pub async fn native_installations(organization: &str, target: &str, activation: 
     serde_json::from_value(queue["installations"].clone()).map_err(|_| "HANDOFF_RESPONSE_INVALID")
 }
 
+/// An installation the Registry has activated and whose fence is current.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+pub struct ActiveInstall {
+    pub request_id: String,
+    pub fence: String,
+    pub plugin_id: String,
+    pub services: Vec<String>,
+}
+
+pub async fn active_installations(organization: &str, target: &str) -> Result<Vec<ActiveInstall>, &'static str> {
+    let queue = call(organization,"native-install","queue",
+        &format!("/internal/v1/registry/execution/native-queue/{target}/active"),
+        &format!("registry:list-native-installs:{target}"),None).await?;
+    if queue["organization"]!=organization || queue["target"]!=target { return Err("HANDOFF_RESPONSE_INVALID"); }
+    serde_json::from_value(queue["installations"].clone()).map_err(|_| "HANDOFF_RESPONSE_INVALID")
+}
+
 pub async fn observe(organization: &str, request: &str, fence: &str, target: &str, state: &str)
     -> Result<(), &'static str>
 {
@@ -126,6 +144,17 @@ pub async fn observe(organization: &str, request: &str, fence: &str, target: &st
         &format!("/internal/v1/registry/execution/{state}/{target}"),
         &format!("registry:{action}:{target}"), None).await?;
     if snapshot["state"] != state || snapshot["target"] != target {
+        return Err("HANDOFF_RESPONSE_INVALID");
+    }
+    Ok(())
+}
+
+/// Withdraws the running report of a fence whose workload is about to be removed. An answer also confirms the fence.
+pub async fn withdraw(organization: &str, request: &str, fence: &str, target: &str) -> Result<(), &'static str> {
+    let answer = call(organization, request, fence,
+        &format!("/internal/v1/registry/execution/withdrawn/{target}"),
+        &format!("registry:withdraw-running:{target}"), None).await?;
+    if answer["target"] != target || !matches!(answer["state"].as_str(), Some("submitted" | "activated")) {
         return Err("HANDOFF_RESPONSE_INVALID");
     }
     Ok(())

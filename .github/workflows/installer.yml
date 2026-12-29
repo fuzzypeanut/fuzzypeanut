@@ -68,10 +68,12 @@ jobs:
           bash components/deploy/tests/owner-dev-audit.sh
           bash tools/installer/tests/packager-inputs.sh
           bash tools/installer/tests/withhold-test.sh
+          bash tools/installer/tests/candidate-test.sh
           bash tools/installer/tests/withhold-error-test.sh
           bash tools/installer/tests/reconcile-retry.sh
           bash tools/installer/tests/missing-applications.sh
           bash tools/installer/tests/contacts-migration.sh
+          bash tools/installer/tests/outside-access.sh
           bash tools/installer/tests/application-permissions.sh
           bash tools/installer/tests/egress-profiles.sh
           bash tools/distribution/check-namespace.sh
@@ -104,8 +106,12 @@ jobs:
           bash tools/installer/tests/rollback-trust.sh
           # PRD 0095 R-20: an update neither fails on an application that is disabled or uninstalled nor enables it.
           bash tools/installer/tests/disabled-update.sh
+          # An update never runs the old deployment controller beside the new Registry.
+          bash tools/installer/tests/update-stops-first.sh
           # The installer waits for the sign-in services too, and health names a service that is not ready.
           bash tools/installer/tests/sign-in-ready.sh
+          # Certificate renewal: what is due, an application's own, and everything after it has expired.
+          bash tools/installer/tests/certificates.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
             -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \
@@ -280,6 +286,18 @@ jobs:
           FP_CARGO_JOBS: '4'
           FP_TEST_OFFLINE: '1'
         run: bash tools/installer/tests/qualify.sh
+      # PRD 0061: only when started by hand, from the pinned sources. The images are built from this checkout, so a green run
+      # alone does not prove gate G-5 of PRD 0095. Uses the new installation that the offline case above leaves.
+      - name: Sustain Office collaboration and the presenter windows
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 60
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence/office
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_TEST_PHASES: office presenter
+          FP_TEST_KEEP: '1'
+        run: bash tools/installer/tests/foundation-applications.sh
       - name: Collect diagnostics
         if: failure()
         env:
@@ -616,6 +634,34 @@ jobs:
             python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
             --require-hashes -r /tests/requirements.lock --dest /wheels
           bash tools/installer/tests/replicas.sh
+      # As in clean-install, on a new Restricted K3s node: replicas.sh removed its own.
+      - name: Sustain Office collaboration and the presenter windows
+        id: office
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 60
+        env:
+          FP_HOME: ${{ runner.temp }}/office
+          FP_EVIDENCE: ${{ runner.temp }}/evidence/office
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_TARGET: helm
+          FP_TEST_PHASES: office presenter
+          FP_TEST_KEEP: '1'
+        run: bash tools/installer/tests/foundation-applications.sh
+      - name: Collect diagnostics
+        if: failure() && steps.office.outcome == 'failure'
+        run: |
+          # Run against the test node itself, even if kubeconfig creation failed.
+          kubectl() { docker exec fp-ci-k3s kubectl "$@"; }
+          kubectl get pods,pvc,networkpolicies -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          # Why PostgreSQL's container ended before, such as OOMKilled, and its last lines.
+          kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].lastState}{"\n"}' || true
+          kubectl -n fuzzypeanut-system logs postgres-0 --previous --tail 30 || true
+          for namespace in fuzzypeanut-system fp-workloads; do
+            for pod in $(kubectl -n "$namespace" get pods -o name 2>/dev/null); do
+              echo "== $namespace $pod"; kubectl -n "$namespace" logs "$pod" --tail 40 --all-containers 2>&1 || true
+            done
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

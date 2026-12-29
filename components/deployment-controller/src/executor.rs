@@ -839,9 +839,25 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
             Err(error) if error == crate::provision::DATABASE_FAILED && matches!(adapter.target, Target::Compose) => Err(error),
             Err(error) if engine_was_silent(&adapter.target, error) => Err(error),
             Err(error) => {
+                // Before the workload goes, so that the Registry does not activate an installation that has none. An
+                // answer also confirms the fence, so a Registry that was only slow does not cost the workload.
+                let standing = if error == "HANDOFF_DENIED" { Err(error) } else { withdraw(&fence).await };
+                if error == "HANDOFF_UNAVAILABLE" && standing.is_ok() {
+                    if !watch { return Err(error); }
+                    eprintln!("{error}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
                 match adapter.cleanup(&owner, connected, organization, enrollment.as_ref()).await {
-                    Ok(true) if error == "HANDOFF_DENIED" => {
-                        if let Err(report) = handoff::observe(organization, request, nonce, target, "cleaned").await {
+                    Ok(true) if standing == Err("HANDOFF_DENIED") => {
+                        let retired = match (&enrollment, &adapter.target) {
+                            (Some(enrollment), Target::Compose) => enrollment
+                                .retire_left(std::path::Path::new(&credential_root()), &owner, organization).await,
+                            _ => Ok(()),
+                        };
+                        if let Err(cleanup) = retired {
+                            eprintln!("{cleanup} during cleanup after {error}");
+                        } else if let Err(report) = handoff::observe(organization, request, nonce, target, "cleaned").await {
                             eprintln!("{report} while recording completed cleanup");
                         }
                     }
@@ -859,6 +875,49 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
             eprintln!("{error}");
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// How long a removal waits for a silent Registry. Longer than a signed report stays valid (five seconds), so none that
+/// was sent before is recorded after the removal.
+const SILENCE: Duration = Duration::from_secs(10);
+
+/// Withdraws the running report before a removal. A Registry that stays silent cannot confirm the fence either, so the
+/// removal then goes on without it.
+async fn withdraw(fence: &Fence<'_>) -> Result<()> {
+    let started = std::time::Instant::now();
+    loop {
+        match handoff::withdraw(fence.organization, fence.request, fence.nonce, fence.target).await {
+            Err("HANDOFF_UNAVAILABLE") if started.elapsed() < SILENCE => tokio::time::sleep(Duration::from_secs(1)).await,
+            answer => return answer,
+        }
+    }
+}
+
+/// Whether an active installation lacks one of its workloads: it is gone, being removed or, on Compose, stopped.
+pub(crate) async fn missing(target: &str, organization: &str, request: &str, nonce: &str, services: &[String]) -> Result<bool> {
+    let adapter = Adapter::new(target)?;
+    for service in services {
+        if !adapter.present(&workload_name(organization, request, nonce, service)).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Starts what an active installation lacks. Unlike `reconcile` a failure removes nothing: the installation is in use, and
+/// what is there may work. Only a denied fence ends as in every other pass, with the removal of what belongs to it.
+pub(crate) async fn restart(target: &str, organization: &str, request: &str, nonce: &str) -> Result<()> {
+    if ![organization, request, nonce].into_iter().all(identifier) {
+        return Err("INVALID_REQUEST");
+    }
+    let fence = Fence { organization, request, nonce, target };
+    let owner = fingerprint(&[organization, request, nonce]);
+    let adapter = Adapter::new(target)?;
+    let enrollment = enroll::Enrollment::from_env()?;
+    match execute(&adapter, &fence, &owner, true, enrollment.as_ref()).await {
+        Err("HANDOFF_DENIED") => reconcile(target, organization, request, nonce, false, true).await,
+        result => result,
     }
 }
 
@@ -914,7 +973,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                             crate::provision::restore_database_url(root, identity, &snapshot.plugin)?;
                         }
                         // A bundle that exists, whoever wrote it, is used as it is.
-                        enrollment.compose(root, identity, &name,
+                        enrollment.compose(root, owner, identity, &name,
                             fence.organization, &snapshot.plugin, audit).await?;
                     }
                     let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit,

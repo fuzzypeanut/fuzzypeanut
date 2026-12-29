@@ -28,11 +28,11 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
-        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -e FP_SECOND_ORGANIZATION -v "$work:/state" -v "$evidence:/evidence" \
+        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -e FP_TEST_CALENDAR_ORIGIN -e FP_SECOND_ORGANIZATION -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" \
         -v "$PWD/tools/installer/tests/accessibility.mjs:/fixture-test/accessibility.mjs:ro" \
         -v "$PWD/tools/installer/tests/accessibility-known.json:/fixture-test/accessibility-known.json:ro" -- \
-        /fixture-test/test.mjs "$1" | tee -a "$results"
+        /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # The seven applications and the IN-8 Ledger plugin keep running workloads (owner decision 2026-12-12: installing
 # Ledger, or approving anything else, leaves the earlier installations' intents executable).
@@ -82,6 +82,8 @@ database_work() {
     [[ -n $running ]] && grep -qvxF "${postgres:-none}" <<<"$running"
 }
 source tools/installer/tests/interrupt-install.sh
+source tools/installer/tests/outside-access-installed.sh
+export FP_CALENDAR_SUBNET=192.88.99.0/27
 started=$(date +%s)
 for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
 run_withheld "$work/install.out" bash "$suite" install
@@ -134,27 +136,10 @@ browser apps
 # secret; the administrator adds and installs it in the Shells only.
 bash tools/installer/tests/fixture-source.sh "$FP_HOME" "$work" >/dev/null
 browser plugin
-# Mail shares a connected mailbox, so the member qualification needs a mail server: a disposable GreenMail on
-# Mail's internal egress network with a certificate authority made for this run, approved with mail-servers.
+# The member qualification needs a mail server (mail-server.sh), approved with mail-servers.
 mail_server=fp-qual-mailserver
-mkdir -m 0755 "$work/mailserver"
-docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/mailserver:/out" -w /out "$python_image" sh -ec '
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=qualification-mail-ca \
-        -keyout ca.key -out ca.crt 2>/dev/null
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=mail -keyout tls.key -out tls.csr 2>/dev/null
-    printf "subjectAltName=DNS:mail\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n" >tls.ext
-    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt 2>/dev/null
-    openssl pkcs12 -export -in tls.crt -inkey tls.key -name greenmail -passout pass:qualification -out mail.p12
-    chmod 0644 mail.p12'
-mail_password="mail-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-docker run -d --name "$mail_server" --network "${FP_PROJECT:-fuzzypeanut}_mail" --network-alias mail \
-    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 512m \
-    -v "$work/mailserver/mail.p12:/certs/mail.p12:ro" -e JAVA_OPTS=-Xmx256m \
-    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email -Dgreenmail.users=alice:$mail_password@example.test -Dgreenmail.tls.keystore.file=/certs/mail.p12 -Dgreenmail.tls.keystore.password=qualification" \
-    greenmail/standalone@sha256:d556b8c7df01ba04a0e0f67dacab2c5f75a61207a51774e0654c179b83a671e1 >/dev/null
-jq -n --rawfile ca "$work/mailserver/ca.crt" '{servers: [{id: "household", name: "Household mail", ca: $ca,
-    imap: {host: "mail", port: 3993, security: "tls"}, smtp: {host: "mail", port: 3465, security: "tls"},
-    domains: ["example.test"]}]}' >"$work/mail-servers.json"
+source tools/installer/tests/mail-server.sh
+start_mail_server "$mail_server" "${FP_PROJECT:-fuzzypeanut}_mail"
 bash "$suite" mail-servers "$work/mail-servers.json"
 pass 'mail-servers approved a private mail server for Mail and restarted it'
 workloads_running 'after the Ledger install and mail-servers'
@@ -198,6 +183,7 @@ browser external
     { echo 'Nothing reached the external bucket.' >&2; exit 1; }
 pass 'the external folder content is in the approved bucket under its prefix'
 docker rm -f "$external_server" >/dev/null
+outside_access "${FP_PROJECT:-fuzzypeanut}_calendar"
 browser seed
 browser verify
 # PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
@@ -210,11 +196,15 @@ pass 'rerunning install on a finished installation changed nothing'
 bash tools/installer/tests/check-suite-dependencies.sh "fuzzypeanut-registry:$(cat "$FP_HOME/tag")" "$FP_HOME/runtime/operator"
 bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
+source tools/installer/tests/certificate-renewal.sh
 bash "$suite" stop
 bash "$suite" start
 workloads_running 'after stop and start'
 browser verify
-pass 'stop and start preserved the account, session and data'
+outside_opened 'after stop and start'
+browser subscriptions on
+pass 'stop and start preserved the account, session, data and outside access'
+certificate_renewal
 
 sudo systemctl restart docker
 bash "$suite" start
@@ -222,23 +212,29 @@ bash "$suite" health
 browser verify
 pass 'after a Docker daemon restart, start recovered every application with its data'
 
-bash "$suite" backup "$work/backup"
+expired_backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the backup directory is 0700 and every backup file is 0600'
 postgres_evidence "before remove"
+outside_stop_server
 bash "$suite" remove --delete-data
 [[ ! -e "$FP_HOME" ]]
 [[ -z $(docker volume ls -q --filter label=com.docker.compose.project=fuzzypeanut) ]]
 pass 'remove --delete-data deleted the installation and its volumes'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
+renewed_by_restore
 bash "$suite" health
 workloads_running 'after restore'
 browser signin
 browser apps
 browser verify
-pass 'restore from the backup recovered the account and data on an empty installation'
+outside_opened 'after restore'
+outside_start_server "${FP_PROJECT:-fuzzypeanut}_calendar"
+browser subscriptions on
+outside_stop_server
+pass 'restore from the backup recovered the account, data and outside access on an empty installation'
 
 # Operator recovery of the first administrator after losing every browser-held factor (AR-3).
 run_withheld "$work/recover.out" bash "$suite" recover-administrator
@@ -316,7 +312,7 @@ bash "$suite" start 2>&1 | tee "$work/start-reenabled.out"
 if grep -q Warning "$work/start-reenabled.out"; then echo 'start warned after the re-enablement' >&2; exit 1; fi
 workloads_running 'after start following the re-enablement'
 pass 'after re-enabling Calendar and Mail, suite.sh status reports both running and suite.sh start reconciles every application with no warning'
-browser verify
+browser verify restore-trash
 # Issue #124: Ledger reinstalls from Available plugins after a retained uninstall and after a purge (reinstall.sh).
 # The Registry's operator CLI runs as suite.sh's operator does, in the Registry's network namespace.
 registry_catalog() {

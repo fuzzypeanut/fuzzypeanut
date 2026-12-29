@@ -40,7 +40,11 @@ into Registry, Gateway or the controller.
    connection credentials, a pinned TLS root and
    `FP_PURGE_RECEIPT_KEY_FILE`. The script runs using existing PostgreSQL
    and OpenSSL tooling on an isolated maintenance workload or operator
-   host. An active hold prevents deletion. Deletion, verification, scope
+   host. An application with content outside its database answers `waiting`
+   until that content is removed: the script then signs nothing and exits
+   with 3 and says how much is left. (An SQL error also ends with 3.)
+   Remove the content as the application's guide says and run it again.
+   An active hold prevents deletion. Deletion, verification, scope
    retirement and the count of removed rows commit atomically. No ordinary
    app is started and no routes or grants are published.
 6. Submit the signed result with `catalog purge complete ORG REQUEST RECEIPT_FILE`.

@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
+// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | subscriptions | seed | open_document | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
 //   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
@@ -29,7 +29,11 @@
 //   webdav_revoke  the tree rclone synchronized is in the Files API with revisions and trash; revocation ends access
 //   external  after suite.sh files-external-storage, an external folder on the approved destination stores and reads
 //           back a file (PRD 0048)
+//   subscriptions on|off  Calendar reads a subscription from the server approved with suite.sh outside-access and refuses
+//           another; with off it refuses both
 //   seed    synthetic records in all seven applications, recorded for later phases
+//   open_document  types in the seeded document, creates /state/document-open, waits for /state/document-back, reloads
+//           the page, types again and finds all of it saved
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
 //           re-enrolls with the recovery invitation in a browser holding nothing, and the same account remains
@@ -41,6 +45,8 @@
 //           installed again from Available plugins and serves with the same database and data, then uninstalled again
 //   reinstall_purge  the administrator confirms the purge of Ledger's retained data (the data owner then deletes it
 //           and the caller delivers the signed receipt)
+//   uninstall APP, purge APP  for organization-removal.sh: the administrator uninstalls an application of FP_ORGANIZATION
+//           with its data retained, and later confirms the permanent deletion of that data
 //   inheritance  PRD 0066 S-13: saves a server theme and a server page setup for Documents, and records what the
 //           preview for a new organization lists (/state/inheritance.json)
 //   second_organization  after second-organization.sh created it with the operator command: it uses exactly what the
@@ -1544,6 +1550,69 @@ try {
     }
   }
 
+  // Disable, then uninstall with the data retained, in Manage plugins of the organization that SHELL shows.
+  async function uninstallPlugin(shell, nav, plugin, name) {
+    await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+    await shell.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+    await shell.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+    await shell.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
+    await shell.getByRole('button', {name: `Uninstall ${plugin}`, exact: true}).click()
+    const uninstallDialog = shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
+    const uncertain = uninstallDialog.getByText('Uninstall could not be confirmed. Retry to check the same request.', {exact: true})
+    const rejected = shell.getByText('Uninstall was rejected. Review the current plugin status.', {exact: true})
+    async function confirmUninstall() {
+      const [request] = await Promise.all([
+        shell.waitForRequest(r => r.method() === 'PUT' && r.url() === `${admin}/api/v1/admin/plugins/uninstall`),
+        uninstallDialog.getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
+      ])
+      const headers = request.headers()
+      assert.equal(headers['x-fp-organization'], organization)
+      assert.deepEqual(request.postDataJSON(), {pluginId: plugin})
+      assert.ok(headers['idempotency-key'] && headers['if-match'])
+      return {key: headers['idempotency-key'], generation: headers['if-match']}
+    }
+    const original = await confirmUninstall()
+    let retried = false
+    // Until the controller has removed the workload, the Registry reports the uninstall's cleanup as pending. A
+    // view that did not load is opened again.
+    const row = shell.getByRole('table', {name: 'Disabled and uninstalled plugins'}).getByRole('row').filter({hasText: plugin})
+    const deadline = Date.now() + 600_000
+    while (!await row.getByText('Uninstalled, data retained', {exact: true}).count()) {
+      if (Date.now() >= deadline) {
+        throw new Error(`${name} did not finish uninstalling within the cleanup deadline.`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 3000))
+      assert.equal(await rejected.isVisible(), false, 'uninstall rejected')
+      if (await uncertain.isVisible()) {
+        // Only the still-open dialog holds the command whose acknowledgement was lost.
+        assert.equal(retried, false, 'uninstall still unconfirmed after replay')
+        retried = true
+        assert.deepEqual(await confirmUninstall(), original, 'uninstall retry changed the key or generation')
+        console.log('NOTE Replayed the original uninstall request after an unconfirmed response.')
+        continue
+      }
+      const check = row.getByRole('button', {name: `Check uninstall for ${plugin}`, exact: true})
+      if (await check.count()) await check.click()
+      else if (!await row.count()) {
+        await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
+        await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+      }
+    }
+    assert.equal(await shell.getByText('Uninstall was rejected. Review the current plugin status.').count(), 0)
+  }
+  async function confirmPurge(shell, nav, plugin) {
+    await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+    const retained = shell.getByRole('region', {name: 'Retained plugin data'})
+    await retained.getByRole('button', {name: 'Refresh retained data status'}).click()
+    await shell.getByRole('table', {name: 'Retained plugin data eligible for purge'}).getByRole('row').filter({hasText: plugin})
+      .getByRole('button', {name: 'Review purge'}).click()
+    const dialog = shell.getByRole('dialog', {name: 'Purge retained plugin data'})
+    await dialog.getByRole('checkbox').check()
+    await dialog.getByRole('button', {name: 'Confirm permanent deletion'}).click()
+    await shell.getByRole('table', {name: 'Retained data purge requests'}).getByRole('row').filter({hasText: plugin})
+      .getByText('Confirmed, awaiting signed data owner receipt', {exact: true}).waitFor()
+  }
+
   // Issue #124: Ledger, uninstalled with its data retained and then with its data purged, installs again from
   // Available plugins. Each step is a phase: the data owner's part of the purge runs between them, outside the Shells.
   async function reinstall(step) {
@@ -1575,56 +1644,7 @@ try {
         if (digest) assert.equal(report.adminTokenSha256, digest, 'Ledger holds the secret entered at its reinstallation')
         return report.database
       }
-      // Disable, then uninstall with the data retained, in Manage plugins.
-      const uninstall = async () => {
-        await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
-        await shell.getByRole('button', {name: 'Disable Ledger', exact: true}).click()
-        await shell.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
-        await shell.getByText('Disabled Ledger.', {exact: true}).waitFor()
-        await shell.getByRole('button', {name: `Uninstall ${ledger}`, exact: true}).click()
-        const uninstallDialog = shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
-        const uncertain = uninstallDialog.getByText('Uninstall could not be confirmed. Retry to check the same request.', {exact: true})
-        const rejected = shell.getByText('Uninstall was rejected. Review the current plugin status.', {exact: true})
-        async function confirmUninstall() {
-          const [request] = await Promise.all([
-            shell.waitForRequest(r => r.method() === 'PUT' && r.url() === `${admin}/api/v1/admin/plugins/uninstall`),
-            uninstallDialog.getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
-          ])
-          const headers = request.headers()
-          assert.equal(headers['x-fp-organization'], organization)
-          assert.deepEqual(request.postDataJSON(), {pluginId: ledger})
-          assert.ok(headers['idempotency-key'] && headers['if-match'])
-          return {key: headers['idempotency-key'], generation: headers['if-match']}
-        }
-        const original = await confirmUninstall()
-        let retried = false
-        // Until the controller has removed the workload, the Registry reports the uninstall's cleanup as pending. A
-        // view that did not load is opened again.
-        const row = shell.getByRole('table', {name: 'Disabled and uninstalled plugins'}).getByRole('row').filter({hasText: ledger})
-        const deadline = Date.now() + 600_000
-        while (!await row.getByText('Uninstalled, data retained', {exact: true}).count()) {
-          if (Date.now() >= deadline) {
-            throw new Error('Ledger did not finish uninstalling within the cleanup deadline.')
-          }
-          await new Promise(resolve => setTimeout(resolve, 3000))
-          assert.equal(await rejected.isVisible(), false, 'uninstall rejected')
-          if (await uncertain.isVisible()) {
-            // Only the still-open dialog holds the command whose acknowledgement was lost.
-            assert.equal(retried, false, 'uninstall still unconfirmed after replay')
-            retried = true
-            assert.deepEqual(await confirmUninstall(), original, 'uninstall retry changed the key or generation')
-            console.log('NOTE Replayed the original uninstall request after an unconfirmed response.')
-            continue
-          }
-          const check = row.getByRole('button', {name: `Check uninstall for ${ledger}`, exact: true})
-          if (await check.count()) await check.click()
-          else if (!await row.count()) {
-            await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
-            await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
-          }
-        }
-        assert.equal(await shell.getByText('Uninstall was rejected. Review the current plugin status.').count(), 0)
-      }
+      const uninstall = () => uninstallPlugin(shell, nav, ledger, 'Ledger')
       // Install Ledger from Available plugins, as the administrator did the first time; returns its secret's digest.
       const install = async label => {
         await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
@@ -1662,16 +1682,7 @@ try {
         await writeFile('/state/reinstall.json', JSON.stringify(before), {mode: 0o600})
         pass('Ledger was uninstalled again with its data retained, ready for the purge')
       } else if (step === 'purge') {
-        await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
-        const retained = shell.getByRole('region', {name: 'Retained plugin data'})
-        await retained.getByRole('button', {name: 'Refresh retained data status'}).click()
-        await shell.getByRole('table', {name: 'Retained plugin data eligible for purge'}).getByRole('row').filter({hasText: ledger})
-          .getByRole('button', {name: 'Review purge'}).click()
-        const dialog = shell.getByRole('dialog', {name: 'Purge retained plugin data'})
-        await dialog.getByRole('checkbox').check()
-        await dialog.getByRole('button', {name: 'Confirm permanent deletion'}).click()
-        await shell.getByRole('table', {name: 'Retained data purge requests'}).getByRole('row').filter({hasText: ledger})
-          .getByText('Confirmed, awaiting signed data owner receipt', {exact: true}).waitFor()
+        await confirmPurge(shell, nav, ledger)
         pass('the administrator confirmed the purge of Ledger\'s retained data in the Administrative Shell')
       } else if (step === 'fresh') {
         const before = JSON.parse(await readFile('/state/reinstall.json', 'utf8'))
@@ -1984,6 +1995,26 @@ try {
     } finally { watched.stop() }
     pass(phase === 'replaced' ? 'the administrator disabled and re-enabled the installer replacement for ' + name
       : `the administrator ${phase}d ${name} in the Administrative Shell`)
+  } else if (phase === 'uninstall' || phase === 'purge') {
+    const app = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    assert.ok(app, `${phase} needs the short name of an application, not ${process.argv[3]}`)
+    const [name, plugin] = app
+    const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const watched = watchPage(tab)
+    try {
+      await tab.goto(admin)
+      await signIn(tab, administrator.login, administrator.password, administrator.key)
+      const nav = tab.getByRole('navigation', {name: 'Workspace'})
+      // The caller has two organizations. Wait for the choice, so that nothing happens to the other one.
+      await nav.getByRole('combobox', {name: 'Organization'}).selectOption(organization)
+      if (phase === 'uninstall') await uninstallPlugin(tab, nav, plugin, name)
+      else await confirmPurge(tab, nav, plugin)
+    } catch (error) {
+      console.error(await watched.explain(phase + '-' + process.argv[3]))
+      throw error
+    } finally { watched.stop() }
+    pass(phase === 'uninstall' ? `the administrator uninstalled ${name} of ${organization} with its data retained`
+      : `the administrator confirmed the permanent deletion of ${name}'s data of ${organization}`)
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'accessibility') {
@@ -2026,23 +2057,82 @@ try {
     const chunk = await api('GET', files, `/content/chunk?id=${file.id}&seq=0`)
     assert.equal(createHash('sha256').update(Buffer.from(chunk.data, 'base64')).digest('hex'), digest)
     pass('the administrator offered the operator-approved destination as an external folder, and a file stored there read back identically')
+  } else if (phase === 'subscriptions') {
+    const calendar = 'org.fuzzypeanut.calendar', on = process.argv[3] === 'on'
+    const list = () => api('GET', calendar, '/subscriptions')
+    const add = (source, expected) => {
+      const id = randomUUID()
+      return call(context, 'POST', calendar, '/subscriptions', {operation: 'add', id, name: 'Suite subscription', url: source, minutes: 1440}, expected)
+        .then(() => id)
+    }
+    // On Helm the Gateway reaches a restarted application about a second after its Pod is ready. A denial is not waited for.
+    for (let attempt = 0; attempt < 30 && !await api('GET', calendar, '/subscriptions', undefined, [200, 502, 503]); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+    assert.equal((await list()).enabled, on)
+    await add('https://unnamed.example.test/calendar.ics', [403])
+    const id = await add(process.env.FP_TEST_CALENDAR_ORIGIN + '/calendar.ics', [on ? 200 : 403])
+    if (on) {
+      let item
+      for (let attempt = 0; attempt < 60 && !item?.refreshedAt; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        item = (await list()).items.find(entry => entry.id === id)
+        assert.ok(item && !item.lastError, 'the subscription failed: ' + item?.lastError)
+      }
+      assert.ok(item.refreshedAt, 'the subscription was not read within a minute')
+      await api('POST', calendar, '/subscriptions', {operation: 'remove', id})
+    }
+    pass(on ? 'Calendar read a subscription from the approved server and refused one from another server'
+      : 'Calendar refuses every subscription')
   } else if (phase === 'seed') {
     const name = 'Suite Persistence ' + randomUUID().slice(0, 8)
     const contact = await api('POST', 'org.fuzzypeanut.contacts', '/contacts',
       {name, email: 'persistence@example.invalid', telephone: '+1 555 0100'}, [201])
     const folder = await api('POST', 'org.fuzzypeanut.files', '/folders', {parent: 'root', name}, [200, 201])
-    // A file exercises the object storage provider as well as the Files database.
-    const content = randomBytes(64 * 1024)
-    const digest = createHash('sha256').update(content).digest('hex')
-    const upload = await api('POST', 'org.fuzzypeanut.files', '/uploads', {parent: folder.id, name: 'persistence.bin', size: content.length}, [200, 201])
-    const stored = await context.request.fetch(`${origin}/api/v1/plugins/org.fuzzypeanut.files/upload?id=${upload.id}&offset=0&sha256=${digest}`,
-      {method: 'PUT', data: content, headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID(),
-        'Content-Type': 'application/octet-stream'}})
-    assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
-    const file = await api('POST', 'org.fuzzypeanut.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])
+    // upgrade.sh seeds while images are built, and a busy host can answer 503. The same key makes a repeated write the same write.
+    const share = async (plugin, path, data, extra) => {
+      const key = randomUUID()
+      for (let attempt = 1; ; attempt++) {
+        if (await api('POST', plugin, path, data, attempt < 5 ? [200, 503] : [200], {...extra, 'Idempotency-Key': key})) return
+        console.log(`the share in ${plugin} got a 503 (attempt ${attempt})`)
+        await new Promise(resolve => setTimeout(resolve, 2000 * attempt))
+      }
+    }
+    // Files exercise the object storage provider as well as the Files database.
+    const store = async target => {
+      const content = randomBytes(64 * 1024)
+      const digest = createHash('sha256').update(content).digest('hex')
+      const upload = await api('POST', 'org.fuzzypeanut.files', '/uploads', {parent: folder.id, size: content.length, ...target}, [200, 201])
+      const stored = await context.request.fetch(`${origin}/api/v1/plugins/org.fuzzypeanut.files/upload?id=${upload.id}&offset=0&sha256=${digest}`,
+        {method: 'PUT', data: content, headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID(),
+          'Content-Type': 'application/octet-stream'}})
+      assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
+      return {id: (await api('POST', 'org.fuzzypeanut.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])).id, digest}
+    }
+    const first = await store({name: 'persistence.bin'})
+    const file = await store({name: 'persistence.bin', replace: first.id})
+    assert.equal(file.id, first.id)
+    const trashed = await store({name: 'trashed.bin'})
+    await api('POST', 'org.fuzzypeanut.files', '/nodes/trash', {ids: [trashed.id]})
+    await share('org.fuzzypeanut.files', `/shares?id=${folder.id}`, {groupId: 'members', role: 'viewer'})
+    // A contact with a photo (128 by 128 pixels) in an address book that the members share.
+    const book = (await api('POST', 'org.fuzzypeanut.contacts', '/books', {name, access: 'private'}, [201])).id
+    await share('org.fuzzypeanut.contacts', '/books/shares', {revision: 0, grant: {bookId: book, groupId: 'members', role: 'view'}},
+      {'If-Match': '"0"'})
+    const photo = randomBytes(128 * 128 * 3).toString('base64')
+    const portrait = (await api('POST', 'org.fuzzypeanut.contacts', `/contacts?book=${book}`,
+      {name, email: '', telephone: '', profile: {photo}}, [201])).id
     const calendar = randomUUID()
     await api('POST', 'org.fuzzypeanut.calendar', '/calendars', {id: calendar, name, color: '#23716c'},
       [200, 201], {'Idempotency-Key': calendar})
+    // Three weekly occurrences of which the second is changed, in a calendar that the members share.
+    const details = (title, start, end) => ({title, description: '', location: '', calendarId: calendar, when: {kind: 'allDay', start, end}})
+    const event = (await api('POST', 'org.fuzzypeanut.calendar', '/events', {operation: 'create',
+      details: {...details(name, '2027-03-01', '2027-03-02'), repeat: {frequency: 'weekly', interval: 1, end: {kind: 'count', count: 3}}}})).id
+    await api('POST', 'org.fuzzypeanut.calendar', '/events', {operation: 'update', id: event, revision: 1, scope: 'occurrence',
+      occurrence: '2027-03-08', details: details(name + ' moved', '2027-03-10', '2027-03-11')}, [200], {'If-Match': '"1"'})
+    await share('org.fuzzypeanut.calendar', '/shares', {revision: 0, grant: {calendarId: calendar, groupId: 'members', access: 'limited'}},
+      {'If-Match': '"0"'})
     const office = {}
     for (const [, plugin] of officeLibraries) {
       const {reference} = await api('POST', plugin, '/resources', {title: name}, [200, 201])
@@ -2056,9 +2146,40 @@ try {
     const template = {id: randomUUID(), name, subject: name, html: '<p>' + name + '</p>'}
     await api('PUT', mail, '/preferences', {...value, templates: [...value.templates, template]},
       [200], {'If-Match': '"' + revision + '"'})
+    // upgrade.sh verifies the records of the earlier revision with this browser too. Those have format 2 without `more`,
+    // so `verify` accepts both.
     await writeFile('/state/seed.json', JSON.stringify({format: 2, name, contact: contact.id, folder: folder.id,
-      file: file.id, digest, calendar, office, template}), {mode: 0o600})
-    pass('created synthetic records in all seven applications, including a 64 KiB file in object storage')
+      file: file.id, digest: file.digest, calendar, office, template,
+      more: {earlier: first.digest, trashed: trashed.id, trashedDigest: trashed.digest, book, portrait, photo, event}}), {mode: 0o600})
+    pass('created synthetic records in all seven applications, including a 64 KiB file with two revisions in object storage, a file in the trash, a photo, a changed recurring event and shares with the members')
+  } else if (phase === 'open_document') {
+    const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
+    await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/org.fuzzypeanut.documents`)
+    await tab.getByRole('searchbox').fill(seed.name)
+    await tab.getByRole('link', {name: new RegExp(seed.name)}).first().click()
+    const editor = tab.locator('.fp-editor').first()
+    const saved = () => tab.getByRole('status').filter({hasText: /^\s*Saved/}).first().waitFor({timeout: 180000})
+    const words = ['before', 'after'].map(when => `${when} ${randomUUID().slice(0, 8)}`)
+    const type = async text => { await editor.click(); await tab.keyboard.press('Control+End'); await tab.keyboard.type(text + '. ') }
+    const file = async name => {
+      for (const deadline = Date.now() + 1800000; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 500))) {
+        if (await readFile('/state/' + name).then(() => true, () => false)) return
+      }
+      throw new Error(name + ' did not come')
+    }
+    await type(words[0])
+    await saved()
+    await writeFile('/state/document-open', '')
+    // The Shell removes an application while it cannot verify the member's organization.
+    await file('document-back')
+    await tab.reload()
+    await editor.waitFor({timeout: 180000})
+    await type(words[1])
+    await saved()
+    const again = await context.newPage()
+    await again.goto(tab.url())
+    for (const text of words) await again.locator('.fp-editor').first().getByText(text).waitFor({timeout: 60000})
+    pass('a document that was open during the renewal opens again after a reload, in the same session, with what was typed before and after it')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
     const contact = await api('GET', 'org.fuzzypeanut.contacts', `/contacts?id=${seed.contact}`)
@@ -2080,6 +2201,43 @@ try {
       const {value} = await api('GET', 'org.fuzzypeanut.mail', '/preferences')
       assert.deepEqual(value.templates.find(item => item.id === seed.template.id), seed.template)
       pass('the same calendar, document, workbook, presentation and personal Mail template are intact')
+    }
+    if (seed.more) {
+      const {earlier, trashed, trashedDigest, book, portrait, photo, event} = seed.more
+      const members = (grants, wanted) => assert.ok(grants.some(grant => grant.groupId === 'members'
+        && Object.entries(wanted).every(([key, value]) => grant[key] === value)), 'the share with the members is missing: ' + JSON.stringify(grants))
+
+      const calendar = 'org.fuzzypeanut.calendar'
+      const occurrences = await api('GET', calendar, '/events?start=2027-03-01T00:00:00Z&end=2027-04-01T00:00:00Z'
+        + `&startDate=2027-03-01&endDate=2027-04-01&calendarId=${seed.calendar}`)
+      assert.deepEqual(occurrences.map(item => [item.id, item.occurrence, item.details.title, item.details.when.start]).sort((a, b) => a[1].localeCompare(b[1])), [
+        [event, '2027-03-01', seed.name, '2027-03-01'], [event, '2027-03-08', seed.name + ' moved', '2027-03-10'], [event, '2027-03-15', seed.name, '2027-03-15']])
+      members((await api('GET', calendar, `/shares?calendarId=${seed.calendar}`)).grants, {access: 'limited'})
+
+      const contacts = 'org.fuzzypeanut.contacts'
+      const card = await api('GET', contacts, `/contacts?id=${portrait}&book=${book}`)
+      assert.equal(card.name, seed.name)
+      assert.ok(card.profile.photo === photo, 'the photo changed')
+      members((await api('GET', contacts, `/books/shares?book=${book}`)).grants, {role: 'view'})
+
+      const files = 'org.fuzzypeanut.files'
+      const {items} = await api('GET', files, `/revisions?id=${seed.file}`)
+      assert.deepEqual(items.map(item => [item.number, item.current]), [[2, true], [1, false]])
+      const old = await api('GET', files, `/content/chunk?id=${seed.file}&seq=0&revision=1`)
+      assert.equal(createHash('sha256').update(Buffer.from(old.data, 'base64')).digest('hex'), earlier, 'the earlier revision changed')
+      assert.ok((await api('GET', files, '/trash?limit=500')).items.some(item => item.id === trashed), 'the trashed file is missing')
+      members((await api('GET', files, `/shares?id=${seed.folder}`)).groups, {role: 'viewer'})
+      pass('the recurring event with its changed occurrence, the contact photo, both file revisions, the entry in the trash and the shares of calendar, address book and folder are intact')
+      // Only the last `verify` of a run asks for this, because the entry is then gone.
+      if (process.argv[3] === 'restore-trash') {
+        await api('POST', files, '/nodes/restore', {ids: [trashed]})
+        const back = await api('GET', files, `/content/chunk?id=${trashed}&seq=0`)
+        assert.equal(createHash('sha256').update(Buffer.from(back.data, 'base64')).digest('hex'), trashedDigest, 'the file from the trash changed')
+        pass('the file restored from the trash has its original content (SHA-256 verified)')
+      }
+    } else {
+      assert.notEqual(process.argv[3], 'restore-trash', 'these records have no file in the trash')
+      console.log('SKIP events, photo, revisions, trash and shares: these records were made by an earlier revision without them')
     }
   } else if (!fresh) {
     throw new Error('Unknown phase ' + phase)

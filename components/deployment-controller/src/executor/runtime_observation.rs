@@ -15,7 +15,42 @@ fn controller_owner(object: &Value, kind: &str) -> Option<(String, String)> {
     Some((name.to_owned(), uid.to_owned()))
 }
 
+/// Whether a container is there to serve: Docker restarts nothing by itself, so one that ended stays down. A paused one
+/// goes on when it is continued (a backup).
+fn serving(container: &Value) -> bool {
+    container["State"]["Running"] == true || container["State"]["Restarting"] == true
+}
+
 impl Adapter {
+    /// Whether the workload `name` exists and may serve. On Kubernetes its Deployment looks after its Pods, so one that
+    /// is not ready, or that an operator scaled to zero, is present.
+    pub(super) async fn present(&self, name: &str) -> Result<bool> {
+        let paths = match &self.target {
+            Target::Compose => vec![format!("/containers/{name}/json")],
+            Target::Kubernetes { namespace, .. } => vec![
+                format!("/apis/apps/v1/namespaces/{namespace}/deployments/{name}"),
+                format!("/api/v1/namespaces/{namespace}/services/{name}"),
+            ],
+        };
+        for path in paths {
+            let (status, live) = self.call(Method::GET, &path, &[], None).await?;
+            if status == StatusCode::NOT_FOUND {
+                return Ok(false);
+            }
+            if !status.is_success() {
+                return Err("ADAPTER_OBSERVATION_FAILED");
+            }
+            let there = match &self.target {
+                Target::Compose => serving(&live),
+                Target::Kubernetes { .. } => !super::being_deleted(&live),
+            };
+            if !there {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) async fn runtime_running(&self, workload: &Workload, owner: &str) -> Result<bool> {
         match &self.target {
             Target::Compose => {
