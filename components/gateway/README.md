@@ -103,6 +103,17 @@ requests share 32 slots of their own and wait up to two seconds for one. Open
 answers, such as downloads, have 128 slots, at most 32 for each account and 96 for
 each organization. A request waits up to a second for one before it gets `503`.
 
+CardDAV and CalDAV answers take the same slots and go to the device as it reads them.
+
+The gateway reads the files of the Shell, together at most 4 MiB, when it starts. All
+clients get the same copy, and so do all that load the same application module. An update
+of the Shell therefore needs a new container, as the supplied deployments start it. Other
+answers of the platform itself, such as lists and settings, are held in memory until the
+client has them. Those above 16 KiB have 96 slots, at most 32 for each account, which a
+request waits for like for the others. All these files and answers end when the client
+takes nothing for 30 seconds, and after ten minutes. A test keeps 256 clients without a
+session that stop reading, on either origin, below 256 MiB with the clients themselves.
+
 An audit export is held in memory, up to 8 MiB, until the browser has all of it.
 An account has one at a time and the gateway four. A further one gets `503` with the
 code `EXPORT_LIMIT`. Like other downloads, an export ends when the browser takes

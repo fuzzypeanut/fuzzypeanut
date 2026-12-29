@@ -2,6 +2,7 @@ mod carddav;
 mod browser;
 mod capability;
 mod connection;
+mod held;
 mod places;
 mod sealed;
 mod upload;
@@ -288,6 +289,9 @@ struct App {
     uploads: Streams,
     answers: Streams,
     exports: Streams,
+    held: Streams,
+    pages: held::Pages,
+    modules: held::Modules,
     pace: Pace,
     local_auth: Option<Peer>,
     local_provider_id: Option<String>,
@@ -313,6 +317,13 @@ struct App {
 
 impl App {
     fn load(config: Config) -> Result<Self> {
+        let pages = match env::var("FP_SHELL_DIST") {
+            Ok(root) => held::Pages::load(root.as_ref()).map_err(|error| {
+                eprintln!("Gateway cannot read the files of the Shell: {error}");
+                UNAVAILABLE
+            })?,
+            Err(_) => held::Pages::default(),
+        };
         let public_url = origin_url(&config.public_origin)?;
         let application_origin = if config.administration_only {
             let application = origin_url(config.application_origin.as_deref().ok_or(INVALID)?)?;
@@ -402,7 +413,7 @@ impl App {
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
             workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
-            exports: Streams::new(EXPORTS), pace: PACE })
+            exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages, modules: held::Modules::default(), pace: PACE })
     }
 }
 
@@ -723,6 +734,8 @@ enum Authority {
     /// A connected device's credential and the route it was admitted to.
     Device(carddav::Admission),
     Audit(browser::AuditReader),
+    /// An answer that was complete when it was authorized. Every client gets the same bytes if it is SHARED.
+    Held { until: Instant, shared: bool },
     #[cfg(test)]
     Fixture(Arc<std::sync::atomic::AtomicBool>),
     /// Reads the authority at once and answers after the current delay in milliseconds.
@@ -736,6 +749,10 @@ impl Authority {
             Self::Session(access) => access.check(binding).await,
             Self::Device(admission) => admission.check(binding).await,
             Self::Audit(reader) => reader.check().await,
+            Self::Held { until, .. } => {
+                let now = Instant::now();
+                if now < *until { Ok((String::new(), Confirmation::new(now))) } else { Err(StatusCode::REQUEST_TIMEOUT) }
+            }
             #[cfg(test)]
             Self::Fixture(valid) => if valid.load(std::sync::atomic::Ordering::Acquire) {
                 Ok((String::new(), Confirmation::new(Instant::now())))
@@ -809,8 +826,10 @@ impl Transfer {
             }
             if !self.buffered.is_empty() {
                 let max = self.buffered.len().min(16 * 1024);
+                let piece = self.buffered.split_to(max);
+                if matches!(self.authority, Authority::Held { shared: true, .. }) { return Ok(Some(piece)); }
                 // A copy, because a piece that waits for the client would keep all of BUFFERED, also after the slots are free.
-                return Ok(Some(Bytes::copy_from_slice(&self.buffered.split_to(max))));
+                return Ok(Some(Bytes::copy_from_slice(&piece)));
             }
             match timeout_at(self.confirmed.due, self.upstream.chunk()).await {
                 Ok(Ok(Some(chunk))) => self.buffered = chunk,
@@ -1047,18 +1066,8 @@ fn listener(address: impl ToSocketAddrs) -> std::result::Result<SocketAddr, &'st
     Ok(first)
 }
 
-async fn serve() -> Result<()> {
-    rustls::crypto::ring::default_provider().install_default().map_err(|_| UNAVAILABLE)?;
-    let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
-    let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
-    let app = Arc::new(App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?);
-    let addr = listener(env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))
-        .map_err(|reason| {
-            eprintln!("FP_GATEWAY_LISTEN {reason}");
-            INVALID
-        })?;
-    let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await.map_err(|_| INVALID)?;
-    let router = Router::new()
+fn router(app: Arc<App>) -> Router {
+    Router::new()
         .route("/", axum::routing::get(browser::shell))
         .route("/apps/{organization}/{plugin}", axum::routing::get(browser::workspace))
         .route("/apps/{organization}/{plugin}/{*tail}", axum::routing::get(browser::workspace))
@@ -1154,11 +1163,25 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/finish", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), held::bounded))
         .fallback(proxy).layer(axum::middleware::from_fn(connection::bounded))
-        .layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app);
+        .layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app)
+}
+
+async fn serve() -> Result<()> {
+    rustls::crypto::ring::default_provider().install_default().map_err(|_| UNAVAILABLE)?;
+    let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
+    let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
+    let app = Arc::new(App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?);
+    let addr = listener(env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))
+        .map_err(|reason| {
+            eprintln!("FP_GATEWAY_LISTEN {reason}");
+            INVALID
+        })?;
+    let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await.map_err(|_| INVALID)?;
     let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::default()));
     connection::limit(server.http_builder(), connection::HEAD_TIME);
-    server.serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
+    server.serve(router(app).into_make_service()).await.map_err(|_| UNAVAILABLE)
 }
 
 #[tokio::main]

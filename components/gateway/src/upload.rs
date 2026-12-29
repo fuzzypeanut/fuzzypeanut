@@ -20,12 +20,12 @@ pub(crate) struct Pace {
     idle: Duration,
     /// How long a body can take in all. Five minutes are enough for the largest one at 14 KB each second.
     total: Duration,
-    /// How long the browser can take for an audit export in all.
-    pub(crate) export: Duration,
+    /// How long a client can take for an answer that is held whole.
+    pub(crate) held: Duration,
 }
 
 pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(20), idle: IDLE_LIMIT, total: Duration::from_secs(300),
-    export: Duration::from_secs(600) };
+    held: Duration::from_secs(600) };
 
 pub(crate) struct Upload {
     pace: Pace,
@@ -195,7 +195,8 @@ mod tests {
             workloads: BTreeMap::from([(text("workloadIdentity"), Arc::new(workload))]), dynamic: None,
             places: places::Places::new(),
             streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
-            exports: Streams::new(EXPORTS), pace: TEST, local_auth: None, local_provider_id: None,
+            exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages: held::Pages::default(),
+            modules: held::Modules::default(), pace: TEST, local_auth: None, local_provider_id: None,
             federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
             federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
             session_revocation_key: Some(signer()), membership_key: None, account_administration_key: None, local_enrollment: false,
@@ -236,7 +237,7 @@ mod tests {
 
     /// Real sockets need real time, so the limits are shorter here.
     const TEST: Pace = Pace { unknown: PACE.unknown, idle: Duration::from_secs(1), total: Duration::from_secs(4),
-        export: PACE.export };
+        held: PACE.held };
     const TICK: Duration = Duration::from_millis(100);
     /// What Files sends for one part of a file.
     const PART: usize = 4_128_768;
@@ -445,11 +446,11 @@ mod tests {
         assert_eq!(answer(&app, 0, parts(1, REQUEST_LIMIT + 1, Duration::ZERO, false)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
-    async fn administration(count: u8, export: Duration) -> (Arc<World>, Arc<App>) {
+    async fn administration(count: u8, held: Duration) -> (Arc<World>, Arc<App>) {
         let (world, _) = members(count).await;
         let mut app = app(world.clone()).await;
         app.administration_only = true;
-        app.pace.export = export;
+        app.pace.held = held;
         app.audit = Some((Peer { origin: app.registry.origin.clone(), client: app.registry.client.clone() }, signer()));
         (world, Arc::new(app))
     }
@@ -468,7 +469,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_export_keeps_its_place_until_the_browser_has_everything() {
-        let (world, app) = administration(6, PACE.export).await;
+        let (world, app) = administration(6, PACE.held).await;
         let free = || app.exports.all.available_permits();
         let first = export(&app, 0).await;
         assert_eq!((first.status(), free()), (StatusCode::OK, EXPORTS.all - 1));
@@ -499,7 +500,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_export_that_the_browser_stops_reading_ends_and_frees_its_place() {
-        let (_, app) = administration(1, PACE.export).await;
+        let (_, app) = administration(1, PACE.held).await;
         let start = Instant::now();
         let mut body = export(&app, 0).await.into_body().into_data_stream();
         assert!(futures_util::StreamExt::next(&mut body).await.unwrap().is_ok());
@@ -533,6 +534,142 @@ mod tests {
         fn drop(&mut self) { self.1.store(true, Ordering::Release); }
     }
 
+    /// ROUTER behind the limits for connections.
+    fn listen(router: Router) -> SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut server = axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections::default());
+        connection::limit(server.http_builder(), connection::HEAD_TIME);
+        tokio::spawn(server.serve(router.into_make_service()));
+        address
+    }
+
+    /// One frame of HTTP/2.
+    fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+        let size = (payload.len() as u32).to_be_bytes();
+        [&size[1..], &[kind, flags], &stream.to_be_bytes(), payload].concat()
+    }
+
+    /// The memory of this process, with the clients of the test, in MiB.
+    fn resident() -> usize {
+        std::fs::read_to_string("/proc/self/statm").unwrap().split(' ').nth(1).unwrap().parse::<usize>().unwrap() * 4 / 1024
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn clients_without_a_session_that_stop_reading_do_not_fill_the_memory() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const PATH: &str = "/assets/index-a.js";
+        let root = env::temp_dir().join(format!("fp-shell-pages-{}", std::process::id()));
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("index.html"), "<!doctype html>").unwrap();
+        // As large as the script of the Shell.
+        fs::write(root.join(&PATH[1..]), vec![b'x'; 400_000]).unwrap();
+        connection::raise_open_files();
+        let http2 = {
+            let head = [&[0x82, 0x87, 0x04, PATH.len() as u8], PATH.as_bytes(), &[0x41, 1, b'x']].concat();
+            let requests: Vec<u8> = (0..16).flat_map(|stream| frame(1, 5, stream * 2 + 1, &head)).collect();
+            [b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".as_slice(), &frame(4, 0, 0, &[0, 4, 0, 0, 0, 0]), &requests].concat()
+        };
+        let http1 = format!("GET {PATH} HTTP/1.1\r\nHost: x\r\n\r\n").into_bytes();
+        for administration_only in [false, true] {
+            for request in [&http2, &http1] {
+                let mut app = app(Arc::default()).await;
+                app.administration_only = administration_only;
+                app.pages = held::Pages::load(&root).unwrap();
+                let address = listen(router(Arc::new(app)));
+                let mut open = Vec::new();
+                for _ in 0..connection::STRANGERS {
+                    let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+                    client.write_all(request).await.unwrap();
+                    open.push(client);
+                }
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let used = resident();
+                println!("{used} MiB, administration {administration_only}, HTTP/{}", if request == &http1 { 1 } else { 2 });
+                assert!(used < 256, "{used} MiB");
+                // They all have their answer, and one more client gets the whole file.
+                for client in &open { assert!(client.try_read(&mut [0; 1]).is_ok_and(|size| size == 1)); }
+                let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+                client.write_all(format!("GET {PATH} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+                let mut reply = Vec::new();
+                client.read_to_end(&mut reply).await.unwrap();
+                let end = reply.windows(4).position(|part| part == b"\r\n\r\n").unwrap() + 4;
+                assert!(String::from_utf8_lossy(&reply[..end]).contains("content-length: 400000\r\n"));
+                assert_eq!(reply.len() - end, 400_000);
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_member_has_a_limited_number_of_whole_answers() {
+        use tower::ServiceExt;
+        let (_, app) = members(2).await;
+        for seed in 0..2 { app.places.note(&handle(seed), Some(Uuid::new_v4())); }
+        let router = Router::new().route("/api/v1/admin/list", axum::routing::get(async || vec![7; 100_000]))
+            .route("/api/v1/admin/small", axum::routing::get(async || "small"))
+            .route_layer(axum::middleware::from_fn_with_state(app.clone(), held::bounded));
+        let get = async |seed: u8, path: &str| router.clone().oneshot(Request::builder().uri(path)
+            .header("cookie", format!("__Host-fp_session={}", handle(seed))).body(Body::empty()).unwrap()).await.unwrap();
+        let mut open = Vec::new();
+        for _ in 0..held::HELD.account {
+            open.push(get(0, "/api/v1/admin/small").await);
+            open.push(get(0, "/api/v1/admin/list").await);
+        }
+        assert!(open.iter().all(|response| response.status() == StatusCode::OK));
+        assert_eq!(app.held.all.available_permits(), held::HELD.all - held::HELD.account);
+        assert_eq!(get(0, "/api/v1/admin/list").await.status(), UNAVAILABLE);
+        let other = get(1, "/api/v1/admin/list").await;
+        assert_eq!(to_bytes(other.into_body(), 100_000).await.unwrap(), vec![7; 100_000]);
+        open.clear();
+        tokio::time::sleep(TICK).await;
+        assert_eq!(app.held.all.available_permits(), held::HELD.all);
+        assert_eq!(get(0, "/api/v1/admin/list").await.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_module_has_one_copy_while_clients_load_it() {
+        let root = env::temp_dir().join(format!("fp-modules-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let name = |data: &[u8]| digest(&SHA256, data).as_ref().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let (module, changed) = (name(b"export {}"), name(b"other"));
+        fs::write(root.join(&module), "export {}").unwrap();
+        fs::write(root.join(&changed), "changed").unwrap();
+        let modules = held::Modules::default();
+        let (first, second) = (modules.get(&root, &module).await.unwrap(), modules.get(&root, &module).await.unwrap());
+        assert_eq!((first.as_ref(), first.as_ptr()), (b"export {}".as_slice(), second.as_ptr()));
+        assert_eq!(modules.get(&root, &changed).await.unwrap_err(), UNAVAILABLE);
+        fs::remove_dir_all(&root).unwrap();
+        // Read again only when nobody loads it any longer.
+        assert!(modules.get(&root, &module).await.is_ok());
+        drop((first, second));
+        assert_eq!(modules.get(&root, &module).await.unwrap_err(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_page_with_every_application_and_a_phone_work_at_once() {
+        use crate::carddav::{Dav, serve};
+        let (_, app) = members(1).await;
+        let login = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", Uuid::new_v4(), handle(0)));
+        let mut open = Vec::new();
+        // As many requests as one HTTP/2 connection of a browser and one of a phone carry. Nobody reads yet.
+        for number in 0..16 {
+            open.push(proxy(State(app.clone()), request(&handle(0), Body::from("small"))).await);
+            let (dav, path) = if number % 2 == 0 { (Dav::Contacts, "/dav/carddav/books/personal/a.vcf") }
+                else { (Dav::Calendar, "/dav/caldav/calendars/personal/a.ics") };
+            open.push(serve(app.clone(), dav, Request::builder().method("PUT").uri(path)
+                .header("authorization", format!("Basic {login}")).body(Body::from("small")).unwrap()).await.unwrap());
+        }
+        assert_eq!(app.answers.all.available_permits(), ANSWERS.all - 32);
+        for response in open {
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(!to_bytes(response.into_body(), 4096).await.unwrap().is_empty());
+        }
+        tokio::time::sleep(TICK).await;
+        assert_eq!((app.answers.all.available_permits(), app.places.free()), (ANSWERS.all, (64, STRANGERS)));
+    }
+
     /// A connection keeps what it has queued for a client that stopped reading, also after the transfer ended.
     #[tokio::test]
     async fn nothing_of_a_whole_answer_stays_with_an_http2_client_that_stopped_reading() {
@@ -548,16 +685,7 @@ mod tests {
                     _slots: vec![slots.try_acquire_owned().unwrap()] })
             }
         });
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let address = listener.local_addr().unwrap();
-        let mut server = axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections::default());
-        connection::limit(server.http_builder(), connection::HEAD_TIME);
-        tokio::spawn(server.serve(router.into_make_service()));
-        fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
-            let size = (payload.len() as u32).to_be_bytes();
-            [&size[1..], &[kind, flags], &stream.to_be_bytes(), payload].concat()
-        }
+        let address = listen(router);
         let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
         // SETTINGS with a window of 1,000 bytes for a stream, then HEADERS for GET https://x/.
         client.write_all(&[b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".as_slice(), &frame(4, 0, 0, &[0, 4, 0, 0, 3, 232]),

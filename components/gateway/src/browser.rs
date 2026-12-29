@@ -189,13 +189,13 @@ async fn provider_reply(outbound: reqwest::RequestBuilder, limit: std::time::Dur
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
-pub async fn workspace(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+pub async fn workspace(State(app): State<Arc<App>>) -> Result<Response> {
     if app.administration_only { return Err(StatusCode::NOT_FOUND); }
-    static_shell(request.uri().path(), true).await
+    page(&app.pages, "/index.html")
 }
 
-pub async fn shell(request: Request) -> Result<Response> {
-    static_shell(request.uri().path(), false).await
+pub async fn shell(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    page(&app.pages, match request.uri().path() { "/" => "/index.html", path => path })
 }
 
 /// The Shell's Content Security Policy. `media-src 'self' blob:` lets application modules play audio and video they
@@ -203,33 +203,14 @@ pub async fn shell(request: Request) -> Result<Response> {
 pub(crate) const SHELL_CSP: &str =
     "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
-async fn static_shell(path: &str, workspace: bool) -> Result<Response> {
-    let root = std::env::var("FP_SHELL_DIST").map_err(|_| StatusCode::NOT_FOUND)?;
-    serve_shell(&root, path, workspace).await
-}
-
-async fn serve_shell(root: &str, path: &str, workspace: bool) -> Result<Response> {
-    let (relative, mime) = if workspace || path == "/" {
-        ("index.html", "text/html; charset=utf-8")
-    } else {
-        let asset = path.strip_prefix("/assets/").ok_or(StatusCode::NOT_FOUND)?;
-        if asset.is_empty() || asset.len() > 128 || !asset.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
-            return Err(StatusCode::NOT_FOUND);
-        }
-        let mime = match asset.rsplit_once('.').map(|(_, ext)| ext) {
-            Some("js") => "text/javascript; charset=utf-8",
-            Some("css") => "text/css; charset=utf-8",
-            Some("png") => "image/png",
-            _ => return Err(StatusCode::NOT_FOUND),
-        };
-        (&path[1..], mime)
-    };
-    let bytes = tokio::fs::read(std::path::Path::new(root).join(relative)).await.map_err(|_| StatusCode::NOT_FOUND)?;
+fn page(pages: &super::held::Pages, path: &str) -> Result<Response> {
+    let (mime, bytes) = pages.get(path).ok_or(StatusCode::NOT_FOUND)?;
     Response::builder().header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
         .header("referrer-policy", "no-referrer")
         .header("content-security-policy", SHELL_CSP)
+        .extension(super::held::Shared)
         .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
@@ -596,16 +577,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
         return Err(StatusCode::NOT_FOUND);
     }
     let root = std::env::var("FP_FRONTEND_BLOBS").map_err(|_| StatusCode::NOT_FOUND)?;
-    let path = std::path::Path::new(&root).join(&hash);
-    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 { return Err(StatusCode::NOT_FOUND); }
-    use tokio::io::AsyncReadExt;
-    let file = tokio::fs::File::open(path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    let mut bytes = Vec::new();
-    file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes).await.map_err(|_| UNAVAILABLE)?;
-    let observed: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
-        .as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-    if observed != hash { return Err(UNAVAILABLE); }
+    let bytes = app.modules.get(root.as_ref(), &hash).await?;
     let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await?.visible;
     if current.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
@@ -613,7 +585,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
     Response::builder().header(header::CONTENT_TYPE, "text/javascript; charset=utf-8")
         .header("cross-origin-resource-policy", "same-origin")
         .header(header::CACHE_CONTROL, "no-store").header("x-content-type-options", "nosniff")
-        .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+        .extension(super::held::Shared).body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
 /// Enabled provider IDs from Identity. The sign-in page offers only configured adapters whose provider is enabled;
@@ -1214,7 +1186,7 @@ pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page
             Some(value) => Some(value.to_str().ok().and_then(|text| text.parse::<u64>().ok())
                 .filter(|sequence| *sequence <= 9_007_199_254_740_991).ok_or(UNAVAILABLE)?),
         };
-        let until = Instant::now() + app.pace.export;
+        let until = Instant::now() + app.pace.held;
         let reader = AuditReader { app: app.clone(), handle, organization: organization.to_owned(), actor, until };
         let (_, confirmed) = reader.check().await?;
         let mut reply = Response::builder()
@@ -2225,15 +2197,17 @@ mod catalog_tests {
 mod shell_csp_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn the_shell_and_its_assets_carry_the_exact_policy() {
+    #[test]
+    fn the_shell_and_its_assets_carry_the_exact_policy() {
         let root = std::env::temp_dir().join(format!("fp-shell-csp-{}", std::process::id()));
         std::fs::create_dir_all(root.join("assets")).unwrap();
         std::fs::write(root.join("index.html"), "<!doctype html>").unwrap();
         std::fs::write(root.join("assets/app.js"), "export {}").unwrap();
-        let root = root.to_str().unwrap();
-        for (path, workspace) in [("/", false), ("/w/files", true), ("/assets/app.js", false)] {
-            let response = serve_shell(root, path, workspace).await.unwrap();
+        std::fs::write(root.join("assets/notes.txt"), "not a file of the Shell").unwrap();
+        let pages = crate::held::Pages::load(&root).unwrap();
+        assert_eq!(page(&pages, "/assets/notes.txt").unwrap_err(), StatusCode::NOT_FOUND);
+        for path in ["/index.html", "/assets/app.js"] {
+            let response = page(&pages, path).unwrap();
             assert_eq!(response.headers()["content-security-policy"],
                 "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
                 "{path}");
