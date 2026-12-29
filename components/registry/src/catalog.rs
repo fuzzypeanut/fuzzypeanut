@@ -1,7 +1,7 @@
 use crate::{artifact, dependency, manifest::items, signature, version};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, Transaction, postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}};
+use sqlx::{Connection, PgPool, Postgres, Transaction, postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}};
 use std::{collections::{BTreeMap, BTreeSet}, env, fs, path::Path, str::FromStr, time::Duration};
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -28,6 +28,17 @@ async fn pool(settings: PgPoolOptions) -> Result<PgPool> {
         // statement again for each of its first five uses on a connection, which every Shell catalog refresh waits for.
         .options([("statement_timeout", "2500"), ("lock_timeout", "1500"), ("plan_cache_mode", "force_generic_plan")]);
     settings.max_connections(SERVING_CONNECTIONS).acquire_timeout(Duration::from_secs(2))
+        // A request that gives up before its statement does leaves the statement's error on the connection. sqlx 0.8.6
+        // then closes the connection, which over TLS waits for PostgreSQL to say more and never ends, and the pool
+        // counts it as taken for good: after four such requests the Registry answers nothing until it restarts. The
+        // connection itself is sound, so the error is read here and the connection goes back to the pool. The close is
+        // repaired in sqlx 0.9.1 (its pull request 4450).
+        .after_release(|connection, _| Box::pin(async move {
+            match connection.ping().await {
+                Err(sqlx::Error::Database(_)) => connection.ping().await,
+                result => result,
+            }.map(|()| true)
+        }))
         .connect_with(options).await.map_err(unavailable)
 }
 

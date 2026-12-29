@@ -506,6 +506,15 @@ with tempfile.TemporaryDirectory() as tmp:
                     degraded = time.monotonic()
                     assert inspect(token())[0] == 503
                     print(f"PASS unavailable controller authority failed closed in {time.monotonic()-degraded:.3f}s")
+                # More requests than the pool has connections, each with a statement that fails after its request ended.
+                with connect_database(valid_url) as db:
+                    db.execute("LOCK TABLE registry_execution_observation IN ACCESS EXCLUSIVE MODE")
+                    for _ in range(12):
+                        assert inspect(token(scope="registry:submit-execution:compose"), operation="submitted/compose")[0] == 503
+                        time.sleep(0.5)
+                time.sleep(3)
+                assert [inspect(token())[0] for _ in range(6)] == [200]*6
+                print("PASS the Registry answers again after requests that gave up on a blocked database")
                 assert inspect(token()) == (200, snapshot)
                 assert inspect(token(org="org-b"), org="org-b")[0] == 403
                 assert inspect(token(exp=int(time.time()) - 1))[0] == 403
