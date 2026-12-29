@@ -108,7 +108,9 @@ and 256 others. When there are more others, one gives way: first one that is idl
 then one without a request, and among equals the oldest. An address with more than
 16 of them loses its own before any other address does. An IPv6 address counts as
 its /64 network. Clients behind one address, such as a proxy or NAT, share its part
-until they have signed in.
+until they have signed in. Each connection is an open file. At its start the gateway
+raises its limit of open files as far as the container allows, and logs a warning
+when that is less than 4,096.
 
 The head of a request has at most 64 fields. HTTP/1 gives it 30 seconds and 32 KiB.
 HTTP/2 allows 8 KiB for it, 16 requests at once and 512 KiB that no request has

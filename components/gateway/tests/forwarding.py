@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from resource import RLIMIT_NOFILE, prlimit
 import ssl
 import subprocess
 from threading import Event, Thread
@@ -258,6 +259,8 @@ def exercise(folder, tls, callers, identity_admin, gateway_key, subject, route, 
                 assert response.status == 401, response.status
                 response.read()
                 peer.close()
+                soft, hard = prlimit(proxy.pid, RLIMIT_NOFILE)
+                assert soft == hard, "the Gateway did not raise its limit of open files"
                 break
             except OSError:
                 time.sleep(.05)
