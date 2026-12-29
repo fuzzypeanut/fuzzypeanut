@@ -280,6 +280,18 @@ jobs:
           FP_CARGO_JOBS: '4'
           FP_TEST_OFFLINE: '1'
         run: bash tools/installer/tests/qualify.sh
+      # PRD 0061: only when started by hand, from the pinned sources. The images are built from this checkout, so a green run
+      # alone does not prove gate G-5 of PRD 0095. Uses the new installation that the offline case above leaves.
+      - name: Sustain Office collaboration and the presenter windows
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 60
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence/office
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_TEST_PHASES: office presenter
+          FP_TEST_KEEP: '1'
+        run: bash tools/installer/tests/foundation-applications.sh
       - name: Collect diagnostics
         if: failure()
         env:
@@ -616,6 +628,34 @@ jobs:
             python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
             --require-hashes -r /tests/requirements.lock --dest /wheels
           bash tools/installer/tests/replicas.sh
+      # As in clean-install, on a new Restricted K3s node: replicas.sh removed its own.
+      - name: Sustain Office collaboration and the presenter windows
+        id: office
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 60
+        env:
+          FP_HOME: ${{ runner.temp }}/office
+          FP_EVIDENCE: ${{ runner.temp }}/evidence/office
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_TARGET: helm
+          FP_TEST_PHASES: office presenter
+          FP_TEST_KEEP: '1'
+        run: bash tools/installer/tests/foundation-applications.sh
+      - name: Collect diagnostics
+        if: failure() && steps.office.outcome == 'failure'
+        run: |
+          # Run against the test node itself, even if kubeconfig creation failed.
+          kubectl() { docker exec fp-ci-k3s kubectl "$@"; }
+          kubectl get pods,pvc,networkpolicies -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          # Why PostgreSQL's container ended before, such as OOMKilled, and its last lines.
+          kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].lastState}{"\n"}' || true
+          kubectl -n fuzzypeanut-system logs postgres-0 --previous --tail 30 || true
+          for namespace in fuzzypeanut-system fp-workloads; do
+            for pod in $(kubectl -n "$namespace" get pods -o name 2>/dev/null); do
+              echo "== $namespace $pod"; kubectl -n "$namespace" logs "$pod" --tail 40 --all-containers 2>&1 || true
+            done
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
