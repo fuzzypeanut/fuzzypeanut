@@ -6,7 +6,7 @@ use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode,
     response::{IntoResponse, Response}};
 use serde_json::json;
 use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
-use std::sync::Arc;
+use std::{net::IpAddr, sync::Arc};
 use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
@@ -91,8 +91,11 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
 }
 
 /// The provider reads and writes its database, hashes the password and creates the session at Identity. That can take
-/// longer than an access check on a busy host, and a sign-in that is given up may have spent a single-use code.
+/// longer than an access check on a busy host, and a sign-in that is given up may have spent a single-use code. The return
+/// from an external identity provider has as long: the adapter exchanges the code there and then asks Identity.
 const SIGN_IN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long such a return waits for a place at the adapters before that. The start of a sign-in waits within its own time.
+const ADAPTER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Requests that sign in at the credential provider. Identity checks the provider's policy again for each session.
 fn signs_in(path: &str) -> bool {
@@ -676,6 +679,8 @@ fn link_session_digest(handle: &str) -> String {
         .map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn client_address(extensions: &axum::http::Extensions) -> Option<IpAddr> { extensions.get::<Refusal>()?.address() }
+
 /// Names the adapter that owns the pending browser flow, so the fixed callback reaches the same adapter.
 const PROVIDER_COOKIE: &str = "__Host-fp_oidc_provider";
 const CLEAR_FLOW: &str = "__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
@@ -716,10 +721,11 @@ pub async fn begin_federation(State(app): State<Arc<App>>, request: Request) -> 
         _ => None,
     };
     let link_handle = if binding_path.is_some() { Some(session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?) } else { None };
+    let address = client_address(request.extensions());
     let body = timeout(CHECK_TIMEOUT, to_bytes(request.into_body(), 256)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let (id, (peer, approved)) = chosen_provider(&app.federation, &body)?;
     let begin = match link_handle.zip(binding_path) { Some((handle,path)) => Begin::Bound(handle,path), None => Begin::SignIn };
-    forward_federation_begin(&app,id,peer,approved,begin).await
+    forward_federation_begin(&app,address,id,peer,approved,begin).await
 }
 
 
@@ -738,6 +744,7 @@ pub async fn begin_federated_invitation(State(app): State<Arc<App>>, request: Re
         return Err(DENIED);
     }
     if app.federation.is_empty() || app.local_auth.is_some() || !app.local_enrollment { return Err(StatusCode::NOT_FOUND); }
+    let address = client_address(request.extensions());
     let body = timeout(CHECK_TIMEOUT, to_bytes(request.into_body(), 512)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let choice: InvitationChoice = serde_json::from_slice(&body).map_err(|_| INVALID)?;
     if choice.token.len() != 43 || !choice.token.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)) {
@@ -748,7 +755,7 @@ pub async fn begin_federated_invitation(State(app): State<Arc<App>>, request: Re
         None => Vec::new(),
     };
     let (id, (peer, approved)) = chosen_provider(&app.federation, &selection)?;
-    forward_federation_begin(&app,id,peer,approved,Begin::Invitation(choice.token)).await
+    forward_federation_begin(&app,address,id,peer,approved,Begin::Invitation(choice.token)).await
 }
 
 #[derive(serde::Deserialize)]
@@ -780,7 +787,7 @@ pub async fn begin_administrator_step_up(State(app): State<Arc<App>>, request: R
     let command = serde_json::to_vec(&json!({"accountId":account.to_string(),"assigned":change.assigned,
         "revision":revision,"requestId":request_id.to_string()})).map_err(|_| UNAVAILABLE)?;
     let (id, (peer, approved)) = chosen_provider(&app.federation, &[])?;
-    forward_federation_begin(&app,id,peer,approved,Begin::StepUp(handle,command)).await
+    forward_federation_begin(&app,client_address(&parts.extensions),id,peer,approved,Begin::StepUp(handle,command)).await
 }
 
 /// What the adapter is asked to start.
@@ -795,9 +802,10 @@ enum Begin<'a> {
     StepUp(String, Vec<u8>),
 }
 
-async fn forward_federation_begin(app: &App, provider: &str, peer: &super::Peer, approved: &reqwest::Url,
-    begin: Begin<'_>) -> Result<Response> {
+async fn forward_federation_begin(app: &App, address: Option<IpAddr>, provider: &str, peer: &super::Peer,
+    approved: &reqwest::Url, begin: Begin<'_>) -> Result<Response> {
     timeout(CHECK_TIMEOUT, async {
+        let _place = app.adapters.open(address, CHECK_TIMEOUT).await?;
         let upstream = match begin {
             Begin::Bound(handle, path) => {
                 if lookup(app,&handle,None).await?.is_none() { return Err(StatusCode::UNAUTHORIZED); }
@@ -866,7 +874,14 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
         || (app.administration_only && app.authentication_policy_administration) {
         current_handle.as_deref().map(link_session_digest)
     } else { None };
-    timeout(CHECK_TIMEOUT, async {
+    let address = client_address(request.extensions());
+    // The browser shows the answer as a page, so also a failure leads to one of the Shell, which starts a new sign-in.
+    let ended = |result: &str| Response::builder().status(StatusCode::SEE_OTHER).header(header::CACHE_CONTROL, "no-store")
+        .header(header::REFERRER_POLICY, "no-referrer").header(header::LOCATION, format!("/?auth={result}"))
+        .header(header::SET_COOKIE, CLEAR_PROVIDER).header(header::SET_COOKIE, CLEAR_FLOW)
+        .body(Body::empty()).map_err(|_| UNAVAILABLE);
+    let Ok(_place) = app.adapters.open(address, ADAPTER_WAIT).await else { return ended("busy") };
+    let answer = timeout(SIGN_IN_TIMEOUT, async {
         let mut request_to_adapter = peer.client.get(peer.url("/api/v1/auth/oidc/callback", Some(query)))
             .header(header::COOKIE, format!("__Host-fp_oidc={cookie}"));
         if let Some(hash) = link_digest {
@@ -887,7 +902,10 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
                     Some("migrated") => "/?auth=migrate-failed",
                     _ => "/?auth=link-failed",
                 }
-            } else if stepped == Some("conflict") { "/?auth=administrator-conflict" }
+            } else if upstream.status()==StatusCode::GATEWAY_TIMEOUT { "/?auth=provider-slow" }
+            // The adapter asked Identity and got no answer.
+            else if upstream.status()==StatusCode::BAD_GATEWAY { "/?auth=unconfirmed" }
+            else if stepped == Some("conflict") { "/?auth=administrator-conflict" }
             else if stepped == Some("refused") { "/?auth=step-up-required" }
             else if invitation == Some("refused") { "/?auth=invitation-failed" }
             else { "/?auth=failed" };
@@ -925,7 +943,9 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
         let mut response = response;
         for value in cookies { response = response.header(header::SET_COOKIE, value); }
         response.header(header::LOCATION, "/").body(Body::empty()).map_err(|_| UNAVAILABLE)
-    }).await.map_err(|_| UNAVAILABLE)?
+    }).await.unwrap_or(Err(UNAVAILABLE));
+    // Whether the sign-in or the change took effect is not known here.
+    if answer.as_ref().err() == Some(&UNAVAILABLE) { ended("unconfirmed") } else { answer }
 }
 
 pub async fn logout(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -1780,7 +1800,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         if test_sign_in && status == StatusCode::OK {
             let id = provider.ok_or(UNAVAILABLE)?;
             let (adapter, approved) = app.federation.get(id).ok_or(UNAVAILABLE)?;
-            return forward_federation_begin(&app,id,adapter,approved,
+            return forward_federation_begin(&app,client_address(&parts.extensions),id,adapter,approved,
                 Begin::Bound(handle,"/internal/v1/oidc/test-sign-in/begin")).await;
         }
         if discovery && status == StatusCode::OK {
@@ -2126,6 +2146,62 @@ mod sign_in_tests {
             let received: Vec<String> = serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
             assert_eq!(received, expected);
         }
+    }
+
+    /// The browser shows what the return from the identity provider answers, so it is always a page of the Shell.
+    #[tokio::test]
+    async fn the_return_from_a_slow_identity_provider_ends_at_the_shell() {
+        let adapter = axum::Router::new().fallback(|request: Request| async move {
+            match request.uri().query() {
+                Some("slow") => {
+                    tokio::time::sleep(CHECK_TIMEOUT + std::time::Duration::from_secs(1)).await;
+                    ([(header::SET_COOKIE, "__Host-fp_session=fixture")], "{}").into_response()
+                }
+                Some("too-slow") => StatusCode::GATEWAY_TIMEOUT.into_response(),
+                Some("refused") => StatusCode::UNAUTHORIZED.into_response(),
+                Some("no-session") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                Some("no-identity") => StatusCode::BAD_GATEWAY.into_response(),
+                Some("failed") => StatusCode::OK.into_response(),
+                _ => std::future::pending().await,
+            }
+        });
+        let mut app = crate::upload::tests::with_provider(adapter).await;
+        let peer = app.local_auth.take().unwrap();
+        app.federation.insert("fixture".into(), (peer, "https://provider.invalid".parse().unwrap()));
+        let app = Arc::new(app);
+        let back = |query: &str| {
+            let request = Request::get(format!("/api/v1/auth/oidc/callback?{query}"))
+                .header(header::COOKIE, format!("__Host-fp_oidc={}; __Host-fp_oidc_provider=fixture", "s".repeat(43)));
+            complete_federation(State(app.clone()), request.body(Body::empty()).unwrap())
+        };
+        let began = Instant::now();
+        let (slow, too_slow, refused, no_session, no_identity, failed, silent) = tokio::join!(back("slow"),
+            back("too-slow"), back("refused"), back("no-session"), back("no-identity"), back("failed"), back("silent"));
+        assert!(began.elapsed() < SIGN_IN_TIMEOUT + std::time::Duration::from_secs(2));
+        for (answer, destination, cookies) in [
+            (slow, "/", vec![CLEAR_PROVIDER, "__Host-fp_session=fixture"]),
+            (too_slow, "/?auth=provider-slow", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (refused, "/?auth=failed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (no_session, "/?auth=failed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (no_identity, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (failed, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+            (silent, "/?auth=unconfirmed", vec![CLEAR_PROVIDER, CLEAR_FLOW]),
+        ] {
+            let answer = answer.unwrap();
+            assert_eq!((answer.status(), answer.headers()[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, destination));
+            assert_eq!(answer.headers().get_all(header::SET_COOKIE).iter().collect::<Vec<_>>(), cookies);
+        }
+
+        // Without a place it does not reach the adapter, and says so.
+        let limit = std::time::Duration::from_secs(60);
+        let mut held = Vec::new();
+        while let Ok(Ok(place)) = timeout(std::time::Duration::from_millis(50), app.adapters.open(None, limit)).await { held.push(place); }
+        let began = Instant::now();
+        let answer = back("refused").await.unwrap();
+        assert_eq!(answer.headers()[header::LOCATION], "/?auth=busy");
+        assert!(began.elapsed() < ADAPTER_WAIT + std::time::Duration::from_secs(1));
+        drop(held);
+        assert_eq!(back("refused").await.unwrap().headers()[header::LOCATION], "/?auth=failed");
     }
 
     #[tokio::test]

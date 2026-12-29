@@ -434,7 +434,8 @@
       || authResult === 'unlinked' || authResult === 'unlink-failed' || authResult === 'provider-tested'
       || authResult === 'migrated' || authResult === 'migrate-failed' || authResult === 'invitation-failed'
       || authResult === 'administrator-saved' || authResult === 'administrator-saved-mfa-unreported'
-      || authResult === 'administrator-conflict' || authResult === 'step-up-required') {
+      || authResult === 'administrator-conflict' || authResult === 'step-up-required'
+      || authResult === 'provider-slow' || authResult === 'busy' || authResult === 'unconfirmed') {
       if (authResult === 'provider-tested') notice = 'Provider sign-in test passed. Provider activation is unchanged.'
       else if (authResult === 'invitation-failed') error = 'The invitation could not be accepted. It may have been used or expired, or your identity already belongs to another account.'
       else if (authResult.startsWith('administrator-saved')) {
@@ -443,6 +444,9 @@
       }
       else if (authResult === 'administrator-conflict') error = 'The administrator change conflicted with current account state. Look up the account again.'
       else if (authResult === 'step-up-required') error = 'The administrator change needs a fresh sign-in at your identity provider. Nothing was changed.'
+      else if (authResult === 'provider-slow') error = 'Your identity provider took too long to answer. Nothing was changed. Try again.'
+      else if (authResult === 'busy') error = 'Too many sign-ins are waiting right now. Nothing was changed. Wait a moment, then try again.'
+      else if (authResult === 'unconfirmed') error = 'No answer came in time, so the result is not known. If you were changing your account, check it first. Then try again.'
       else if (authResult === 'linked') notice = 'Identity provider linked.'
       else if (authResult === 'unlinked') notice = 'Identity provider unlinked.'
       else if (authResult === 'migrated') notice = 'Sign-in moved to the new identity provider. Sign in with it to continue.'

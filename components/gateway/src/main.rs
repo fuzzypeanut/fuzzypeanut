@@ -315,6 +315,7 @@ struct App {
     local_provider_id: Option<String>,
     /// Configured OIDC adapters by provider ID, each with its approved authorization origin.
     federation: BTreeMap<String, (Peer, Url)>,
+    adapters: places::Adapters,
     federated_account_linking: bool,
     federated_account_migration: bool,
     federated_account_unlinking: bool,
@@ -430,7 +431,7 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
+            workloads, dynamic, places: places::Places::new(), adapters: places::Adapters::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
             exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages, modules: held::Modules::default(),
             readiness: readiness::Checks::default(), pace: PACE })
     }

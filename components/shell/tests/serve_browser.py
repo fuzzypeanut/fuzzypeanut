@@ -187,6 +187,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         FP_IDENTITY_CA_FILE="/fixture/ca.crt", FP_PROOF_PRIVATE_KEY_FILE=str(folder/"oidc.pem"),
         FP_PROOF_ISSUER=provider, FP_PROVIDER_ID=provider, FP_OIDC_ACCOUNT_LINKING="1" if test_provider_link else "0",
         FP_OIDC_PROVIDER_ADMINISTRATION="1" if test_provider_activation else "0")
+    if os.environ.get("FP_TEST_SLOW_PROVIDER") == "1":
+        import slow_provider
+        os.environ["FP_OIDC_APPROVED_IP"] = slow_provider.serve(os.environ["FP_OIDC_APPROVED_IP"])
+        oidc_env["FP_OIDC_APPROVED_IP"] = os.environ["FP_OIDC_APPROVED_IP"]
     wrapper = "/app/fp-oidc-wrapper"
     if os.environ.get("FP_TEST_OIDC_PROFILE_CATALOG") == "1":
         credential = folder/"approved-provider-credential"
@@ -1008,7 +1012,16 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 assert delivered == [("org-household",actor,action) for action in
                     ("fp.registry.source.add","fp.registry.publisher.trust","fp.registry.publisher.revoke")], delivered
                 print("PASS each source and trust change has one actor-attributed journal row and one Registry-signed Audit record")
-            if test_provider_policy:
+            if os.environ.get("FP_TEST_SLOW_PROVIDER") == "1":
+                from psycopg import connect
+                with connect(Path(database("identity","first","migration")).read_text()) as db:
+                    linked = db.execute("""SELECT j.actor,b.enabled FROM identity_binding b
+                        JOIN identity_operator_journal j ON j.user_id=b.user_id AND j.provider_id=b.provider_id
+                        WHERE b.issuer=%s AND b.subject=%s AND j.action='link-federated-identity'""",(issuer,subject)).fetchall()
+                    assert linked == [(actor,True)], linked
+                    assert db.execute("SELECT count(*) FROM platform_session WHERE provider_id=%s",(provider,)).fetchone() == (1,)
+                print("PASS the tries at a provider that was too slow changed no binding and created no session",flush=True)
+            elif test_provider_policy:
                 from psycopg import connect
                 with connect(Path(database("identity","first","migration")).read_text()) as db:
                     server_events = db.execute("""SELECT j.actor,r.authority,j.result_revision

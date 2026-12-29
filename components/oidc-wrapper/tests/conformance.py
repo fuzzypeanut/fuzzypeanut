@@ -6,6 +6,7 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import signal
 import ssl
 import subprocess
 import tempfile
@@ -120,6 +121,8 @@ def main():
             print(f"MEASURE {db} startup to TLS readiness {(time.monotonic()-started)*1000:.1f}ms")
             if db == "oidc_wrapper":
                 wrapper_pid = process.pid
+            else:
+                identity_process = process
 
         def status(req):
             try:
@@ -184,6 +187,22 @@ def main():
                 assert redirect.status in (302, 303), redirect.status
                 return redirect.headers["Location"]
             raise AssertionError("Dex did not redirect to the platform callback")
+
+        def sign_in(email):
+            code, payload = status(Request(begin, method="POST", headers={"Origin": ORIGIN}))
+            assert code == 200, (code, payload)
+            code, payload = status(dex_callback(payload["authorizationUrl"], email))
+            return code, payload.get("code")
+
+        # Without an answer from Identity the session may exist. A refusal is an answer: this identity is not linked yet.
+        identity_process.send_signal(signal.SIGSTOP)
+        try:
+            assert sign_in("admin@example.com") == (502, "RESULT_UNKNOWN")
+        finally:
+            identity_process.send_signal(signal.SIGCONT)
+        assert sign_in("migrate@example.com") == (503, "AUTHENTICATION_UNAVAILABLE")
+        assert sign_in("admin@example.com")[0] == 200
+        print("PASS an Identity that does not answer is told apart from one that refuses")
 
         def callback_result(url, link_session):
             try:

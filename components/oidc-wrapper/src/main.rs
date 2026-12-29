@@ -11,7 +11,7 @@ use axum::{
 use axum_server::tls_rustls::RustlsConfig;
 use chrono::{DateTime,Utc};
 use jsonwebtoken::{Algorithm,EncodingKey,Header,encode};
-use provider::{Provider,Verified,fixed_origin};
+use provider::{COMPLETE_TIME,Provider,Verified,fixed_origin};
 use base64::Engine;
 use reqwest::{Client,Url};
 use serde::Deserialize;
@@ -87,15 +87,17 @@ impl App {
         Ok(result.status())
     }
 
-    async fn exchange(&self, subject: &str) -> Result<Session> {
+    /// None when Identity refused the session.
+    async fn exchange(&self, subject: &str) -> Result<Option<Session>> {
         let proof = self.proof(subject,"identity:establish",None)?;
         let response = self.identity_client.post(self.identity.join("/internal/v1/identity/sessions")?)
             .bearer_auth(proof).send().await?;
-        ensure!(response.status() == StatusCode::CREATED,"platform binding denied");
+        if response.status().is_client_error() { return Ok(None); }
+        ensure!(response.status() == StatusCode::CREATED,"no session from Identity");
         let session: Session = response.json().await?;
         ensure!(session.handle.len() == 43 && session.handle.bytes().all(|b|
             b.is_ascii_alphanumeric() || b"_-".contains(&b)) && session.expires_at > Utc::now(),"invalid session");
-        Ok(session)
+        Ok(Some(session))
     }
 
     async fn change_binding(&self, subject: &str, session_hash: &str, change: Binding) -> Result<StatusCode> {
@@ -131,6 +133,14 @@ fn failure(status: StatusCode,code: &str) -> Response {
 
 fn unavailable() -> Response {
     failure(StatusCode::SERVICE_UNAVAILABLE,"AUTHENTICATION_UNAVAILABLE")
+}
+
+/// The answer when Identity did not do what it was asked. Without a clear refusal the change may have taken effect.
+fn undone(outcome: Result<StatusCode>) -> Response {
+    match outcome {
+        Ok(status) if !status.is_server_error() => unavailable(),
+        _ => failure(StatusCode::BAD_GATEWAY,"RESULT_UNKNOWN"),
+    }
 }
 
 fn digest(value: &str) -> [u8;32] {
@@ -312,8 +322,11 @@ async fn finish(app: &App,headers: &HeaderMap,params: Callback,flow: Flow) -> Re
     let Some(code) = params.code.filter(|code| params.error.is_none() && !code.is_empty() && code.len() <= 4096) else {
         return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED");
     };
-    let Ok(verified) = app.provider.complete(code,nonce,verifier).await else {
-        return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED");
+    let verified = match tokio::time::timeout(COMPLETE_TIME,app.provider.complete(code,nonce,verifier)).await {
+        Ok(Ok(verified)) => verified,
+        Ok(Err(_)) => return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED"),
+        // Nothing has reached Identity yet.
+        Err(_) => return failure(StatusCode::GATEWAY_TIMEOUT,"PROVIDER_TIMEOUT"),
     };
     let subject = verified.subject.as_str();
     if test_sign_in {
@@ -339,7 +352,7 @@ async fn finish(app: &App,headers: &HeaderMap,params: Callback,flow: Flow) -> Re
             Ok(StatusCode::CONFLICT) => with_result(failure(StatusCode::CONFLICT,"ADMINISTRATOR_CONFLICT"),
                 "x-fp-step-up-result","conflict"),
             Ok(StatusCode::FORBIDDEN) => refused(),
-            _ => unavailable(),
+            other => undone(other),
         };
     }
     if let Some(hash) = link {
@@ -355,7 +368,7 @@ async fn finish(app: &App,headers: &HeaderMap,params: Callback,flow: Flow) -> Re
                 return res;
             }
             Ok(StatusCode::FORBIDDEN) => return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED"),
-            _ => return unavailable(),
+            other => return undone(other),
         }
     }
     if let Some(invitation) = invitation_digest {
@@ -363,10 +376,14 @@ async fn finish(app: &App,headers: &HeaderMap,params: Callback,flow: Flow) -> Re
             Ok(StatusCode::OK) => {}
             Ok(StatusCode::FORBIDDEN) => return with_result(failure(StatusCode::FORBIDDEN,"INVITATION_UNAVAILABLE"),
                 "x-fp-invitation-result","refused"),
-            _ => return unavailable(),
+            other => return undone(other),
         }
     }
-    let Ok(session) = app.exchange(subject).await else { return unavailable() };
+    let session = match app.exchange(subject).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return unavailable(),
+        Err(failure) => return undone(Err(failure)),
+    };
     let mut res = response(StatusCode::OK,json!({"actorId":session.actor_id,"expiresAt":session.expires_at}));
     let cookie = format!("__Host-fp_session={}; Path=/; Secure; HttpOnly; SameSite=Lax",session.handle);
     let Ok(cookie) = HeaderValue::from_str(&cookie) else { return unavailable() };

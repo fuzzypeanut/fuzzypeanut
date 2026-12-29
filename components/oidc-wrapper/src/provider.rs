@@ -126,7 +126,7 @@ impl Provider {
         let host = url.domain().ok_or_else(|| anyhow::anyhow!("OIDC issuer requires a DNS name"))?;
         let port = url.port_or_known_default().ok_or_else(|| anyhow::anyhow!("missing issuer port"))?;
         let mut transport = Client::builder().https_only(true).no_proxy()
-            .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none()).timeout(COMPLETE_TIME)
             .resolve(host, SocketAddr::new(endpoint.address, port));
         if let Some(path) = &endpoint.ca_file {
             transport = transport.tls_built_in_root_certs(false)
@@ -243,6 +243,11 @@ impl Provider {
             && self.step_up_acr.as_deref().is_none_or(|required| verified.acr.as_deref() == Some(required))
     }
 }
+
+/// How long the provider has in all to confirm a sign-in: its discovery document, its keys and the exchange of the code.
+/// Identity then has three seconds. Both together stay below the ten seconds that the Gateway waits, so the member learns
+/// that the provider was too slow.
+pub const COMPLETE_TIME: Duration = Duration::from_secs(6);
 
 /// Maximum age, in seconds, of the IdP authentication an administrator step-up accepts (PRD 0041).
 pub const STEP_UP_MAX_AGE: i64 = 300;

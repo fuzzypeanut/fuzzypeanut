@@ -778,11 +778,15 @@ try {
         headers:{Origin:origin},data:{login,password,code:secondRecovery}
       })
       assert.equal((await recover()).status(),403)
+      // The local session of this page is excluded too. The Shell learns that at its next check and shows the sign-in.
+      await page.locator('#workspace-navigation').waitFor({state:'detached'})
       assert.equal((await external.request.put(serverPath,{headers:{...externalHeaders,
         'Idempotency-Key':randomUUID(),'If-Match':'"3"'},data:unrestricted})).status(),200)
       assert.equal((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).local,true)
       // The migration scenario uses this same code later.
       if (!migration) assert.equal((await recover()).status(),200)
+      await page.reload() // The limit is gone, so the same session works again.
+      await showNavigation(page)
     } finally { await recoveryClient.close() }
     await providerFixture('disallow-provider')
     console.log('PASS a lockout is refused, affected organizations require confirmation and excluded sign-in never consumes a recovery code')
