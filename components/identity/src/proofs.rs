@@ -23,9 +23,9 @@ pub async fn run(db: PgPool) {
     }
 }
 
+/// Each batch takes a connection of its own, so that the requests of members can use it in the pauses.
 async fn delete(db: &PgPool) -> Result<()> {
-    let mut connection = db.acquire().await?;
-    while sqlx::query_scalar::<_, i32>("SELECT delete_expired_proofs()").fetch_one(&mut *connection).await? >= BATCH {
+    while sqlx::query_scalar::<_, i32>("SELECT delete_expired_proofs()").fetch_one(db).await? >= BATCH {
         sleep(PAUSE).await;
     }
     Ok(())
