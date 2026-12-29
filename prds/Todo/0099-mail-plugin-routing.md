@@ -1,12 +1,10 @@
-# PRD — Mail as the FuzzyPeanut application messaging gateway
+# PRD 0099 — Mail as the FuzzyPeanut application messaging gateway
 
-**Status:** Proposed for implementation and owner review  
-**Number:** Allocate the next unused shared PRD number from the live platform index when opening the PR.  
-**Owner:** Mail, with a coordinated platform contract change.  
-**Primary implementation:** `fuzzypeanut/mail`  
-**Platform contracts / integration:** `fuzzypeanut/fuzzypeanut`  
-**Classification:** Cross-application feature; the canonical PRD belongs in the platform repository, with a linked implementation entry in Mail.  
-**Target:** Independently installable Mail plugin; external-provider mode, Engine A and Engine B through one interface.
+Status: **Proposed; not started.** For after 1.0.0. It waits for [0098](0098-background-access.md), for the platform contracts under [section 5](#5-platform-application-delivery-contract), and for the [owner's answers](#12-questions-for-the-owner). Engine B is on hold by the owner since 2026-12-27, so ROUTE-10 can not be met now.
+
+**Repositories:** this is the canonical text. The platform repository owns the contracts between applications. Mail owns the routes, the delivery, the sending and the pages, and links here from [its index](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md).
+
+**Modes:** external mail provider, Engine A and Engine B, with one contract for the receiving application.
 
 ## 1. Product decision
 
@@ -34,22 +32,29 @@ These names illustrate a generic contract. No named third-party application is a
 
 ## 2. Existing decisions and source of truth
 
-Read the current `AGENTS.md` in both repositories and reconcile this PRD with the live versions of the following before coding:
+Read `AGENTS.md` in both repositories and the current text of these before coding:
 
-- [Platform PRD 0058 — Integrated mail hosting](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0058-integrated-mail-hosting.md): optional self-hosted mail and existing external-provider client independence.
-- [Mail PRD 0093 — Two hosting engines behind one interface](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md): owner-approved two-engine model, private binding, configuration revisions, leases, isolation, durability, hardening, licence and exposure gates.
-- [Mail PRD 0094 — Engine B starts from Mailhold](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0094-mail-engine-b-from-mailhold.md): Mailhold is the source for the independent native Rust engine, not a third product; parity and import gates remain.
-- [Mail PRD 0076 — Address rewriting, maps and routing](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0076-mail-address-rewriting-maps-and-routing.md), and the adjacent 0075, 0077, 0079, 0085 and 0089 PRDs: SMTP acceptance, durable queue, storage, automation and extensibility in Engine B's roadmap.
-- [ADR 009 — Replaceable infrastructure capabilities](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/infrastructure-providers.md) and the [plugin manifest contract](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/contracts/plugin-manifest.md): signed interfaces, admission, selection, authorization, versioning and portability.
-- [PRD 0054 — Capability provider administration](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0054-capability-provider-administration.md): availability and approved provider binding.
-- [Mail scheduling delivery contract](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/mail-calendar-delivery.md) and Mail PRDs 0062–0065: existing authenticated send path, idempotent operations, durable submissions, send authority, ambiguous SMTP outcomes and delivery isolation.
-- Platform 0052: independently packaged application repositories; no mirroring code into the former internal Mail implementation.
-- Platform 0066, Mail 0067, platform 0095 and the active ARM64 qualification pause: settings, blocking, release and architecture policy.
-- [Live shared PRD index](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/README.md) and [Mail PRD index](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md).
+- [0098](0098-background-access.md), background work follows a member's current access: the first check that a workload makes without a member's request. Must be finished first.
+- [0054](../Done/0054-capability-provider-administration.md) (done), one provider for each capability and organization, and [0042](../Done/0042-cross-app-contextual-actions.md) (done), contextual actions.
+- [0066](0066-settings-levels.md) and Mail [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md): settings levels, organization records and blocked senders. Both are in progress.
+- [Mail scheduling delivery](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/mail-calendar-delivery.md) and Mail 0062 to 0065 (done): the send path, idempotent operations, [send authority](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0064-mail-send-authority.md), uncertain SMTP outcomes and delivery isolation.
+- [0058](0058-integrated-mail-hosting.md), the charter for optional hosted mail, and Mail [0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md), two engines behind one interface. Engine A runs in the test harness only, and nothing is deployed.
+- Mail [0094](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0094-mail-engine-b-from-mailhold.md) and the Engine B roadmap 0072 to 0092, with [0076](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0076-mail-address-rewriting-maps-and-routing.md) for routing: on hold.
+- [ADR 009](../../docs/infrastructure-providers.md), the [plugin manifest](../../contracts/plugin-manifest.md), the [Registry handoff](../../contracts/registry/handoff-v1.md) and the [security baseline](../../docs/security.md).
+- [0052](0052-component-repositories.md): Mail's code lives only in its own repository. [0061](0061-foundation-release-qualification.md) and [0095](0095-stable-releases.md): release gates, and Linux AMD64 only until 1.0 ([#246](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)).
+- The [shared index](../README.md) and the [Mail index](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md).
 
-Existing documented capabilities do not by themselves establish generic autonomous workload-to-workload email delivery or a multi-destination catalog. Specifically, the Calendar integration is member-initiated; it is not a precedent for impersonating that member in a background plugin worker. The Registry's normal capability binding selects one provider for a capability per organization. A single global receiver capability with a normal single-provider binding is insufficient to implement an administrator's dropdown of multiple independently installed recipients.
+What the code does today, and what follows from it:
 
-This PRD proposes the required new behavior. It does not assert that the contract or engine integrations already exist. Do not weaken or bypass existing gates, infer missing owner approvals, or change the decisions in 0093/0094 to make this feature easier. Follow the prevailing repository state if files moved after this draft.
+| Today | Consequence |
+| --- | --- |
+| An application calls another one from the member's browser, with the member's session, through the Gateway. The Gateway accepts a session or a connected device's credential, not a workload. On Kubernetes a workload reaches only DNS, PostgreSQL, Authorization and Audit, and only the Gateway and the activator reach it (`platform_egress` in `components/deployment-controller/src/executor.rs`). | Mail can not call a receiver without a member, and a receiver can not call Mail. This needs a platform contract ([5.2](#52-scoped-background-authority-route-02)). |
+| A capability has one provider for each organization. | It fits sending through Mail. It does not fit a list of receivers ([5.1](#51-discovery-and-admission-route-01)). |
+| The manifest can declare events, but no component publishes or consumes one. There is no shared job service. | Mail keeps its own durable work in its PostgreSQL database, as it does for sending. |
+| Every Mail account, hosted mailbox, submission and audit record belongs to a member. Synchronization and sending stop when the owner may no longer use Mail, and after 30 days without a request of theirs (15 minutes for a hosted mailbox). | A route on a member's mailbox stops with that member. See [question 1](#12-questions-for-the-owner). |
+| Mail's Calendar integration acts only on a member's deliberate action. | It is no precedent for a worker that acts as a member. |
+
+This PRD proposes new behavior. It does not claim that any of it exists. It changes no decision in 0093 or 0094, lifts no hold and weakens no gate.
 
 ## 3. Non-goals
 
@@ -91,96 +96,111 @@ This PRD proposes the required new behavior. It does not assert that the contrac
 
 All three sources converge on one common dispatch implementation. The active engine must be invisible to consuming applications. Engines retain their existing transport, storage, filtering, configuration, security and protocol responsibilities; they do not own plugin endpoint discovery, routing permissions, application response handling or business-domain logic.
 
-The Mail PostgreSQL schema owns route configuration, canonical intake/recipient mappings, delivery operations, status, retries, and audit references. Use the platform's approved storage and durable jobs/event facilities where appropriate; do not require new infrastructure or bypass owning service boundaries. The raw email remains Mail-owned; downstream applications own the business records intentionally created from authorized delivery. Copies of business data are allowed only for the purpose and scope of the approved route; no bulk mailbox replication.
+The Mail PostgreSQL schema owns route configuration, canonical intake/recipient mappings, delivery operations, status, retries, and audit references. It needs no new infrastructure and no shared job or event service, and bypasses no service boundary. The raw email remains Mail-owned; downstream applications own the business records intentionally created from authorized delivery. Copies of business data are allowed only for the purpose and scope of the approved route; no bulk mailbox replication.
 
 ### 4.2 External providers / no hosting engine
 
-The default installation continues operating with neither hosting engine present.
+The default installation has no hosting engine, and this mode comes first.
 
-An administrator selects a shared or designated existing Mail account/mailbox or an externally provisioned dedicated address, and explicitly enables a route for that intake source. Use the existing authorized IMAP synchronization path and the existing SMTP submission pipeline for outbound. The administrator supplies or provisions the external address using their provider; never claim to create an external mailbox or alias absent a separately approved provider provisioning contract.
+- **Source.** An administrator selects a mailbox that exists at the provider. Mail never claims to create an address there. Which mailboxes qualify is [question 1](#12-questions-for-the-owner). Mail never routes a member's mailbox without that member's consent.
+- **Recipient.** Mail stores only the To and Cc headers (`src/mime.rs`, `src/sync.rs`). IMAP gives no envelope recipient, and headers such as Delivered-To differ by provider and can be forged. So one route takes the whole Inbox of one dedicated mailbox. An address that shares a mailbox with others can not be routed in this mode.
+- **Intake.** Use the existing synchronization. New Inbox mail is taken after the blocked-sender check of 0067 and before the owner's rules can move it. Mail in Junk is not routed. As for rules, the first synchronization and a changed UIDVALIDITY start nothing, so activation never sends old mail.
+- **Own copy.** Mail's message store is a cache: it follows deletions at the provider, drops a folder when its UIDVALIDITY changes, removes content by retention and does not keep messages over 4 MiB. Intake therefore stores its own copy of the message in the transaction that records the delivery.
+- **Application only.** Mail leaves the message at the provider. It means that no member has access to the mailbox in Mail.
 
-Receipt is determined by the trusted account/source and reliable recipient information available from that provider. Do not infer delivery to a routing address merely because it occurs in a spoofable To/Cc header. If envelope recipient metadata is unavailable, require a dedicated mailbox or another verified, unambiguous routing source. Never route every personal mailbox or reinterpret historical mail on activation.
-
-A route can operate unattended only with explicitly approved, revocable account and workload authority. Existing member-owned account rules remain in force until that scoped background authority is implemented and qualified. Loss of account authority or synchronization capability suspends the route. Do not use the administrator's browser, replay a member token, or assume continued access after a user leaves.
+When the authority over the source ends or it can not be synchronized, the route pauses. Nothing is lost: the mail waits at the provider.
 
 ### 4.3 Engine A — existing reference programs
 
-Engine A remains the optional, pinned, separately deployed Postfix transport, Dovecot CE/Pigeonhole mailbox/protocol/filtering and Rspamd security/scoring stack defined by PRD 0093. Mail remains the sole configuration authority.
+Engine A is the optional stack of Postfix, Dovecot CE with Pigeonhole and Rspamd defined by 0093. Mail remains the only configuration authority.
 
-- Provision verified hosted domains, local recipient addresses and aliases through existing Mail-owned hosting state and authorized engine configuration revisions.
-- Provide a Mail-owned durable local intake endpoint or protected routing mailbox/spool for application-routed deliveries, chosen using the existing engine interface and qualified operations. Prefer reusing a supported durable delivery path over teaching the transport about plugin topology.
-- Preserve original envelope recipient, authenticated provenance, accepted-message identity, security verdict and canonical local recipient mapping across the Engine A boundary. Strip or distinguish untrusted copies of internally asserted metadata.
-- Use typed, allow-listed configuration generated by Mail. Add any necessary engine interface methods, configuration identifiers, fixtures and renderer checks through 0093 and its existing revision/lease mechanism; do not add arbitrary command execution, config fragments, HTTP callbacks, direct SQL maps to downstream apps or scripts with plugin addresses.
-- Only approved local recipients enter the applicable durable path. Rspamd and the configured acceptance/quarantine policy remain authoritative; reject/defer at SMTP when existing policy requires it.
-- Plugin downtime is not a reason to lose an already durable accepted message. Use local durable queuing and asynchronous application delivery, rather than making a public SMTP session depend on plugin health.
-- Outbound application mail uses Mail's existing durable send path with an approved hosted sender identity, through Engine A's normal authenticated submission/transport path.
-- Do not publish, bundle or expose Engine A workloads until the existing digest lock, licence, hardening, qualification and owner gates permit it.
+- **First step: no change of the engine.** Mail already reads a hosted mailbox through the same account model as an external one. A hosted mailbox used only for a route is therefore a source like any other, with the same intake. Its address is the recipient, because it has no aliases.
+- **What is missing.** The engine interface (`src/engine/contract.json`, version 1.1.0, internal to Mail) ties each mailbox to a platform account, and Mail's tables allow a member one mailbox in a domain. A mailbox of the organization needs a change of both. Aliases are in the interface, but Engine A answers them as unsupported. There is no operation that hands accepted mail to Mail directly, and this PRD does not need one.
+- An alias as a source needs the alias operation and a trustworthy original recipient for each copy. That is a later change through 0093: a new interface version, contract fixtures, renderer checks and the existing revisions and leases.
+- No command execution, configuration text, HTTP callback or script with a plugin's address is added to the engine.
+- Rspamd and the acceptance policy stay in charge. Mail filed in Junk is not routed.
+- A stopped application never affects an SMTP session. Accepted mail is in the store before Mail takes it.
+- Outbound mail of an application uses Mail's existing send path with an approved hosted sender.
+- The delivery ID of 0093 names one accepted delivery inside an engine. Ordinary mail does not have it yet. It is not the `deliveryId` of [5.3](#53-inbound-operation-route-03).
+- The digest lock, licence, hardening, exposure and owner gates of 0093 stay as they are.
 
 ### 4.4 Engine B — standalone native Rust engine
 
-Engine B is the independent native Rust hosting implementation inside the Mail application boundary, using the owner's Mailhold contribution as directed by PRD 0094 and implementing the agreed 0072–0092 parity roadmap.
+**On hold.** The owner paused 0094 and Engine B on 2026-12-27. Nothing in this section is planned until the owner resumes it. The requirement stays, so that the contract for receivers is not shaped around Engine A.
 
-It must provide the same canonical durable recipient intake and submission semantics through the same internal Mail engine interface. Hook the native engine's authenticated, policy-checked acceptance/local-delivery boundary into Mail's common dispatcher; use the native queue/store and SMTP submission path. Do not embed or shell out to Postfix, Dovecot, Rspamd or another third-party runtime daemon as a requirement of any native component.
+- Engine B provides the same intake and sending behind the same internal engine interface, on its own store, queue and SMTP path. It needs none of the three reference programs for a native part.
+- Mail's route records decide the destination. The engine has no second routing policy and no separate mail path for plugins.
+- It accepts a message upstream only after the message and its recipients are stored (0077, 0093).
+- A delivery keeps its identity across retries, restarts and an authorized move from Engine A to Engine B. There is no silent failover and no dispatch from both engines.
+- Engine A and the transcript tests are the reference. The receiver, its contract and the pages are the same on both engines.
+- Engine B is reported as unqualified until the tests pass on the real engine.
 
-- Integrate with the native engine's durable acceptance, recipient routing, queue, mailbox delivery, filtering and policy interfaces. Do not create a separate Rust email engine just for plugins.
-- Derive destination selection from Mail's same authorized route records; do not implement a second application routing policy in the native engine.
-- Persist accepted messages and recipient identities before acknowledging upstream acceptance. Follow 0077/0093 durability and migration guarantees.
-- Preserve one canonical message/recipient delivery identity across retries, restarts and an authorized Engine A-to-B state migration.
-- Use Engine A and the existing parity transcript framework as the reference oracle for the shared hosting semantics. Same routing contract, same browser UI, same downstream plugin package and same conformance scenarios on both engines.
-- Implement native-only functionality as its existing prerequisites are qualified. Preserve the approved incremental replacement/mixed-engine model if present; no silent engine failover or dual dispatch. Report Engine B as unqualified until tests pass on the real Rust engine.
-
-No engine-specific fields belong in the receiving plugin's portable contract.
+No engine-specific field belongs in the receiving plugin's contract.
 
 ## 5. Platform application delivery contract
 
 ### 5.1 Discovery and admission [ROUTE-01]
 
-A plugin can opt in to inbound email delivery via a signed, versioned declaration conforming to a platform-owned receiver interface. Mail lists eligible active plugins for the current organization and queries their approved destination catalog.
+A plugin opts in with a signed, versioned declaration of a receiver interface that the platform owns. Mail lists the eligible plugins of the organization and asks each for its destinations.
 
-The mechanism must support multiple receivers concurrently. Use existing authorized extension-point/discovery/routing mechanisms if they satisfy the requirements; otherwise add the smallest compatible platform contract, Registry/Gateway support and generated SDK changes necessary. A normal single-provider capability selection must not be repurposed as a global lookup, and a plugin must not self-authorize based on its declaration.
+**What fits.** Each receiver provides a capability in its own namespace with one common local name, proposed `<plugin ID>.mail-receiver`, on its own route. The platform publishes the one OpenAPI contract, as it does for [Office resources](../../contracts/capabilities/office-resources.openapi.json). The manifest allows this today.
 
-The approved logical shape is:
+**What is missing.** Mail can not list the receivers. A consumer must name each capability ID in its signed manifest, so a new receiver would need a new Mail release. The Registry already finds a provider by local name for CardDAV and CalDAV ([handoff 1.14](../../contracts/registry/handoff-v1.md)), but answers `CAPABILITY_AMBIGUOUS` when there is more than one. Needed: a new handoff version with an operation that returns every eligible provider of a local name, and a Gateway operation that gives Mail this list for the current organization.
 
-- Mail provides the generic outbound submission service and owns the canonical delivery-routing policy.
-- An application declares a compatible inbound receiver implementation under its own package identity, bound to its declared route and signed contract; it need not depend on a particular engine.
-- Registry/admission verifies interface compatibility, route and permission ownership, approved artifacts and activation, and exposes an authorized catalog of all eligible receiver registrations.
-- Mail chooses an explicit receiver by canonical plugin ID, compatible receiver version and an opaque destination ID. Persist the release/binding decision or equivalent versioned identity according to the platform contract; upgrades, rollbacks and incompatibility cause revalidation, not implicit retargeting.
-- The receiver lists only destinations the configuring administrator can grant for the specific organization. Destination metadata has an opaque stable ID, human-readable label, capability version, availability, supported limits and required grant.
-- Disabled, suspended, uninstalled, unauthorized, incompatible or unqualified receivers are not selectable as active destinations. Existing mappings show the reason and retain their held work.
-- No registration requires a source code change in Mail. Provide SDK examples and a minimal test receiver generated from the standard plugin model.
+**Why not an extension point.** [Contextual actions](../../contracts/contextual-actions-v1.md) do allow several contributors. But the list exists only in a member's browser, follows that member's access, carries only text fields to a frontend handler and grants no call. A worker can not use it.
 
-Use the live manifest schema and owned-namespace rules. Exact capability IDs, wire paths, fields and authorization grant names in the eventual implementation are to be defined in the versioned contract and validated against Registry. This PRD deliberately does not invent existing API paths.
+- The Registry checks namespace, route, permission, contract version, artifacts and activation, as for every capability. A declaration grants nothing.
+- Mail stores the plugin ID, the contract's major version and the opaque destination ID. The release that serves is resolved for each delivery. An upgrade or rollback to an incompatible contract pauses the route and never retargets it.
+- The administrator's browser reads the destinations from the receiver's own route, with the administrator's session. So the receiver lists only what this administrator may grant. A destination has a stable ID, a label, its availability and its limits.
+- Disabled, uninstalled, unauthorized and incompatible receivers can not be selected. An existing route shows the reason and keeps its held work.
+- A new receiver needs no change in Mail. The SDKs get an example, and the test receiver comes from the plugin template.
+
+Names and paths marked *proposed* are settled in the versioned contract.
 
 ### 5.2 Scoped background authority [ROUTE-02]
 
-Automated delivery requires a platform-authorized, organization-bound workload/service principal and narrowly scoped grant established during route activation. Use supported workload Identity, Gateway and Authorization semantics; if the platform does not yet support this call or grant pattern, implement and qualify the matching platform contract before enabling autonomous dispatch.
+Delivery needs authority that belongs to a workload and a route, not to a member.
 
-- Authenticate both workloads using the platform's approved credential mechanism. No copied user credentials, long-lived browser tokens, trust in client-supplied tenant claims or unrestricted service credentials.
-- The activation ceremony verifies the administrator's Mail account/domain/routing authority, target destination grant, and operator ceiling. Authorization must govern actual message delivery, not merely access to a settings screen.
-- Bind authority to organization, source/mailbox or routed address, exact destination plugin and destination resource, direction, permitted data and limits. An outbound sender grant is separate from an inbound grant.
-- Mail revalidates active grants, destination eligibility, current route and policy before every delivery attempt; the receiver independently authorizes the caller, grant and destination before reading content or creating records.
-- Permission revocation, disablement and route edits prevent new unauthorized operations within existing policy deadlines. Work that cannot be proven authorized is held, not rerouted or deleted. Recheck authority for attachment retrieval separately.
-- Do not transport through a generic user-supplied URL, open network egress, direct service IP, another application's database or unauthenticated event payload. An ordinary platform event may carry an opaque delivery reference, not email contents, and is never itself authority to fetch/process them.
+**What 0098 gives.** An application's workload can ask Authorization which **members** may use **its own** route now. The platform takes the organization and the plugin from the admission of the workload's key. An answer holds for 4 seconds, and without an answer the work stops. Mail uses this for the member who owns a source, if there is one.
+
+**What the platform still lacks**, for calls in both directions (Mail to the receiver, and the receiver to Mail for content and sending):
+
+| Need | Contract to change |
+| --- | --- |
+| A grant whose holder is an application, not a member: source application, target application and route, destination, direction. An administrator creates and withdraws it. | [Authorization v1](../../contracts/authorization/v1.openapi.json), a new scope and a migration. The specification asks for service accounts; none exist. |
+| A call from one workload to another. Proposed: a private Gateway endpoint that takes a workload proof, resolves the target through the Registry and checks the grant. The Registry already refuses the route of a disabled application. | A private Gateway contract, and network access from workloads to it: `platform_egress` and `kubernetes/connected-admission.yaml` in the deployment controller, and the Compose equivalent |
+| A delegation that names the calling application and the grant instead of a member, which the receiver can verify | [Identity v1](../../contracts/identity/v1.md) and Authorization v1 |
+| Helpers for both sides | A new version of the Rust and Python SDKs. As in 0098 R-8, an older platform refuses the package. |
+
+Rules:
+
+- No copied member credentials, browser tokens, client-supplied organization or unrestricted service credential. No direct connection between applications, and no URL supplied by a user.
+- Activation checks the administrator's authority over the source, the destination and the operator's ceiling. The grant belongs to the organization and records who gave it. It does not end when that administrator leaves.
+- A grant to send is separate from the grant to receive.
+- Before every attempt Mail checks the grant, the route and the source. The receiver checks the caller, the grant and the destination before it reads content or creates a record. Attachment reads are checked again.
+- Withdrawal follows the platform's limit of 5 seconds ([security baseline](../../docs/security.md#background-work-for-a-member)). Without an answer nothing is sent and nothing is recorded as refused.
+- Work that can not be shown to be authorized is held, not rerouted or deleted.
+- If the source is a member's mailbox, the route pauses when that member loses access to Mail and resumes when it returns (0098 R-6). Sharing that mailbox gives other members no authority over the route. An organization's own mailbox does not depend on a member, so it needs the grant in place of the member check that stops its synchronization today.
 
 ### 5.3 Inbound operation [ROUTE-03]
 
-Publish an OpenAPI contract and generated SDK types. The following is a proposed semantic shape, not an existing endpoint:
+The platform publishes the OpenAPI contract in `contracts/capabilities/` and generated SDK types. The following is a proposed shape, not an existing endpoint:
 
 | Field | Meaning |
 | --- | --- |
 | deliveryId | Stable globally opaque identifier for one logical destination delivery; reused for retries |
-| messageId | Canonical opaque Mail message reference; distinct from RFC Message-ID |
+| messageId | Opaque reference to the copy that intake stored; distinct from RFC Message-ID and from the row in Mail's cache |
 | routeId / routeRevision | Authorized mapping and the revision that selected it |
 | destinationId | Opaque receiver-owned resource ID |
 | receivedAt | Canonical ingestion timestamp |
-| envelope | Validated permitted envelope sender and recipient metadata; unknown fields explicitly absent |
+| envelope | The routed address. Envelope sender and recipient only where an engine supplies them; absent for an external provider |
 | headers | Bounded permitted headers, including optional RFC Message-ID, References and In-Reply-To |
-| security | Trusted Mail filtering/authentication verdict and applicable provenance, never a sender identity grant |
+| security | What Mail knows, and what was not checked. For an external provider Mail evaluates no SPF, DKIM or DMARC, so the sender is unverified. Never a sender identity grant |
 | content | Bounded permitted subject/body representations, or scoped content references |
-| attachments | Opaque authorized references, filename/media type/size/digest as appropriate |
+| attachments | Opaque authorized references with filename, media type, size, digest and `scanned: false` while the product has no malware scanner |
 | correlation | Optional opaque conversation or prior correspondence reference scoped to the route |
 
-Prefer scoped references and bounded reads over embedding large bodies or attachments in jobs/events. The receiver may persist necessary normalized business data pursuant to its grant, but must not be able to enumerate the mailbox, retrieve other messages, request arbitrary file paths or access remote content automatically.
+Prefer scoped references and bounded reads over large bodies in a call. Mail reads messages of at most 50 MiB, 400 parts and 12 nesting levels. The receiver may persist necessary normalized business data pursuant to its grant, but must not be able to enumerate the mailbox, retrieve other messages, request arbitrary file paths or access remote content automatically.
 
 The receiver responds only after committing its own durable inbox/deduplication record and business event or business object atomically. Acknowledgment includes deliveryId, disposition, and an optional opaque receiver reference (for example, ticket ID) authorized for exposure. Results distinguish durable accepted, already accepted, retryable failure, permanent rejection, and unauthorized/unavailable. A network timeout is not a refusal or proof of success. Sanitize and bound all exposed diagnostics.
 
@@ -188,55 +208,64 @@ A reference receiver must handle message ingestion without relying on a Mail-spe
 
 ### 5.4 Outbound operation [ROUTE-04]
 
-Extend the existing Mail submission pipeline, not a parallel SMTP service. Publish a generic versioned sending capability with:
+Extend Mail's submission pipeline (`src/send.rs`), not a parallel SMTP service. Mail publishes a second capability, proposed `org.fuzzypeanut.mail.submission` 1.0.0, on its own route with its own permission. The existing `org.fuzzypeanut.mail.scheduling` stays as it is. One provider for each organization is right here, so the normal binding fits. The capability has:
 
 - Discovery of sender identities authorized for the requesting application and organization.
 - Durable submit with caller-provided stable operation ID, allowed sender identity, recipient(s), subject, bounded normalized content or permitted references, attachments, optional reply correlation and scheduling if already supported.
 - Status lookup, cancellation where safe, and deliberate resubmission under existing Mail state semantics.
-- Per-application, per-route/account and per-organization rate/size/recipient ceilings; audited explicit outbound grants.
+- Mail's present limits (300 recipients, 20 MiB for an attachment, 25 MiB for a message) as the upper bound, and new rate limits for each application, sender and organization. Mail has none today. Grants are explicit and audited.
 - Reply support through Mail-owned message references and allowed thread metadata, preserving Message-ID, In-Reply-To and References as appropriate. No plugin may choose an arbitrary envelope sender, impersonate a member or set restricted transport/authentication headers.
 
-Separate interactive submissions made under a member's authority from autonomous plugin-originated submissions under an approved workload grant. Both must be subject to the same effective sender permissions, revocation policy, anti-relay controls and transport security. An inbound route granting delivery into a service desk does not grant arbitrary access to send as its address.
+Separate submissions made by a member from those of an application under a grant. Today every submission has a member, and Mail checks that member's right to send in the request and again in the worker (0064). A submission of an application needs a second kind of authority there, checked at the same two places, and a migration. It never borrows a member. Both must be subject to the same effective sender permissions, revocation policy, anti-relay controls and transport security. An inbound route granting delivery into a service desk does not grant arbitrary access to send as its address.
 
-Return durable status identifiers. The caller may retry request submission with the same idempotency key and same canonical payload digest without creating another queued email; conflicting payload reuse is rejected. Preserve Mail's existing `relayed` meaning (accepted by the submission server, not proof of final delivery), `failed`, `unknown` and deliberate resubmission rules. An ambiguous SMTP acceptance must never cause automatic retransmission. Do not claim delivery receipts or DSN support unless qualified by the existing engine/client pipeline.
+The capability returns durable status identifiers and the same states as today: `scheduled`, `queued`, `sending`, `relayed`, `failed`, `unknown` and `cancelled`. The caller may retry request submission with the same idempotency key and same canonical payload digest without creating another queued email; conflicting payload reuse is rejected. As in the scheduling capability, the key is unique for each organization and calling application, and Mail stores the digest. Preserve Mail's existing `relayed` meaning (accepted by the submission server, not proof of final delivery), `failed`, `unknown` and deliberate resubmission rules. An ambiguous SMTP acceptance must never cause automatic retransmission. Do not claim delivery receipts or DSN support unless qualified by the existing engine/client pipeline.
 
 Preserve the existing Calendar scheduling contract and member-initiated behavior; it may reuse internals but must not be silently migrated to a broader privilege model.
 
 ## 6. Administration and end-user experience [ROUTE-05]
 
-Add a native page in Mail Administration for **Application email routing**. Use existing Shell settings, permission checks and the public design system.
+Mail has no administration page today. Its server and organization settings appear in the Shell, and records that need Mail's own editor open in Mail ([organization records](../../contracts/settings/README.md#organization-records)). Routes are such records, not settings, and hold no secrets there.
+
+Add the page **Application email routing** in Mail. The manifest declares it as an organization record with `editor: "application"`, so that the Shell's organization settings lead to it. It has its own nested route and permission, proposed `org.fuzzypeanut.mail.routing`, which an administrator grants to a named group. The ordinary mailbox permission does not open it.
 
 An administrator must be able to:
 
-1. Select a verified hosted domain and create an address or alias, or choose an externally provisioned mailbox/source.
-2. Select delivery mode: normal mailbox only, application plus mailbox copy (default when choosing an app), or application-only.
+1. Choose a source: an existing mailbox at an external provider, or a hosted mailbox of a verified domain once Engine A is qualified for this.
+2. Select delivery mode: application plus mailbox copy (default), or application-only. Without a route it is a normal mailbox.
 3. Select an eligible installed application from a dropdown populated at runtime.
 4. Select one of that application's authorized destinations (for example, Customer Support or Engineering).
-5. Review exact source, destination, scope, permitted data, retention and optional independent sender grant.
-6. Test connectivity and send a synthetic, conspicuously labelled test message to an approved test destination.
-7. Activate the route and see the active revision, pending/failed changes, delivery counts, last success, backlog and actionable errors.
-8. Pause, resume, edit or remove the route; inspect and replay held/failed delivery under permission, with duplicate warnings when the outcome is ambiguous.
+5. Review source, destination, permitted data, retention and the optional, separate sender grant.
+6. Test the connection and send a clearly labelled synthetic message to the chosen destination.
+7. Activate the route and see its revision, counts, last success, backlog and errors with a next step.
+8. Pause, resume, edit or remove the route, and inspect and repeat held or failed deliveries, with a warning when a duplicate is possible.
 
-Address provisioning through either hosted engine must use the same native UI and 0093 revision confirmation. External-provider mode must clearly indicate that the address is externally provisioned. An application-only route still has durable custody and quarantine/retention in Mail even if no human Inbox copy is shown. Do not delete the only copy as a side effect of routing.
+Hosted addresses are created on the page for mail hosting, which does not exist yet either. Its permission is provisional (0093, [issue 179](https://github.com/fuzzypeanut/fuzzypeanut/issues/179)). For an external provider the page says that the address is managed there. Never delete the only copy as a side effect of routing.
 
-Initial scope: exactly one application destination per route, plus an optional ordinary mailbox copy. Aliases, independently routed envelope recipients and approved groups retain their existing semantics; automatic fan-out to arbitrary multiple apps from a single rule is not needed initially. A failed app delivery must not remove or duplicate the ordinary mailbox copy.
+Initial scope: exactly one destination for each route, plus an optional ordinary mailbox copy. No fan-out to several applications. A failed delivery to the application must not remove or duplicate the mailbox copy.
 
-Provide a route detail page exposing metadata and states only to authorized administrators. Viewing raw email content requires distinct explicit source access. Never show inaccessible application destination names or content in list, diagnostics or status responses.
+The route's page shows metadata and states only to holders of the permission. Reading a message needs access to the mailbox. Never show names or content of destinations that the viewer can not access.
 
 ## 7. Durable processing and failure behavior [ROUTE-06]
 
-- Define canonical source receipt identity and recipient-level delivery identity. Mail records accepted intake, resolved authorized destination/revision and dispatch intent durably, with transactionally consistent cursor/receipt acknowledgment and outbox or equivalent replay mechanism. Account for each recipient separately; a multi-recipient SMTP transaction can feed different authorized routes.
-- Engine A may already have accepted responsibility before Mail consumes its durable local copy. Preserve the existing accepted custody until Mail commits a recoverable intake; never acknowledge or remove that source copy prematurely. In Engine B, reuse its durable recipient acceptance boundary. External IMAP cursor advancement must not lose a selected message across a restart.
-- Deduplicate reprocessing with stable, tenant-scoped source identifiers and unique constraints. For IMAP use the existing account/folder/UIDVALIDITY/UID semantics and canonical reconciliation; do not treat UID changes, RFC Message-ID or raw-body hashes alone as proof two separately received messages are the same. Document ambiguous re-ingestion behavior and preserve evidence.
-- Use at-least-once dispatch plus receiver-side idempotency. Do not claim network-level exactly-once delivery; the conformance target is one durable business effect per logical delivery ID, including concurrent calls, crash after receiver commit and lost response.
-- States must distinguish waiting for authorization/binding, pending, dispatching, accepted/acknowledged, retryable failure, permanent rejection, quarantined/held and dead-lettered (use prevailing Mail naming where possible). Ambiguous receiver outcome is resolved by retrying the same idempotent operation or authorized status reconciliation rather than creating a new operation.
-- Bound timeouts, exponential backoff/jitter, concurrency, attempt budgets, per-route and per-org queue sizes, payload and attachment sizes, and storage retention. A slow, disabled or poisoned destination must not starve other routes or normal Mail.
-- If the receiver is unavailable, retain accepted work in a hold/backlog; expose delivery status and operator alerts. On exhausted retry budget enter an explicit dead-letter state with safe replay. Never silently discard an accepted message.
-- Stop new deliveries under an obsolete/revoked route revision as required by current policy. Do not apply a newly configured destination to old pending work automatically. Authorized operator review/reassignment must be explicit, audited, and protect against a late acknowledgment from the original destination.
-- Replay normally preserves deliveryId. An intentional delivery to a different authorized destination is a new logical operation with lineage, never a silent mutation of the original delivery.
-- Admission/backpressure honors engine acceptance limits. Hosted SMTP may temporarily defer before acceptance when a durable custody guarantee cannot be met; once a message was accepted, recovery must preserve it. External-provider mail stays in the source until the qualified intake/cursor contract permits progress.
-- Do not generate backscatter or automatic replies to spam, null reverse-path, DSNs or bulk/automated messages by default. Detect inbound/outbound routing loops using Mail-owned correlation and bounded policies; enforce recursion limits and prevent automatic reply storms, including loops through multiple applications.
-- Define backup, restore, export, reconciliation and retention for routing state, queue, receiver deduplication window and scoped content references. Engine replacement preserves in-flight Mail-owned operations and cannot accidentally dispatch from both engines. Respect 0093/0094 migration and parity gates; no automatic engine migration is authorized.
+- **Intake.** Mail stores the copy of the message, the source identity, the route revision and the delivery in one transaction, before the message counts as taken. The tables are separate from the message cache and do not disappear with it. If the transaction fails, the message is still in the mailbox and is taken at the next synchronization.
+- **Source identity** is account, folder, UIDVALIDITY and UID, with a unique constraint. A message that is moved back to the Inbox gets a new UID, and after a new UIDVALIDITY every UID is new. When an earlier intake of the same source has the same Message-ID and content digest, or after a new UIDVALIDITY, Mail holds the message for an administrator instead of guessing.
+- **Dispatch** is at least once, and the receiver makes it one business effect for each `deliveryId`, also for concurrent calls, a crash after its commit and a lost answer. Mail does not claim exactly-once delivery over the network.
+- **States**, with Mail's words for sending where they fit:
+
+| State | Meaning |
+| --- | --- |
+| `held` | Waits for a person or for authority: route paused, grant withdrawn, receiver gone, possible duplicate |
+| `queued` | Due now or after a pause, with `attempts` and `errorCode` |
+| `sending` | Claimed by one worker. An expired claim returns to `queued`, because the same operation may be repeated safely. This differs from SMTP, where the outcome would be `unknown`. |
+| `accepted` | The receiver confirmed its commit |
+| `failed` | Refused for good, or no attempts left. Kept until an administrator repeats or discards it. |
+
+- Bound time, growing pauses, attempts, concurrency, queue length and stored bytes for each route and organization. Claims work as in 0065. A slow or broken destination must not delay other routes, synchronization or ordinary sending.
+- When a limit is reached, Mail takes no more mail for that route and says so. The mail stays in its mailbox. Never silently discard an accepted message.
+- A new destination never applies to waiting deliveries by itself. An administrator may reassign them. That creates a new delivery which names the old one, and a late answer of the old destination changes nothing. A normal repeat keeps the `deliveryId`.
+- Do not send automatic replies to spam, an empty return path, delivery reports or bulk mail. Detect loops, also through several applications, with Mail's own correlation and a fixed limit.
+- **Storage and backup.** Mail keeps content in its PostgreSQL database and has no volume or object storage. The suite's backup covers the databases of all applications at one moment, so waiting deliveries and the receiver's record of them are restored together. If only one is restored, or older, deliveries can repeat: the receiver keeps its record of a `deliveryId` at least as long as Mail can repeat it. Retention is [question 6](#12-questions-for-the-owner).
+- Moving a hosted domain keeps waiting deliveries, because they are Mail's. Moves are not part of this PRD.
 
 ## 8. Security, privacy and observability [ROUTE-07]
 
@@ -245,38 +274,38 @@ Threat model: hostile external senders, spoofed envelopes/headers, malformed MIM
 Requirements:
 
 - Route only by canonical accepted source and trusted envelope/recipient mapping. Email sender, display name, SPF/DKIM/DMARC results and thread headers do not establish a platform identity or grant access. Receiver-owned authorization governs ticket/customer correlation and changes.
-- Apply the effective Mail blocking, filtering, abuse, retention and quarantine policy before application dispatch. A quarantined or rejected message is not exposed as normal work; an authorized release enters the same canonical idempotent path. Unknown or unavailable mandatory checks defer/fail closed.
-- Sanitize HTML, validate MIME, cap decompressed/decoded sizes, prevent archive bombs and unbounded nesting, prohibit active rendering/tracking requests, and use approved attachment scanning and quarantine policy. Preserve legitimate text and attachments within bounds; unknown/blocked types receive explicit treatment.
+- Apply blocked senders (0067) and the filing of spam before intake. Mail has no quarantine: such mail is in Junk and is not routed. The server and organization lists apply only to the mail domains. A message that someone moves from Junk to the Inbox is new Inbox mail and is taken once.
+- Sanitize HTML, validate MIME, cap decompressed/decoded sizes, prevent archive bombs and unbounded nesting, and fetch no remote content. **The product has no malware scanning.** It is a later provider ([0059](0059-provider-roadmap.md)), and 0093 leaves it out of its first slice. Mail says so to the administrator and to the receiver ([question 5](#12-questions-for-the-owner)).
 - Separate route manage, source read, status/diagnose, test, replay, sensitive content access and outbound send authority as appropriate. Server ceilings, organization policy and personal permissions may narrow but never broaden higher-level restrictions or operator network/secret policy.
 - Apply tenant-scoped keys and predicates; prevent cross-tenant route lookup, delivery, reply correlation, replay, content references and diagnostic disclosure. Do not trust caller-supplied organization, route or sender claims.
-- Do not log addresses, subjects, bodies, attachments, credentials, tokens or untrusted error strings. Use opaque organization/route/delivery/operation identifiers and stable error codes; append-only content-free audit records for changes, activation, grants, revocation, test, replay, routing and sending outcomes.
-- Provide bounded metrics for delivered/held/retried/failed counts, backlog, age, latency, rate limits and processing health. Avoid high-cardinality content-derived labels and personal data. No external telemetry or AI processing of content.
+- Do not log addresses, subjects, bodies, attachments, credentials, tokens or untrusted error strings. Use opaque organization/route/delivery/operation identifiers and stable error codes. Extend Mail's append-only, content-free audit for work without a member, because each record names a member today. It covers changes, activation, grants, revocation, test, replay, routing and sending outcomes.
+- Report, in Mail's health data and on the route's page, bounded numbers for delivered/held/retried/failed counts, backlog, age, latency, rate limits and processing health. Avoid high-cardinality content-derived labels and personal data. No external telemetry or AI processing of content.
 - Maintain existing mTLS, egress restrictions, no open relay, deployment hardening, secure configuration delivery and release scan/licence gates.
 
 ## 9. Requirements and acceptance matrix
 
-A requirement is not done until its linked real test evidence passes. Report independently by mode: external provider, Engine A, Engine B. A test-only adapter or mock may prove unit behavior; it cannot certify an engine.
+A requirement is not done until its linked real test evidence passes. This PRD covers ROUTE-01 to ROUTE-08, ROUTE-11 and ROUTE-12 for the external-provider mode. ROUTE-09 and ROUTE-10 are the same requirements on an engine and belong to later increments ([section 10](#10-implementation-order-and-repository-coordination)). Report each mode separately. A test-only adapter or mock may prove unit behavior; it cannot certify an engine.
 
 | ID | Required result | Minimum executable evidence |
 | --- | --- | --- |
-| ROUTE-01 | Generic receiver discovery and versioned contracts | Install two different signed receiver plugins in one org; both appear in dropdown; compatible destinations selectable, unauthorized/inactive/incompatible ones not. Add a third without changing Mail. Validate signed declarations and generated SDKs. |
-| ROUTE-02 | Authorized autonomous delivery | Actual platform Identity/Authorization and scoped workload paths, no active member session. Verify unauthorized caller, missing grant, expired/revoked proof, wrong route, disabled plugin, cross-org call and spoofed caller fields fail closed. |
-| ROUTE-03 | Canonical inbound handoff | Real SMTP or approved external mailbox message reaches the selected receiver with authorized text and attachment reference; duplicate retries produce one effect; malformed metadata and oversized input refused. |
-| ROUTE-04 | Generic outbound | Receiver submits a reply using an approved sender, through the same Mail queue; capture actual SMTP in a test peer. Duplicate request creates one submission; different payload conflicts; unauthorized From denied; hang after DATA yields existing ambiguous state and no automatic resend; existing Calendar tests still pass. |
-| ROUTE-05 | Real Mail admin workflow | Browser from Mail Administration creates/selects address, chooses plugin and destination, reviews/grants/activates, sends synthetic mail test, observes status, holds and replays after failure. All controls real; no direct DB seed replacing user flow. |
-| ROUTE-06 | Durable asynchronous dispatch | Kill process after accepted source receipt, after durable job commit, after receiver commit before acknowledgment, during retry and after restart; ensure no accepted work is lost and one business effect per ID. Concurrent/replayed messages, multi-recipient routing, disabled/reassigned route and isolated slow receiver tested. |
-| ROUTE-07 | Security and privacy | Two orgs, malicious sender and plugin, spoofed headers, expired grant, quota/storage full, malformed MIME, oversized attachment, quarantined message, malicious HTML, mail loop and revoked attachment reference. Audit/log inspection demonstrates no message content or secrets. |
-| ROUTE-08 | External provider independence | Real disposable IMAP/SMTP peer, hosted engines absent. Existing source selected and routing succeeds without public hosting or separate plugin mail credentials. UID replay/reconciliation cases and explicit missing recipient metadata behavior. |
-| ROUTE-09 | Engine A parity | Qualified pinned real Postfix/Dovecot/Pigeonhole/Rspamd stack, native Mail administration, verified hosted address, SMTP intake and outbound through existing engine. Confirm normal mailbox, mailbox+app and app-only behaviors, policy enforcement, source durability, route configuration revision and engine recovery. |
-| ROUTE-10 | Engine B parity | Same black-box contract, UI and signed receiver fixtures against the real independent native Rust engine, without reference program runtime dependencies for the native parts. Run the existing transcript/oracle cases, migration/cutover with pending deliveries, separate per-engine evidence. |
-| ROUTE-11 | Operational resilience | Disposable Compose and Helm deployments, signed package installation, backup/restore of pending/dead-letter operations and dedupe data, route lifecycle changes and controlled upgrade. Report measured throughput, p95 latency, retry/backlog age and bounded usage under a multi-tenant load. |
+| ROUTE-01 | Generic receiver discovery and versioned contracts | Needs the list operation of 5.1. Install two different signed receiver plugins in one org; both appear in dropdown; compatible destinations selectable, unauthorized/inactive/incompatible ones not. Add a third without changing Mail. Validate signed declarations and generated SDKs. |
+| ROUTE-02 | Authorized autonomous delivery | Needs the platform contracts of 5.2. Actual platform Identity/Authorization and scoped workload paths, no active member session. A withdrawn grant ends delivery within 5 seconds. A route on a member's mailbox pauses and resumes with that member's access. Verify unauthorized caller, missing grant, expired/revoked proof, wrong route, disabled plugin, cross-org call and spoofed caller fields fail closed. |
+| ROUTE-03 | Canonical inbound handoff | A message in a real external mailbox reaches the selected receiver with authorized text and attachment reference; duplicate retries produce one effect; malformed metadata and oversized input refused. |
+| ROUTE-04 | Generic outbound | Receiver submits a reply using an approved sender, through the same Mail queue; capture actual SMTP in a test peer. Duplicate request creates one submission; different payload conflicts; unauthorized From denied; hang after DATA yields existing ambiguous state and no automatic resend; the grant withdrawn while a message waits; existing Calendar tests still pass. |
+| ROUTE-05 | Real Mail admin workflow | Browser from the Shell's organization settings to Mail's page selects a mailbox, chooses plugin and destination, reviews/grants/activates, sends synthetic mail test, observes status, holds and replays after failure. All controls real; no direct DB seed replacing user flow. |
+| ROUTE-06 | Durable asynchronous dispatch | Kill process after accepted source receipt, after durable job commit, after receiver commit before acknowledgment, during retry and after restart; ensure no accepted work is lost and one business effect per ID. Concurrent and repeated messages, a deleted source message, a changed UIDVALIDITY, disabled/reassigned route and isolated slow receiver tested. |
+| ROUTE-07 | Security and privacy | Two orgs, malicious sender and plugin, spoofed headers, expired grant, storage limit reached, malformed MIME, oversized attachment, blocked sender and Junk, malicious HTML, mail loop and revoked attachment reference. Audit/log inspection demonstrates no message content or secrets. |
+| ROUTE-08 | External provider independence | Real disposable IMAP/SMTP peer, hosted engines absent. Existing source selected and routing succeeds without public hosting or separate plugin mail credentials. UID and UIDVALIDITY cases. The envelope recipient is reported as absent, and a mailbox with several addresses is routed as a whole. |
+| ROUTE-09 | Engine A parity | *Later increment; needs 0093.* Qualified pinned real Postfix/Dovecot/Pigeonhole/Rspamd stack, native Mail administration, verified hosted address, SMTP intake and outbound through existing engine. Confirm normal mailbox, mailbox+app and app-only behaviors, policy enforcement, source durability, route configuration revision and engine recovery. |
+| ROUTE-10 | Engine B parity | *On hold with 0094; can not be met now.* Same black-box contract, UI and signed receiver fixtures against the real independent native Rust engine, without reference program runtime dependencies for the native parts. Run the existing transcript/oracle cases, migration/cutover with pending deliveries, separate per-engine evidence. |
+| ROUTE-11 | Operational resilience | Disposable Compose and Helm deployments on Linux AMD64, signed package installation, backup/restore of waiting and failed deliveries and the receiver's record, route lifecycle changes and controlled upgrade. Report measured throughput, p95 latency, retry/backlog age and bounded usage under a multi-tenant load. |
 | ROUTE-12 | Regression / release | Preserve normal Mail client, sharing, blocking, current send authority, Calendar scheduling, packaging, compatibility and release gates. No public listener, engine image, native code import or stable artifact outside the existing approvals. |
 
 ### Reference end-to-end acceptance scenario
 
 In a disposable environment, install Mail and a minimal signed receiver called ProjectThingy Test (or an equivalent generic fixture). The fixture has two destinations and a durable ticket-like record store.
 
-1. As an authorized administrator, create `support@example.test` in hosted Mail (or select the pre-provisioned external mailbox). Select ProjectThingy Test and its Support destination. Activate both application delivery and mailbox copy.
+1. As an authorized administrator, select the prepared external mailbox `support@example.test` (later, on an engine, a hosted mailbox). Select ProjectThingy Test and its Support destination. Activate both application delivery and mailbox copy.
 2. Send an email with subject, plain-text body and attachment from a synthetic external peer.
 3. Verify that Mail accepts custody, the selected application creates one record, and Mail displays the acknowledged status. The authorized mailbox copy is still readable.
 4. Submit an authorized reply from the receiver using `support@example.test`. A synthetic SMTP peer receives it; no application SMTP credentials or transport are configured.
@@ -284,51 +313,53 @@ In a disposable environment, install Mail and a minimal signed receiver called P
 6. Stop the receiver and send more email. Mail retains the pending messages and unrelated routes/ordinary mail continue working.
 7. Restore the receiver; pending deliveries arrive without duplicating prior records, including a purposely dropped acknowledgment.
 8. Disable the route/grant; subsequent attempts are held or denied as policy dictates. Verify no cross-organization delivery when an identically named receiver exists in another organization.
-9. Repeat with external-provider-only mode, then with each qualified hosted engine using the same downstream plugin bytes and contract. Demonstrate no engine-specific changes to the receiver.
+9. In the later increments, repeat with each qualified hosted engine using the same downstream plugin bytes and contract. Demonstrate no engine-specific changes to the receiver.
 
 Use synthetic mail and domains; keep all listeners private except a separately owner-approved qualification deployment already governed by PRD 0058/0093.
 
 ## 10. Implementation order and repository coordination
 
-Do not block the useful external-provider slice on Engine B's complete native parity. Conversely, do not mark either engine supported without its actual conformance evidence.
+The project closes one PRD for each increment ([conventions](../README.md#conventions)). *Proposed* ([question 2](#12-questions-for-the-owner)): 0099 keeps the shared context and closes with increments 1 and 2. Increments 3 and 4 get their own numbers from the shared index when they can start. No number is reserved here.
 
-**Increment 1 — Contract and one real vertical slice**
+**Increment 1: contracts and one real route.** External provider only.
 
-- Recheck live contracts, decide the smallest compatible multi-receiver discovery and scoped background authority mechanism, and publish versioned OpenAPI/manifest extension/SDK changes where necessary.
-- Build authorized route administration, one dedicated existing external mailbox source, Mail-owned durable dispatcher and a signed generic receiver fixture.
-- Prove actual email-to-record and authorized reply, with no active user session, on the isolated external-provider stack before broadening scope.
-- If the required platform grant/binding does not yet exist, implement the necessary platform changes rather than faking worker authority. Track those dependencies explicitly and continue independent implementation/test work.
+- Platform first: the list of receivers (5.1), the grant, the call and the delegation for workloads (5.2), the receiver contract and the SDKs. Released before Mail moves its pin.
+- Then in Mail: the source of question 1, intake, dispatch, the sending capability, the page, and migrations after 0020 and after the one that 0098 adds.
+- A signed test receiver built from the plugin template. Prove mail to record and an authorized reply with no member signed in. If a contract is missing, build it; never fake a worker's authority.
 
-**Increment 2 — Engine A**
+**Increment 2: qualification of the external-provider mode.** Security, failures, load, restore, signed installation and upgrade, and the guides for operators and plugin developers.
 
-- Extend 0093's shared interface and existing qualified pinned engine adapter/configuration as needed; prove native address provisioning and common dispatch in the real Engine A harness on Compose and Helm.
-- Reuse Mail's intake/dispatch/outbound infrastructure. Add reference transport transcripts and retain all existing licence/deployment/security gating.
+**Increment 3: Engine A (ROUTE-09).** Needs the first slice of 0093 accepted and a hosted mailbox of the organization (4.3). Same tests on Compose and Helm. No public listener beyond the exposure stages of 0093.
 
-**Increment 3 — Engine B**
-
-- Carry the same internal interfaces and conformance criteria into the 0094 import/qualification and 0075–0079 routing/queue/storage roadmap, with relevant 0085/0089 cross-references.
-- Integrate the actual native Rust intake and outbound path as those components become eligible. Prove parity using the same receiver and mixed/cutover checks where authorized. Do not build a replacement engine in this PRD or shortcut the Mailhold origin/licence requirements.
-
-**Increment 4 — Complete qualification**
-
-- Expand security, failure injection, performance, restore, signed installation and compatibility coverage; document practical operator and plugin developer usage.
-- Keep each mode's support visibly accurate. If a later native engine dependency remains open, track it as an explicit separately owned gate or child PRD and keep the parent requirement open until complete; never represent a mock as support.
+**Increment 4: Engine B (ROUTE-10).** Waits until the owner resumes 0094, and then for 0075 to 0077 and 0079. It does not block the other increments.
 
 ### Repository ownership
 
-- Platform repository: canonical cross-application PRD, shared numbering/index, platform-owned receiver interface and any necessary manifest/Registry/Gateway/Identity/Authorization/SDK changes, and cross-plugin integration fixtures.
-- Mail repository: Mail-owned route settings/state, common dispatch, outbound submission capability, native admin UI, engine adapter integration, Mail migrations, Mail tests, operator/plugin documentation and linked implementation entries.
-- Receiver fixture: use the platform's existing signed compatibility fixture conventions; real applications independently adopt the contract.
-- Link, do not duplicate, the canonical PRD. No modifications to former internal Mail code or unrelated application repositories. No direct cross-service DB/queue access.
+- **Platform:** this PRD, the index, the receiver contract, the changes in the Registry, Gateway, Identity, Authorization, deployment controller and SDKs, and the tests across applications.
+- **Mail:** routes, intake, dispatch, the sending capability and its contract, the page, migrations, engine work, Mail's tests and guides.
+- **Receivers:** adopt the contract on their own.
+- Link this PRD, do not copy it. No access to another application's database.
 
-## 11. Definition of done / Claude handoff
+## 11. Definition of done
 
-1. Allocate the next free shared PRD number at execution time, create a PRD branch, and register it in the current platform index with the appropriate Mail reference. Preserve the current release and PRD execution order; flag any sequencing conflict rather than silently changing owner commitments.
-2. Read current source, contracts and tests first; enumerate which existing components will be reused and trace every missing prerequisite to an owning PRD or implementation branch.
-3. Implement independently testable increments, signed-off commits and feature branches/PRs; no direct implementation commits to main. Coordinate cross-repository contract changes before consumers move pins.
-4. Keep all builds and tests in pinned containers, preserve dual architecture design with the current owner-approved pre-1.0 ARM64 pause, and execute AMD64 qualification without weakening release evidence.
-5. Add a requirement-to-test evidence matrix, real commands/results, explicit limitations by engine, operational documentation and a minimal developer example. Include signed install, upgrade, failure recovery and security regression evidence.
-6. Never claim an engine is supported or a test passed merely because a mock, fixture or schema check succeeded. Never publish a hosted engine, use real production mail or enable public listeners without the required separate approvals.
-7. The feature succeeds when Mail Administration can route email to a newly installed conforming plugin without changing Mail's source, and that plugin can send authorized correspondence through Mail without knowing which engine or external provider supplied transport.
+1. The order of work stays as the [index](../README.md#execution-order) says. A conflict is reported, not decided in passing.
+2. Before coding, list the components that are reused, and the PRD or branch that owns each missing part.
+3. Work in feature branches with signed-off commits and independently testable steps. A platform contract is merged before an application pins it.
+4. Builds and tests run in pinned containers. Qualification is on Linux AMD64 until #246 ends the pause. New dependencies pass the licence check.
+5. Each requirement links to its test, the command and the result. Limits are stated for each mode. Signed installation, upgrade, recovery and security tests are included.
+6. A mock, a fixture or a schema check is never reported as support for an engine or as a passed requirement. No hosted engine is published, no real mail is used and no public listener is opened without its own approval.
+7. The feature succeeds when an administrator can route mail to a newly installed conforming plugin without a change in Mail's source, and that plugin can send through Mail without knowing which provider or engine carries it.
 
 **Product principle:** Mail owns email. Plugins own the business meaning of email. Whether the operator uses an external provider, Engine A or the standalone Rust Engine B must be an implementation choice, not a downstream application dependency.
+
+## 12. Questions for the owner
+
+| No. | Question | Recommended answer |
+| --- | --- | --- |
+| 1 | Whose mailbox can be a source? Every Mail account belongs to a member today. | A new kind of mailbox that belongs to the organization, connected by an administrator. A route on a member's mailbox can follow later, only with that member's consent, and stops with the member's access. |
+| 2 | May this PRD close in parts? | Yes. 0099 closes with the external-provider mode. Engine A and Engine B get their own numbers. |
+| 3 | When? S-7 of 0095 does not name this PRD. | After 1.0.0, in section F of the execution order. |
+| 4 | May one application's workload call another without a member? Today none can. | Yes, only through the Gateway and only with a grant that an administrator gives for one route and direction. No direct network path. |
+| 5 | May attachments go to an application although nothing scans them? | Yes, marked as not scanned. The page says so at activation, and the administrator can leave attachments out for a route. |
+| 6 | How long does Mail keep its copy of a routed message? | 7 days after `accepted`. `held` and `failed` stay until an administrator decides, within a storage limit for each organization. |
+| 7 | What happens to an application's message that became due while its grant was withdrawn? | The same as in 0098 D-6, whose answer is itself provisional: sent if the grant returns within 24 hours, otherwise `failed`. |

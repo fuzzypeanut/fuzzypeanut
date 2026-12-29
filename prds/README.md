@@ -141,6 +141,7 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 3. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
 4. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
 5. [0053](Todo/0053-ecosystem-follow-ons.md) The other developer, installation and distribution scopes, INST-01 first (needs 0043). They wait until after 1.0.0 (0095 S-7).
+6. [0099](Todo/0099-mail-plugin-routing.md) Mail as the application messaging gateway: an administrator routes an address to an installed application, and applications send through Mail. Proposed, for after 1.0.0. Needs 0098 and new platform contracts first. Its Engine B part is on hold.
 
 ## Renumbering (2026-12-13)
 
