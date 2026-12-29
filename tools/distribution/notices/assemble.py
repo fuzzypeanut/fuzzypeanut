@@ -167,6 +167,8 @@ def npm(inputs, policy, errors):
             if text is None:
                 errors.append(f"npm package {key} ({declared}) ships no license file")
                 continue
+        if module.get("notice"):
+            text = text.strip() + "\n\n" + module["notice"]
         components.append({"type": "library", "name": name, "version": version, "purl": purl("npm", name, version),
                            "licenses": [{"expression": declared}]})
         if module.get("embeddedIn"):
