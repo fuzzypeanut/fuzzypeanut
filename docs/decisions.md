@@ -112,6 +112,8 @@ External storage for Files ([PRD 0048](https://github.com/fuzzypeanut/files/blob
 
 ## Shell catalog refresh retry (owner-directed, 2026-12-18)
 
+*Replaced for the catalog and the membership by [one deadline for an open application](#one-deadline-for-an-open-application-owner-approved-2026-12-29). Other requests keep the single retry.*
+
 While a module is mounted, the Shell retries a failed catalog or membership refresh exactly once when the failure is transport-level (the request rejected without a response, such as Chromium's `net::ERR_NETWORK_CHANGED` or a reset connection). The retry shares the original 1.8 s refresh signal, so an unconfirmed module stays mounted no longer than before. A timeout is not retried, because the budget is spent. Any HTTP response, including 401, 403, other 4xx and 5xx, a catalog that no longer serves the module at its digest, and a lost membership, reloads at once as before. Both refreshes fail closed with a reload, so both take the retry. The retry waits 500 ms first, inside the same budget, so it does not land in the same network change (run 50421533401). If the retry fails, or the budget ends during the wait, the Shell reloads as before. Cause and evidence: [PRD 0042](../prds/Done/0042-cross-app-contextual-actions.md) deviations.
 
 ## One deadline for an open application (owner-approved, 2026-12-29)
@@ -166,7 +168,7 @@ No key, environment, tag or publication follows from this entry. S-10 (revoked k
 
 ## Mail hosting after 1.0.0, and two repairs before it (owner-directed, 2026-12-29)
 
-- **Mail hosting is switched off in 1.0.0.** Mail 1.0.0 is a client for existing providers. Hosting mail on the own server comes as soon as possible afterwards, planned for 1.1. This completes S-7 of [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions). The gates of [PRD 0058](../prds/Todo/0058-integrated-mail-hosting.md) and [Mail PRD 0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md) stay as they are.
+- **Mail hosting is switched off in 1.0.0.** Mail 1.0.0 is a client for existing providers. Hosting mail on the own server comes as soon as possible after 1.0.0. This completes S-7 of [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions). The gates of [PRD 0058](../prds/Todo/0058-integrated-mail-hosting.md) and [Mail PRD 0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md) stay as they are.
 - **Two changes go into 1.0.0 once they are reviewed and tested:** applications keep running while the Registry does not answer, and an open page is not reloaded at the first unanswered check.
 
 ## PRD order and numbers (proposed, 2026-12-22)
