@@ -26,6 +26,8 @@ cleanup() {
     if [[ $status != 0 && $target == compose ]]; then
         { docker logs --tail 5 "$project-storage"; docker logs --tail 15 "$project-postgres"; cat "$work/out"; } >&2 || true
     fi
+    # After a failure a suspended backup would stay for ever.
+    pkill -KILL -f -- "$work" || true
     docker rm -f -v "$project-k3s" "$project-postgres" "$project-storage" "$project-app" "$project-controller" "$project-foreign" "$project-migration" >/dev/null 2>&1 || true
     docker volume rm "${project}_storage-data" "${project}_secrets" >/dev/null 2>&1 || true
     docker network rm "${project}_postgres" >/dev/null 2>&1 || true
@@ -145,6 +147,10 @@ fi
 if [[ -n "${SLOW_PAUSE:-}" ]]; then
     eval "installer_$(declare -f pause_writers)"
     pause_writers() { installer_pause_writers; sleep "$SLOW_PAUSE"; }
+fi
+if [[ -n "${SLOW_READ:-}" ]]; then
+    eval "installer_$(declare -f read_objects)"
+    read_objects() { touch "$work/stopped"; sleep "$SLOW_READ"; installer_read_objects; }
 fi
 ! declare -F claim_installation >/dev/null || claim_installation
 "$@"
@@ -356,6 +362,63 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
     running KILL
     rm -rf "$work/refused.partial"
     pass 'SIGKILL: the guard lets every service continue'
+    rm -f "$work/stopped"
+    hook=: SLOW_READ=20 drive backup "$work/refused" >"$work/out" 2>&1 &
+    stopping=$!
+    for _ in $(seq 1 600); do [[ -e "$work/stopped" ]] && break; sleep 0.2; done
+    kill -KILL "$(pgrep -P "$stopping" -f "$work/suite.sh" || echo "$stopping")"
+    wait "$stopping" || true
+    for _ in $(seq 1 60); do [[ "$(states)" != "$all_running" ]] || break; sleep 1; done
+    # Also after a stop that was still under way would have ended.
+    sleep 15
+    running 'KILL before the pause'
+    rm -rf "$work/refused.partial"
+    pass 'SIGKILL after the controllers were stopped and before the pause: they run again'
+
+    # Ctrl-Z in a terminal suspends the command, its copies and everything else in its process group.
+    rm -f "$work/copying"
+    HOOK='sleep 5' FP_BACKUP_PAUSE_LIMIT=8 python3 -I - "$work" 3>"$work/suspended" <<'TERMINAL' &
+import os, pty, sys, threading, time
+work = sys.argv[1]
+script = '''set -m
+bash "$1/suite.sh" backup "$1/refused"
+echo "suspended $?" >&3
+until [[ -e "$1/resume" ]]; do sleep 0.2; done
+fg
+echo "ended $?" >&3'''
+os.set_inheritable(3, True)
+child, terminal = pty.fork()
+if child == 0:
+    os.execvp("bash", ["bash", "-c", script, "bash", work])
+def show():
+    with open(work + "/out", "wb") as out:
+        try:
+            while data := os.read(terminal, 4096):
+                out.write(data)
+                out.flush()
+        except OSError:
+            pass
+reader = threading.Thread(target=show)
+reader.start()
+deadline = time.time() + 120
+while not os.path.exists(work + "/copying") and time.time() < deadline:
+    time.sleep(0.1)
+os.write(terminal, b"\x1a")
+os.waitpid(child, 0)
+reader.join()
+TERMINAL
+    terminal=$!
+    for _ in $(seq 1 600); do [[ -s "$work/suspended" ]] && break; sleep 0.2; done
+    [[ "$(cat "$work/suspended")" == 'suspended 148' ]] || { cat "$work/out" >&2; broken "Ctrl-Z did not suspend the backup: $(cat "$work/suspended")"; }
+    for _ in $(seq 1 40); do [[ "$(states)" == *paused* ]] || break; sleep 1; done
+    [[ "$(states)" != *paused* ]] || broken 'services stay paused while the backup is suspended'
+    progress 'Ctrl-Z'
+    touch "$work/resume"
+    wait "$terminal" || true
+    grep -qx 'ended 1' "$work/suspended" || { cat "$work/out" >&2; broken 'a backup that was suspended was accepted'; }
+    [[ ! -e "$work/refused" && ! -e "$work/refused.partial" ]] || broken 'Ctrl-Z left a partial backup'
+    running 'Ctrl-Z'
+    pass 'Ctrl-Z: the services continue at the limit, and the backup is refused when it is resumed'
     # As after a power cut or when the guard is killed too: what start begins with. The pause is longer than the
     # default limit, with health and readiness checks that fail meanwhile.
     before=$(starts)

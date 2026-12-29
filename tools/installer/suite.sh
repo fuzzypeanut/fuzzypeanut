@@ -1306,11 +1306,13 @@ writer_states() { writers -a | xargs -r docker inspect --format '{{.Id}} {{.Stat
 # They stay stopped until the databases are written, because only they change a database's structure while the
 # installation runs.
 stopped_controllers=
-stop_controllers() {
+running_controllers() {
     local service
-    stopped_controllers=$(for service in controller activator; do
+    for service in controller activator; do
         docker ps -q --no-trunc --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$service"
-    done)
+    done
+}
+stop_controllers() {
     # shellcheck disable=SC2086
     [[ -z "$stopped_controllers" ]] || docker stop $stopped_controllers >/dev/null
 }
@@ -1366,12 +1368,15 @@ claim_installation() {
 pause_limit=${FP_BACKUP_PAUSE_LIMIT:-60}
 paused_at=
 # guard_backup PID LIMIT lets everything continue when process PID is killed, and ends the pause after LIMIT seconds
-# (0: there is no pause any more), whatever the copy is waiting for.
+# (0: there is no pause), whatever the copy is waiting for, also when the terminal suspends the command (Ctrl-Z). It
+# takes the place of an earlier guard.
 backup_guard=
 guard_backup() {
+    local earlier=$backup_guard holder
+    holder=$(cat "$home/.lock" 2>/dev/null) || true
     (
         trap - EXIT
-        trap '' HUP INT TERM PIPE
+        trap '' HUP INT TERM PIPE TSTP TTIN TTOU
         set +e
         [[ -z "$dump_input" ]] || exec {dump_input}>&-
         for ((second = 0; $2 == 0 || second < $2; second++)); do
@@ -1382,8 +1387,13 @@ guard_backup() {
         while unpause_writers; sleep 1; kill -0 "$1"; do :; done
         unpause_writers
         start_controllers
+        # Docker gives a container ten seconds to stop, so a stop that PID began can still take effect. The next command
+        # on this installation looks after the controllers itself.
+        sleep 12
+        [[ "$(cat "$home/.lock")" != "$holder" ]] || start_controllers
     ) </dev/null >/dev/null 2>&1 &
     backup_guard=$!
+    [[ -z "$earlier" ]] || { kill -KILL "$earlier"; wait "$earlier"; } 2>/dev/null || true
 }
 end_guard() {
     [[ -n "$backup_guard" ]] || return 0
@@ -1419,7 +1429,7 @@ EOF
 }
 
 backup() {
-    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)} partial paused_for states owner limit=0 guard
+    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)} partial paused_for states owner limit=0
     [[ "$pause_limit" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'FP_BACKUP_PAUSE_LIMIT must be a number of seconds from 1 to 9999.'
     [[ -f "$state/directory" ]] || fail 'There is no completed installation to back up.'
     [[ ! -e "$target" ]] || fail "$target already exists."
@@ -1440,6 +1450,8 @@ backup() {
     archive_objects "$partial" 1 >"$partial/storage.tar.gz"
     # An update, or the operator, has stopped the services: then there is nothing to pause and no limit.
     if [[ -n "$(running_writers)" ]]; then
+        stopped_controllers=$(running_controllers)
+        guard_backup $$ 0
         stop_controllers
         if migrating; then fail 'An application is being installed or updated. Run backup again when that has ended.'; fi
         read_objects
@@ -1465,10 +1477,7 @@ backup() {
     if [[ -n "$paused_at" ]]; then
         unpause_writers || fail 'Not every service continued after the pause.'
         paused_for=$((SECONDS - paused_at)) paused_at=
-        guard=$backup_guard
         guard_backup $$ 0
-        kill -KILL "$guard" 2>/dev/null || true
-        wait "$guard" 2>/dev/null || true
         say "The services continue after a pause of $paused_for s"
     fi
     say 'Copying the databases while the services run'

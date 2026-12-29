@@ -711,9 +711,11 @@ migrating() {
     [[ -n "$(kubectl -n "$workloads" get pods -l "fuzzypeanut.io/migration,$owned=$FP_INSTALLATION" -o json |
         jq -r '.items[] | select(.status.phase | IN("Succeeded", "Failed") | not) | .metadata.name')" ]]
 }
+running_controllers() {
+    ns get deployments -l 'app.kubernetes.io/name in (controller,activator)' -o json |
+        jq -r '.items[] | select(.spec.replicas > 0) | "\(.metadata.name) \(.spec.replicas)"'
+}
 stop_controllers() {
-    stopped_controllers=$(ns get deployments -l 'app.kubernetes.io/name in (controller,activator)' -o json |
-        jq -r '.items[] | select(.spec.replicas > 0) | "\(.metadata.name) \(.spec.replicas)"')
     [[ -n "$stopped_controllers" ]] || return 0
     say 'Waiting until the controllers have stopped' >&2
     ns scale deployment -l 'app.kubernetes.io/name in (controller,activator)' --replicas=0 >/dev/null
