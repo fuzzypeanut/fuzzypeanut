@@ -510,7 +510,7 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 
 ### Removing one organization's data for good
 
-If the installation serves only one organization, use `remove --delete-data` above. This section is for an organization that leaves an installation which others go on using. It is work for the operator with access to the databases. There is no single command for it, and **it cannot be undone**. The deletion is tested for the database of each application below. The whole procedure with these applications on an installed suite is not tested yet: try it on a test installation first.
+If the installation serves only one organization, use `remove --delete-data` above. This section is for an organization that leaves an installation which others go on using. The installer runs applications for one organization only; a second one needs a deployment controller of its own, which you must have set up yourself. It is work for the operator with access to the databases. There is no single command for it, and **it cannot be undone**. The deletion is tested for the database of each application below. The whole procedure with these applications on an installed suite is not tested yet: try it on a test installation first.
 
 | Application | Can its data be removed for good? |
 | --- | --- |
@@ -525,7 +525,9 @@ If the installation serves only one organization, use `remove --delete-data` abo
 2. Make a [backup](#10-backup-and-restoration). It is the only way back.
 3. Decide who confirms the removal. One person confirms it in the Administrative Shell, and the owner of the data approves it again in the application's database.
 
-**Order.** Remove an application only after the ones that need it. Uninstall Calendar before Contacts, and the three editors before Files. The order of the removals after that does not matter.
+**Order.** Remove an application only after the ones that need it: Calendar before Contacts, and the three editors before Files.
+
+**Finish all steps for one application before you uninstall the next.** The Registry offers a removal only while that uninstallation is the last change to the organization's applications. If another application was installed, disabled or uninstalled since, the data can no longer be removed. Then install the application again, uninstall it again, and go on from there.
 
 **For each application**
 
@@ -537,7 +539,7 @@ If the installation serves only one organization, use `remove --delete-data` abo
 6. The data owner approves the same plan in the application's database and runs `components/deploy/data-owner/purge.sh`. It deletes everything or nothing.
 7. Hand the signed receipt to the Registry with `catalog purge complete`. Only then is the removal recorded as done.
 
-If `purge.sh` is interrupted or only its receipt is lost, run it again: it does not delete a second time. If the confirmation has expired, start again at step 5. A later installation of the application starts empty.
+`purge.sh` stops without deleting anything if a member of another organization is saving something at that moment. Run it again. Also run it again if it is interrupted or only its receipt is lost: it does not delete a second time. If the confirmation has expired, start again at step 5. A later installation of the application starts empty.
 
 When no other organization uses the application or has kept its data, the deployment controller then also deletes the application's database.
 
