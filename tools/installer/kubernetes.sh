@@ -319,6 +319,7 @@ operator_file() {
     return "$status"
 }
 controller() { ns exec deploy/controller -- /usr/local/bin/fp-deployment-controller "$@"; }
+controller_hold() { ns exec -i deploy/controller -- /usr/local/bin/fp-deployment-controller hold-repairs; }
 
 # Runs SCRIPT ARGS... in a Pod as the PostgreSQL administrator. The Service's endpoints follow PostgreSQL's readiness
 # with a short delay, so the Pod first waits until it answers.
@@ -469,6 +470,7 @@ start_platform() {
     say "Waiting for the platform rollout" >&2
     local deployment
     for deployment in "${deployments[@]}"; do ns rollout status "deployment/$deployment" --timeout=10m >/dev/null; done
+    hold_repairs
     platform_ready
 }
 # Identity, Authorization and both sign-in services answer /health/ready from inside the platform namespace within

@@ -111,10 +111,11 @@ async fn native_controller_queue(State(db): State<PgPool>, Path((target,phase)):
     if !matches!(target.as_str(),"compose" | "kubernetes") || request.request!="native-install" || request.fence!="queue" {
         return denied();
     }
-    let (activation,provisioning) = match phase.as_str() {
-        "reconcile" => (false,false),
-        "activate" => (true,false),
-        "provision" => (false,true),
+    let (activation,listing) = match phase.as_str() {
+        "reconcile" => (false,None),
+        "activate" => (true,None),
+        "provision" => (false,Some("SELECT registry_native_provisioning_queue($1,$2,$3,$4,$5,to_timestamp($6::bigint))")),
+        "active" => (false,Some("SELECT registry_native_active_installs($1,$2,$3,$4,$5,to_timestamp($6::bigint))")),
         _ => return denied(),
     };
     let scope = if activation { format!("registry:activate-execution:{target}") }
@@ -125,8 +126,8 @@ async fn native_controller_queue(State(db): State<PgPool>, Path((target,phase)):
         Err(_) => return unavailable(),
     };
     let Ok(expiry) = i64::try_from(signer.expires) else { return denied(); };
-    let result: Result<Option<Value>,_> = if provisioning {
-        sqlx::query_scalar("SELECT registry_native_provisioning_queue($1,$2,$3,$4,$5,to_timestamp($6::bigint))")
+    let result: Result<Option<Value>,_> = if let Some(listing) = listing {
+        sqlx::query_scalar(listing)
             .bind(request.organization).bind(target).bind(signer.issuer).bind(signer.key_id)
             .bind(signer.public_key).bind(expiry).fetch_one(&db).await
     } else {
@@ -285,6 +286,33 @@ async fn cleaned(State(db): State<PgPool>, Path(target): Path<String>, headers: 
     write_observation(&db, &target, &headers, request, Observation::Cleaned).await
 }
 
+/// The controller is about to remove the workload of a current fence (migration 0047). The answer is `submitted`: the
+/// running report no longer counts, so nothing activates the installation; or `activated`: an activation came first.
+async fn withdrawn(State(db): State<PgPool>, Path(target): Path<String>, headers: HeaderMap,
+    request: Result<Json<Request>, JsonRejection>) -> Response
+{
+    let Ok(Json(request)) = request else {
+        return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_REQUEST"}));
+    };
+    if !matches!(target.as_str(), "compose" | "kubernetes") {
+        return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_TARGET"}));
+    }
+    let scope = format!("registry:withdraw-running:{target}");
+    let state = async {
+        let Some(signer) = authenticate(&db, &headers, &request, &scope).await? else { return Ok(None) };
+        let Ok(expires) = i64::try_from(signer.expires) else { return Ok(None) };
+        sqlx::query_scalar::<_, Option<String>>("SELECT registry_withdraw_runtime($1,$2,$3,$4,$5,$6,$7,$8)")
+            .bind(&request.organization).bind(&request.request).bind(&request.fence).bind(&target)
+            .bind(signer.issuer).bind(signer.key_id).bind(signer.public_key).bind(expires)
+            .fetch_one(&db).await
+    };
+    match tokio::time::timeout(Duration::from_millis(1250), state).await {
+        Ok(Ok(Some(state))) => reply(StatusCode::OK, json!({"target":target,"state":state})),
+        Ok(Ok(None)) => reply(StatusCode::FORBIDDEN, json!({"code":"HANDOFF_DENIED"})),
+        _ => reply(StatusCode::SERVICE_UNAVAILABLE, json!({"code":"CATALOG_UNAVAILABLE"})),
+    }
+}
+
 async fn activate(State(db): State<PgPool>, Path(target): Path<String>, headers: HeaderMap,
     request: Result<Json<Request>, JsonRejection>) -> Response
 {
@@ -415,6 +443,7 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/execution/submitted/{target}", post(submit))
         .route("/internal/v1/registry/execution/running/{target}", post(running))
         .route("/internal/v1/registry/execution/cleaned/{target}", post(cleaned))
+        .route("/internal/v1/registry/execution/withdrawn/{target}", post(withdrawn))
         .route("/internal/v1/registry/execution/activated/{target}", post(activate))
         .route("/internal/v1/registry/execution/provisioned/{target}", post(provisioned))
         .route("/internal/v1/registry/execution/database-drop/{target}", post(database_drop))

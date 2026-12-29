@@ -260,6 +260,26 @@ publisher() {
 }
 fp_target=compose
 controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
+controller_hold() { dc exec -T controller /usr/local/bin/fp-deployment-controller hold-repairs; }
+# The controller starts the workload of an active application again when it is missing. Not while this command works: it
+# may have stopped the workload on purpose, and starts it itself. The hold lasts until this process ends or its
+# controller does, so a new controller needs a new one. Without a controller, or with one of an earlier revision, there
+# is nothing to hold.
+repair_hold=
+hold_repairs() {
+    local answer pid
+    [[ -d "$state" ]] || return 0
+    [[ -z "$repair_hold" ]] || exec {repair_hold}>&-
+    answer=$(mktemp)
+    exec {repair_hold}> >(controller_hold >"$answer" 2>/dev/null)
+    pid=$!
+    # An attempt that is under way ends first.
+    for _ in $(seq 1 300); do
+        [[ ! -s "$answer" ]] && kill -0 "$pid" 2>/dev/null || break
+        sleep 0.2
+    done
+    rm -f "$answer"
+}
 # Runs an operator command like operator, with FILE readable at /enrollment/invitation.
 operator_file() {
     local file=$1 service=$2 database=$3
@@ -617,6 +637,7 @@ start_platform() {
     # current networks on every start; the controller also needs the connected network's ID.
     approve_inputs
     refresh_controller
+    hold_repairs
     platform_ready
 }
 
@@ -2350,6 +2371,10 @@ case "${1:-}" in
   install | backup | restore | update | rollback | start | stop | remove | reissue-certificates) claim_installation ;;
 esac
 case "${1:-}" in
+  install | restore | update | rollback | start | stop | remove | reissue-certificates | mail-servers | \
+    files-external-storage | contacts-migration | contacts-migration-access) hold_repairs ;;
+esac
+case "${1:-}" in
   install)
     preflight
     [[ -f "$state/directory" ]] || identity_preflight
@@ -2512,6 +2537,7 @@ case "${1:-}" in
         contacts_migration_network
         approve_inputs
         refresh_controller
+        hold_repairs
     fi
     start_contacts
     if [[ "$2" == on ]]; then

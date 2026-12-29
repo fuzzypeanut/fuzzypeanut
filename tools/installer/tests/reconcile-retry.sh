@@ -56,3 +56,21 @@ observe 2 HANDOFF_UNAVAILABLE 0 'ready call call ready call ready call'
 gone=stuck
 observe 0 none 1 ready
 echo 'PASS a brief Registry outage and a late engine are retried during start, and a refusal is not'
+
+# The hold on the controller's repairs is granted before the command goes on, and ends with the command, however it ends.
+source <(sed -n '/^repair_hold=$/,/^}$/p' tools/installer/suite.sh)
+unset -f sleep
+work=$(mktemp -d)
+trap 'rm -rf -- "$calls" "$work"' EXIT
+state=$work
+controller_hold() { sleep 1; echo granted >>"$work/holds"; echo held; cat >/dev/null; echo ended >>"$work/holds"; }
+holds() { paste -sd' ' "$work/holds"; }
+( hold_repairs; [[ "$(holds)" == granted ]] || echo early >>"$work/holds"; hold_repairs; kill -KILL "$BASHPID" ) || true
+for _ in $(seq 1 50); do [[ "$(grep -c ended "$work/holds")" != 2 ]] || break; sleep 0.1; done
+[[ "$(sort "$work/holds" | paste -sd' ')" == 'ended ended granted granted' ]] || { echo "holds: $(holds)" >&2; exit 1; }
+# An earlier controller does not know the command.
+controller_hold() { echo INVALID_COMMAND >&2; return 1; }
+began=$SECONDS
+hold_repairs 2>"$work/refused"
+[[ ! -s "$work/refused" ]] && ((SECONDS - began < 5))
+echo 'PASS a command holds the repairs until it ends, and goes on without a controller that knows them'

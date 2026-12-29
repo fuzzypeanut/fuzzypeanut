@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FuzzyPeanut Private Registry Handoff
-  version: 1.15.0
+  version: 1.16.0
 paths:
   /internal/v1/registry/execution/inspect:
     post:
@@ -163,6 +163,43 @@ paths:
           description: Invalid request or adapter
         '403':
           description: Invalid proof or scope, unknown fence, or a current nonquarantined operation
+        '503':
+          description: Authoritative registry unavailable
+  /internal/v1/registry/execution/withdrawn/{target}:
+    post:
+      operationId: withdrawRunningExecution
+      description: Withdraws the running report of a current fence before its workload is removed (1.16); see handoff-v1.md.
+      security:
+        - controllerProof: []
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema:
+            enum: [compose, kubernetes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionFence'
+      responses:
+        '200':
+          description: The running report no longer counts, or an activation came first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [target, state]
+                properties:
+                  target:
+                    enum: [compose, kubernetes]
+                  state:
+                    enum: [submitted, activated]
+        '400':
+          description: Invalid request or adapter
+        '403':
+          description: Invalid proof or scope, or an unknown, stale, quarantined or cleaned fence
         '503':
           description: Authoritative registry unavailable
   /internal/v1/registry/execution/provisioned/{target}:
