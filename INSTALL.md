@@ -38,6 +38,7 @@ bash tools/installer/suite.sh install
     - [Recovering the first administrator](#recovering-the-first-administrator)
 12. [Troubleshooting](#12-troubleshooting)
 13. [Removal and data retention](#13-removal-and-data-retention)
+    - [Removing one organization's data for good](#removing-one-organizations-data-for-good)
 14. [Kubernetes and Helm](#14-kubernetes-and-helm)
 15. [The private development deployment](#15-the-private-development-deployment)
 16. [Development versus future production installation](#16-development-versus-future-production-installation)
@@ -297,7 +298,7 @@ An update can also bring a route with a new permission that every member needs. 
 ## 8. Storage and Mail
 
 - **Databases.** One PostgreSQL instance on the persistent Compose volume, with a separate database and roles for each service and application.
-- **Files content.** A private S3-compatible provider (VersityGW) on an internal network and a persistent Compose volume. It publishes no host port, and browsers never receive its credentials. The default quota is 10 GiB per member.
+- **Files content.** A private S3-compatible provider (VersityGW) on an internal network and a persistent Compose volume. It publishes no host port, and browsers never receive its credentials. The default quota is 10 GiB per member. All limits of the applications are in [Limits](docs/limits.md).
 - **Mail.** FuzzyPeanut Mail is a client for existing IMAP and SMTP providers. By default it can reach no outbound host. `FP_MAIL_PUBLIC_HOSTS=1` at install allows public hosts. Many public providers require OAuth, which is not implemented yet. Integrated mail hosting is a planned option ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). **Do not connect real email accounts to this preview.**
 - **A private mail server.** To offer a household IMAP/SMTP server, for example one on your own network or one whose certificate comes from your own certificate authority, describe it in a JSON file and run `bash tools/installer/suite.sh mail-servers FILE`. The command validates the list, replaces any earlier one, and restarts Mail. Members then pick the server by name when they connect an account.
 
@@ -506,6 +507,48 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 ```
 
 `remove` touches only this installation's Compose project and the application containers it started. `--delete-data` destroys accounts, data and keys; make a backup first. Within the platform, uninstalling an application keeps its data by default.
+
+### Removing one organization's data for good
+
+If the installation serves only one organization, use `remove --delete-data` above. This section is for an organization that leaves an installation which others go on using. It is work for the operator with access to the databases. There is no single command for it, and **it cannot be undone**. The deletion is tested for the database of each application below. The whole procedure with these applications on an installed suite is not tested yet: try it on a test installation first.
+
+| Application | Can its data be removed for good? |
+| --- | --- |
+| Contacts | Yes |
+| Calendar | Yes, from the release that contains `maintenance/purge.sql` |
+| Mail | Yes, from the release that contains `maintenance/purge.sql`. Not if the organization ever hosted mail or one of its administrators changed the server's hosting settings |
+| Files, Documents, Spreadsheets, Presentations | **Not yet.** Uninstalling keeps their data |
+
+**Before you start**
+
+1. Let the members export what they want to keep.
+2. Make a [backup](#10-backup-and-restoration). It is the only way back.
+3. Decide who confirms the removal. One person confirms it in the Administrative Shell, and the owner of the data approves it again in the application's database.
+
+**Order.** Remove an application only after the ones that need it. Uninstall Calendar before Contacts, and the three editors before Files. The order of the removals after that does not matter.
+
+**For each application**
+
+1. Before you uninstall Calendar, let it deliver its audit records. Its [maintenance guide](https://github.com/fuzzypeanut/calendar/blob/main/maintenance/README.md) says how to check that.
+2. In the Administrative Shell, disable the application for the organization and uninstall it. Its data is kept at first.
+3. Prepare the application's database once, as its guide says: apply `maintenance/purge.sql` from the application's repository, at the commit that `compat/suite.json` names, and create a separate maintenance login. The guides: [Contacts](https://github.com/fuzzypeanut/contacts/blob/main/maintenance/README.md), [Calendar](https://github.com/fuzzypeanut/calendar/blob/main/maintenance/README.md), [Mail](https://github.com/fuzzypeanut/mail/blob/main/maintenance/README.md).
+4. Register the organization's data and the key for the receipt, as the [guide for data owners](components/deploy/data-owner/README.md#operator-sequence) says.
+5. In **Manage plugins**, find the application under the retained data, choose **Review purge**, compare the organization and the application, and confirm. The confirmation is valid for ten minutes.
+6. The data owner approves the same plan in the application's database and runs `components/deploy/data-owner/purge.sh`. It deletes everything or nothing.
+7. Hand the signed receipt to the Registry with `catalog purge complete`. Only then is the removal recorded as done.
+
+If `purge.sh` is interrupted or only its receipt is lost, run it again: it does not delete a second time. If the confirmation has expired, start again at step 5. A later installation of the application starts empty.
+
+When no other organization uses the application or has kept its data, the deployment controller then also deletes the application's database.
+
+**What stays**
+
+- **Backups.** They still hold the data. Delete them when you no longer need them. If you restore one, the data is back: remove it again before members use the installation.
+- **The platform's audit log**, with the records that the applications sent to it.
+- **The accounts of the members** and their sign-in. An account can belong to several organizations.
+- **Records of the whole server** in Contacts, Calendar and Mail: server settings, and who changed them. That can name an administrator of the removed organization.
+- **Copies elsewhere:** messages on the members' mail servers, files in external storage, and what phones and computers have synchronized.
+- Traces on the disk. The database deletes the rows; it does not overwrite the disk.
 
 ## 14. Kubernetes and Helm
 
