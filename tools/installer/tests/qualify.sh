@@ -134,27 +134,10 @@ browser apps
 # secret; the administrator adds and installs it in the Shells only.
 bash tools/installer/tests/fixture-source.sh "$FP_HOME" "$work" >/dev/null
 browser plugin
-# Mail shares a connected mailbox, so the member qualification needs a mail server: a disposable GreenMail on
-# Mail's internal egress network with a certificate authority made for this run, approved with mail-servers.
+# The member qualification needs a mail server (mail-server.sh), approved with mail-servers.
 mail_server=fp-qual-mailserver
-mkdir -m 0755 "$work/mailserver"
-docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/mailserver:/out" -w /out "$python_image" sh -ec '
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=qualification-mail-ca \
-        -keyout ca.key -out ca.crt 2>/dev/null
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=mail -keyout tls.key -out tls.csr 2>/dev/null
-    printf "subjectAltName=DNS:mail\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n" >tls.ext
-    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt 2>/dev/null
-    openssl pkcs12 -export -in tls.crt -inkey tls.key -name greenmail -passout pass:qualification -out mail.p12
-    chmod 0644 mail.p12'
-mail_password="mail-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-docker run -d --name "$mail_server" --network "${FP_PROJECT:-fuzzypeanut}_mail" --network-alias mail \
-    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 512m \
-    -v "$work/mailserver/mail.p12:/certs/mail.p12:ro" -e JAVA_OPTS=-Xmx256m \
-    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email -Dgreenmail.users=alice:$mail_password@example.test -Dgreenmail.tls.keystore.file=/certs/mail.p12 -Dgreenmail.tls.keystore.password=qualification" \
-    greenmail/standalone@sha256:d556b8c7df01ba04a0e0f67dacab2c5f75a61207a51774e0654c179b83a671e1 >/dev/null
-jq -n --rawfile ca "$work/mailserver/ca.crt" '{servers: [{id: "household", name: "Household mail", ca: $ca,
-    imap: {host: "mail", port: 3993, security: "tls"}, smtp: {host: "mail", port: 3465, security: "tls"},
-    domains: ["example.test"]}]}' >"$work/mail-servers.json"
+source tools/installer/tests/mail-server.sh
+start_mail_server "$mail_server" "${FP_PROJECT:-fuzzypeanut}_mail"
 bash "$suite" mail-servers "$work/mail-servers.json"
 pass 'mail-servers approved a private mail server for Mail and restarted it'
 workloads_running 'after the Ledger install and mail-servers'

@@ -163,40 +163,12 @@ credentials=$(jq -r '.spec.volumes[] | select(.name == "workload-credentials") |
 kubectl -n fp-workloads get secret "$credentials" -o jsonpath='{.data.application\.json}' | base64 -d |
     jq -e '.databaseUrl | test("^postgresql://fp_a[0-9a-f]{16}_r:[0-9a-f]{64}@postgres[.]fuzzypeanut-system[.]svc[.]cluster[.]local:5432/fp_a[0-9a-f]{16}$")' >/dev/null
 pass 'the running Ledger Pod mounts its administrator secret from the controller'"'"'s projected fp-generated Secret, and its enrolled application.json carries the derived runtime databaseUrl at the cluster name of PostgreSQL'
-# Mail shares a connected mailbox, and PRD 0042 CA-7 needs one for Compose email, so the member and actions phases
-# need a mail server, as on Compose: a disposable GreenMail outside the cluster, on Docker's default bridge next to the
-# K3s node, standing in for a server on the household network. mail-servers approves it by address: the chart's
-# mail-destinations policy then admits only its address and its two ports, and its certificate names that address.
+# The member and actions phases (PRD 0042 CA-7: Compose email) need a mail server, as on Compose (mail-server.sh).
+# mail-servers approves it by address: the chart's mail-destinations policy then admits only that and its two ports.
 mail_server=fp-ci-mailserver
-python_image=$(sed -n "s/^python_image=//p" "$suite")
-mkdir -m 0755 "$work/mailserver"
-mail_password="mail-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-greenmail=greenmail/standalone@sha256:d556b8c7df01ba04a0e0f67dacab2c5f75a61207a51774e0654c179b83a671e1
-docker pull -q "$greenmail" >/dev/null
-# The certificate must name the address Docker assigns at start, so the server waits for its keystore before running
-# the image's own entrypoint.
-greenmail_start=$(docker image inspect -f '{{join .Config.Entrypoint " "}} {{join .Config.Cmd " "}}' "$greenmail")
-docker run -d --name "$mail_server" --network bridge \
-    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 512m \
-    -v "$work/mailserver:/certs:ro" -e JAVA_OPTS=-Xmx256m \
-    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email -Dgreenmail.users=alice:$mail_password@example.test -Dgreenmail.tls.keystore.file=/certs/mail.p12 -Dgreenmail.tls.keystore.password=qualification" \
-    --entrypoint sh "$greenmail" -c "until [ -s /certs/mail.p12 ]; do sleep 1; done; exec $greenmail_start" >/dev/null
-mail_address=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$mail_server")
-[[ "$mail_address" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "GreenMail has no bridge address" >&2; exit 1; }
-docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/mailserver:/out" -w /out -e ADDRESS="$mail_address" \
-    "$python_image" sh -ec '
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=qualification-mail-ca \
-        -keyout ca.key -out ca.crt 2>/dev/null
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=mail -keyout tls.key -out tls.csr 2>/dev/null
-    printf "subjectAltName=IP:%s\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n" "$ADDRESS" >tls.ext
-    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt 2>/dev/null
-    openssl pkcs12 -export -in tls.crt -inkey tls.key -name greenmail -passout pass:qualification -out mail.p12.partial
-    chmod 0644 mail.p12.partial
-    mv mail.p12.partial mail.p12'
-jq -n --rawfile ca "$work/mailserver/ca.crt" --arg address "$mail_address" '{servers: [{id: "household",
-    name: "Household mail", ca: $ca, network: "\($address)/32",
-    imap: {host: $address, port: 3993, security: "tls"}, smtp: {host: $address, port: 3465, security: "tls"},
-    domains: ["example.test"]}]}' >"$work/mail-servers.json"
+source tools/installer/tests/mail-server.sh
+start_mail_server "$mail_server" bridge
+mail_address=$(jq -r '.servers[0].imap.host' "$work/mail-servers.json")
 # Without network, Helm refuses the server and changes nothing.
 jq 'del(.servers[0].network)' "$work/mail-servers.json" >"$work/mail-servers-no-network.json"
 if bash "$suite" mail-servers "$work/mail-servers-no-network.json" >"$work/mail-servers.out" 2>&1; then
