@@ -82,6 +82,10 @@ spec:
             - name: FP_PROOF_KEY_ID
               value: {{ . | quote }}
 {{- end }}
+{{- if $service.gatewayKey }}
+            - name: FP_GATEWAY_KEY_FILE
+              value: /run/fp/gateway.pub
+{{- end }}
             - name: FP_PROVIDER_ID
               value: fp_auth
             - name: FP_LOCAL_ISSUER

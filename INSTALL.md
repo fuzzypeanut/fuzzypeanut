@@ -250,14 +250,14 @@ To serve a trusted private network directly, install with `FP_BIND` set to the s
 
 ### Clients that share one address
 
-FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8 for one account. Successful sign-ins do not count. This takes effect with the next version of fp-auth, which must be pinned before 1.0.0. Until then, all clients together have 60 attempts in a minute, and successful ones count too. The client's address is that of the connection to the Shell. FuzzyPeanut 1.0 has no setting for a trusted proxy and does not read `X-Forwarded-For`, so in these cases all clients share one address and its limit:
+FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8 for one account. Successful sign-ins do not count. Of everything that needs the sign-in service, one address can have 4 requests worked on at once and 124 more waiting; what comes on top is refused with `503`. This takes effect with the next version of fp-auth, which must be pinned before 1.0.0. Until then, all clients together have 60 attempts in a minute, and successful ones count too. The client's address is that of the connection to the Shell. FuzzyPeanut 1.0 has no setting for a trusted proxy and does not read `X-Forwarded-For`, so in these cases all clients share one address and its limit:
 
 - **A reverse proxy or load balancer** in front of the Shells. Let the proxy itself limit the requests of each client to `/api/v1/auth/`. Without that, one client can use up the limit, and nobody can sign in through the proxy until the minute ends.
 - **The loopback binding**, also over SSH forwarding, and `suite.sh forward`. These are for a few people who trust each other.
 - **Kubernetes**, when its load balancer replaces the client's address. Whether it does depends on the load balancer, so check yours.
 - **An office or home** behind one IPv4 address. The limit is meant to be wide enough for that.
 
-People who are already signed in are not affected. Neither is a password sign-in on a browser where the member has signed in during the last 90 days: it has a limit of its own.
+People who are already signed in keep working. Only what they do with their own credentials, such as a password change or the list of their passkeys, counts for the address too. When its limit is used up, they are asked to wait a minute (`429`). A password sign-in on a browser where the member has signed in during the last 90 days has a limit of its own for failed attempts, but it shares the waiting line of its address.
 
 ## 7. Accounts, organizations and permissions
 

@@ -44,6 +44,8 @@ services:
       FP_BROWSER_ORIGIN: ${FP_BROWSER_ORIGIN:?Set the approved HTTPS browser origin}
       FP_PROOF_ISSUER: fp.local.provider
       FP_PROOF_KEY_ID:
+      # Optional: /run/fp/gateway.pub, the public session key of the Gateway in front. See the deployment README.
+      FP_GATEWAY_KEY_FILE:
       FP_PROVIDER_ID: fp_auth
       FP_LOCAL_ISSUER: urn:fp:auth:local
     volumes:
