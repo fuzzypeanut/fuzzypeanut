@@ -58,6 +58,17 @@ fn application_access_is_shared_bounded_and_never_guessed() {
         assert!(tokio::time::timeout(Duration::from_millis(500), access.health()).await.is_ok(), "health waited for an open question");
         assert_eq!(open.await[ids[0]], Access::Allowed);
 
+        // Others need not wait for all batches of a long question.
+        {
+            let mut long = std::pin::pin!(access.check(&client, "slow", &ids));
+            let mut short = std::pin::pin!(access.check(&client, "home", &ids[..1]));
+            let answers = std::future::poll_fn(|context| {
+                assert!(long.as_mut().poll(context).is_pending(), "a short question waited for all batches");
+                short.as_mut().poll(context)
+            }).await;
+            assert_eq!(answers[ids[0]], Access::Allowed);
+        }
+
         // One capital letter or one ID that is none must not spoil the answer for the others.
         let mixed = ["AD15E5CE-660E-46D2-904B-2CC520ACBDE3", "alice", ids[0]];
         let answers = access.check(&client, "mixed", &mixed).await;
