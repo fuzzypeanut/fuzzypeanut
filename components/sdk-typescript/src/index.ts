@@ -82,12 +82,13 @@ export interface ApplicationSummary { pluginId: string; label: string; entryDige
 export interface ContextualAction { id: string; host: string; point: string; pointVersion: string; provider: string; label: string; order: number; handler: string; context: string[] }
 /** Field constraints of a served point, from its signed version 1 contract. */
 export interface PointFields { fields: Record<string, {maxLength: number; format?: 'uuid' | 'email'}> }
-export interface ApplicationCatalog { applications: ApplicationSummary[]; actions?: ContextualAction[]; points?: Record<string, PointFields> }
+export interface ApplicationCatalog { applications: ApplicationSummary[]; actions?: ContextualAction[]; points?: Record<string, PointFields>; unchecked?: string[] }
 
 export const discovery = {
   organizations: (signal?: AbortSignal) => shell.listOrganizations({signal}),
-  applications: (organization: string, signal?: AbortSignal): Promise<ApplicationCatalog> =>
-    shell.listApplications({organization}, {signal})
+  /** OPEN: the applications that this page has loaded. `unchecked` names those of them whose check did not finish. */
+  applications: (organization: string, signal?: AbortSignal, open: readonly string[] = []): Promise<ApplicationCatalog> =>
+    shell.listApplications({organization, ...(open.length ? {XFPOpenApplications: open.slice(0, 16).join(',')} : {})}, {signal})
 }
 
 export interface MountContext {

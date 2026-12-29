@@ -22,6 +22,11 @@ test('organization-scoped discovery and credential-safe transport', async () => 
     return Response.json({applications: []})
   }
   assert.deepEqual(await discovery.applications(fixture.resource.organizationId), {applications:[]})
+  const named = []
+  globalThis.fetch = async (path, options) => { named.push(options.headers.get('X-FP-Open-Applications')); return Response.json({applications: []}) }
+  await discovery.applications(fixture.resource.organizationId)
+  await discovery.applications(fixture.resource.organizationId, undefined, ['org.example.mail', 'org.example.files'])
+  assert.deepEqual(named, [null, 'org.example.mail,org.example.files'])
 })
 
 test('rejects path escapes and preserves typed API errors', async () => {
