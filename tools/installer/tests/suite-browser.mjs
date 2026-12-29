@@ -188,6 +188,8 @@ function totp(input) {
   return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
 }
 // Each authenticator code is accepted once across both Shells; wait for the next interval.
+// A connection that was kept for that long can end just as the next request leaves. A browser then repeats a GET by
+// itself. Playwright's own requests need maxRetries, and only a GET can be repeated safely.
 async function freshCode(key) {
   await new Promise(resolve => setTimeout(resolve, 30_000 - Date.now() % 30_000 + 500))
   return totp(key)
@@ -207,7 +209,8 @@ try {
     const headers = {'X-FP-Organization': organization, Origin: origin}
     if (method !== 'GET') headers['Idempotency-Key'] = randomUUID()
     Object.assign(headers, extra)
-    const response = await client.request.fetch(`${origin}/api/v1/plugins/${plugin}${path}`, {method, data, headers})
+    const response = await client.request.fetch(`${origin}/api/v1/plugins/${plugin}${path}`, {method, data, headers,
+      maxRetries: method === 'GET' ? 1 : 0})
     assert.ok(expected.includes(response.status()), `${method} ${plugin}${path}: ${response.status()} ${await response.text()}`)
     return response.status() === 204 || response.status() >= 400 ? null : response.json()
   }
@@ -350,7 +353,7 @@ try {
       events = []
       for (let after = 0; ;) {
         const page = await client.request.get(`${admin}/api/v1/admin/audit?after=${after}`,
-          {headers: {Origin: admin, 'X-FP-Organization': organization}})
+          {maxRetries: 1, headers: {Origin: admin, 'X-FP-Organization': organization}})
         assert.equal(page.status(), 200, await page.text())
         const body = await page.json()
         events.push(...body.items.filter(item => item.target === target))
@@ -477,7 +480,7 @@ try {
       } finally {
         await probe.close()
       }
-      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).status(), 200,
+      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {maxRetries: 1, headers: {Origin: origin}})).status(), 200,
         'replacing the authenticator signed out the session that performed it')
       pass('the member replaced their authenticator in the Account screen; the old one is refused and the new one signs in')
       assert.equal((await memberContext.request.post(origin + '/api/v1/auth/local/logout', {headers: {Origin: origin}})).status(), 200)
@@ -551,7 +554,7 @@ try {
       assert.deepEqual(Object.keys(await resetAnswer.json()), ['expiresAt'], 'the reset answer carries more than the expiry')
       await shell.getByText('Authenticator reset.', {exact: false}).waitFor()
       const resetToken = await shell.getByRole('textbox', {name: 'Enrollment invitation code'}).inputValue()
-      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).status(), 401,
+      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {maxRetries: 1, headers: {Origin: origin}})).status(), 401,
         'the member session from before the reset still works')
       const oldFactors = await shellContext.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
         data: {login, password, code: await freshCode(replacement)}})
@@ -574,7 +577,7 @@ try {
         assert.equal((await current.json()).actorId, accountId, 'the reset account re-enrolled as a different account')
         await virtualAuthenticator(page)
         await enrollPasskey(page, login, newPassword, newKey)
-        const memberships = await resetContext.request.get(origin + '/api/v1/session/organizations', {headers: {Origin: origin}})
+        const memberships = await resetContext.request.get(origin + '/api/v1/session/organizations', {maxRetries: 1, headers: {Origin: origin}})
         assert.ok((await memberships.json()).organizations.includes(organization), 'the reset account lost its membership')
       } finally {
         await resetContext.close()
@@ -986,7 +989,7 @@ try {
     if (!withdrawal) await api('POST', contacts, '/contacts', {...person, telephone: '+1 555 0142'}, [201])
     const served = async () => {
       const response = await context.request.get(origin + '/api/v1/registry/contributions',
-        {headers: {Origin: origin, 'X-FP-Organization': organization}})
+        {maxRetries: 1, headers: {Origin: origin, 'X-FP-Organization': organization}})
       assert.equal(response.status(), 200, await response.text())
       return response.json()
     }
@@ -1180,7 +1183,7 @@ try {
         // What the member may hold: Compose email (Mail), never Create meeting.
         const check = async expected => {
           const response = await watched.request.get(origin + '/api/v1/registry/contributions',
-            {headers: {Origin: origin, 'X-FP-Organization': organization}})
+            {maxRetries: 1, headers: {Origin: origin, 'X-FP-Organization': organization}})
           assert.equal(response.status(), 200, await response.text())
           assert.deepEqual(contactIds(await response.json()), expected)
           const drawn = page.locator('.contact-actions button').filter({hasText: /^Compose email$/})

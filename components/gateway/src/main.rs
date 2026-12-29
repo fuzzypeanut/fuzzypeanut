@@ -1164,7 +1164,7 @@ async fn serve() -> Result<()> {
         .fallback(proxy).layer(axum::middleware::from_fn(connection::bounded))
         .layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app);
     let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::default()));
-    connection::limit(server.http_builder(), connection::HEAD_TIME);
+    connection::limit(server.http_builder(), connection::KEPT_TIME);
     server.serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
 }
 

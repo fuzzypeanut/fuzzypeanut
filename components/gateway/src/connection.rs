@@ -3,7 +3,7 @@
 //! A response that has begun can only be cut short. By default the client would still receive what the Gateway, TLS
 //! and the kernel had queued for it: several MiB, which takes a slow client far longer than the five seconds within
 //! which a withdrawal must be effective.
-use axum::{Extension, body::{Body, Bytes, HttpBody}, extract::Request, http::StatusCode, middleware::Next, response::{IntoResponse, Response}};
+use axum::{Extension, body::{Body, Bytes, HttpBody}, extract::Request, http::{StatusCode, Version}, middleware::Next, response::{IntoResponse, Response}};
 use axum_server::accept::Accept;
 use futures_util::task::AtomicWaker;
 use http_body::{Frame, SizeHint};
@@ -12,7 +12,7 @@ use socket2::SockRef;
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
-    future::{Ready, ready},
+    future::{Future, Ready, ready},
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     pin::Pin,
@@ -20,7 +20,7 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::{io::{AsyncRead, AsyncWrite, ReadBuf}, net::TcpStream, sync::{OwnedSemaphorePermit, Semaphore}, time::{Instant, timeout}};
+use tokio::{io::{AsyncRead, AsyncWrite, ReadBuf}, net::TcpStream, sync::{OwnedSemaphorePermit, Semaphore}, time::{Instant, Sleep, sleep, timeout}};
 use tower_layer::Layer;
 use uuid::Uuid;
 use crate::CHECK_TIMEOUT;
@@ -29,8 +29,11 @@ use crate::CHECK_TIMEOUT;
 /// not limit the speed of a distant client. It is the only bound for HTTP/2, whose connection other responses share.
 const UNSENT_LIMIT: u32 = 128 * 1024;
 
-/// How long HTTP/1 waits for the next request and its whole head.
-pub(crate) const HEAD_TIME: Duration = Duration::from_secs(30);
+/// How long the head of a request takes at most, from its first byte. A new connection has as long for its first request.
+const HEAD_TIME: Duration = Duration::from_secs(30);
+/// How long HTTP/1 keeps a connection without a request. Reverse proxies keep theirs for 60 to 120 seconds. The side that
+/// sends requests has to give up first, because a request that meets the end of its connection is lost.
+pub(crate) const KEPT_TIME: Duration = Duration::from_secs(180);
 /// Connections on which no session or device password has been confirmed.
 pub(crate) const STRANGERS: usize = 256;
 /// An address with more of them than this is a crowd. While there is one, no other address loses a connection.
@@ -67,8 +70,9 @@ pub(crate) fn raise_open_files() {
 }
 
 /// What one connection can hold.
-pub(crate) fn limit(builder: &mut Builder<TokioExecutor>, head_time: Duration) {
-    builder.http1().timer(TokioTimer::new()).header_read_timeout(head_time).max_buf_size(32 * 1024).max_headers(FIELDS);
+pub(crate) fn limit(builder: &mut Builder<TokioExecutor>, kept_time: Duration) {
+    // This time includes the wait for the first byte of a head. HEAD_TIME ends a head that has begun.
+    builder.http1().timer(TokioTimer::new()).header_read_timeout(kept_time).max_buf_size(32 * 1024).max_headers(FIELDS);
     builder.http2().timer(TokioTimer::new()).keep_alive_interval(Duration::from_secs(30))
         .max_header_list_size(8 * 1024).max_concurrent_streams(STREAMS)
         // Enough for 40 Mbit/s to a client 100 ms away.
@@ -99,12 +103,25 @@ struct State {
     open: Arc<Mutex<Open>>,
     parallel: Arc<Semaphore>,
     address: Option<IpAddr>,
+    head_time: Duration,
+    requests: Mutex<Requests>,
+}
+
+/// The requests of a connection so far.
+#[derive(Default)]
+struct Requests {
+    begun: u64,
+    /// Those whose answer has not ended.
+    open: usize,
+    /// The connection speaks HTTP/1, so between two requests its next bytes belong to a head.
+    http1: bool,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self { refused: AtomicBool::default(), task: AtomicWaker::default(), number: 0, open: Arc::default(),
-            parallel: Arc::new(Semaphore::new(PARALLEL)), address: None }
+            parallel: Arc::new(Semaphore::new(PARALLEL)), address: None,
+            head_time: HEAD_TIME, requests: Mutex::default() }
     }
 }
 
@@ -132,7 +149,17 @@ impl Refusal {
         self.0.parallel.add_permits(STREAMS as usize);
     }
 
-    /// Lets one request begin. Without a confirmed member only a few of a connection run at once.
+    /// The head of a request is complete.
+    fn begin(&self, version: Version) -> Begun {
+        if let Ok(mut requests) = self.0.requests.lock() {
+            requests.begun += 1;
+            requests.open += 1;
+            requests.http1 = version < Version::HTTP_2;
+        }
+        Begun(self.0.clone())
+    }
+
+    /// Lets one request run. Without a confirmed member only a few of a connection run at once.
     async fn turn(&self) -> Option<Turn> {
         let state = &self.0;
         let permit = timeout(CHECK_TIMEOUT, state.parallel.clone().acquire_owned()).await.ok()?.ok()?;
@@ -144,8 +171,12 @@ impl Refusal {
     pub(crate) fn is_reset(&self) -> bool { self.0.refused.load(Ordering::Acquire) }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct Connections(Arc<Mutex<Open>>);
+#[derive(Clone)]
+pub(crate) struct Connections { open: Arc<Mutex<Open>>, head_time: Duration }
+
+impl Default for Connections {
+    fn default() -> Self { Self { open: Arc::default(), head_time: HEAD_TIME } }
+}
 
 /// One client can have many IPv6 addresses, but they share a network of 64 bits.
 fn network(address: IpAddr) -> IpAddr {
@@ -171,7 +202,14 @@ impl Drop for Running {
     }
 }
 
-struct Answer { body: Body, _running: Running }
+/// A request whose answer has not ended.
+struct Begun(Arc<State>);
+
+impl Drop for Begun {
+    fn drop(&mut self) { if let Ok(mut requests) = self.0.requests.lock() { requests.open -= 1; } }
+}
+
+struct Answer { body: Body, _running: Running, _begun: Begun }
 
 impl HttpBody for Answer {
     type Data = Bytes;
@@ -187,13 +225,14 @@ impl HttpBody for Answer {
 
 /// Runs a request within the limits for its connection.
 pub(crate) async fn bounded(request: Request, next: Next) -> Response {
-    if request.headers().len() > FIELDS { return StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE.into_response(); }
     let Some(connection) = request.extensions().get::<Refusal>().cloned() else { return next.run(request).await };
+    let begun = connection.begin(request.version());
+    if request.headers().len() > FIELDS { return StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE.into_response(); }
     let Some(Turn { _permit, running }) = connection.turn().await else {
         crate::places::refused();
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    next.run(request).await.map(|body| Body::new(Answer { body, _running: running }))
+    next.run(request).await.map(|body| Body::new(Answer { body, _running: running, _begun: begun }))
 }
 
 impl Open {
@@ -216,9 +255,9 @@ impl Open {
 
 impl Connections {
     fn add(&self, address: Option<IpAddr>) -> Arc<State> {
-        let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         open.next += 1;
-        let state = Arc::new(State { number: open.next, open: self.0.clone(), address, ..State::default() });
+        let state = Arc::new(State { number: open.next, open: self.open.clone(), address, head_time: self.head_time, ..State::default() });
         let oldest = open.crowded();
         open.strangers.insert(state.number, Stranger { address: network(address.unwrap_or(Ipv4Addr::UNSPECIFIED.into())), state: Arc::downgrade(&state), running: 0, since: Instant::now() });
         drop(open);
@@ -239,13 +278,16 @@ impl<S> Accept<TcpStream, S> for Connections {
             static REPORTED: Once = Once::new();
             REPORTED.call_once(|| eprintln!("Gateway cannot limit the unsent data of a connection: {error}"));
         }
-        ready(Ok((Connection { stream, state }, service)))
+        let head = Some((0, Box::pin(sleep(self.head_time))));
+        ready(Ok((Connection { stream, state, head }, service)))
     }
 }
 
 pub(crate) struct Connection {
     stream: TcpStream,
     state: Arc<State>,
+    /// When the head on its way must be complete, and how many requests had begun before it.
+    head: Option<(u64, Pin<Box<Sleep>>)>,
 }
 
 impl Connection {
@@ -272,7 +314,20 @@ impl Drop for Connection {
 
 impl AsyncRead for Connection {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buffer: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        self.open(cx)?.poll_read(cx, buffer)
+        let before = buffer.filled().len();
+        let read = self.open(cx)?.poll_read(cx, buffer);
+        let Connection { state, head, .. } = &mut *self;
+        let Ok(requests) = state.requests.lock() else { return read };
+        // The request that this head belonged to has begun.
+        if head.as_ref().is_some_and(|(begun, _)| *begun < requests.begun) { *head = None; }
+        if read.is_ready() {
+            if head.is_none() && requests.http1 && requests.open == 0 && buffer.filled().len() > before {
+                *head = Some((requests.begun, Box::pin(sleep(state.head_time))));
+            }
+            return read;
+        }
+        // Without its whole head in time, the connection ends as if the client had closed it.
+        match head { Some((_, time)) => time.as_mut().poll(cx).map(Ok), None => Poll::Pending }
     }
 }
 
@@ -302,7 +357,7 @@ impl AsyncWrite for Connection {
 mod tests {
     use super::*;
     use axum::{Router, routing::get};
-    use tokio::{io::{AsyncReadExt, AsyncWriteExt}, time::sleep};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const SLOW: Duration = Duration::from_millis(300);
 
@@ -367,7 +422,7 @@ mod tests {
 
     #[tokio::test]
     async fn http2_limits_the_head_and_the_number_of_requests() {
-        let (address, _connections) = server(HEAD_TIME).await;
+        let (address, _connections) = server(HEAD_TIME, KEPT_TIME).await;
         for (fields, size, status) in [(FIELDS, 1, 200), (FIELDS + 1, 1, 431), (57, 100, 200), (62, 100, 431)] {
             let (settings, answers) = http2(address, "127.0.0.1", "/", 1, fields, size).await;
             assert_eq!((settings.get(&3), settings.get(&6)), (Some(&STREAMS), Some(&(8 * 1024))));
@@ -384,7 +439,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_busy_client_does_not_take_the_requests_of_another() {
-        let (address, _connections) = server(HEAD_TIME).await;
+        let (address, _connections) = server(HEAD_TIME, KEPT_TIME).await;
         let busy: Vec<_> = (0..24).map(|_| tokio::spawn(http2(address, "127.0.0.2", "/slow", STREAMS, 0, 0))).collect();
         sleep(SLOW / 3).await;
         let (_, page) = http2(address, "127.0.0.1", "/slow", STREAMS, 0, 0).await;
@@ -393,10 +448,13 @@ mod tests {
     }
 
     /// The server's own limits, without TLS. A request for /member confirms its connection for one account.
-    async fn server(head_time: Duration) -> (std::net::SocketAddr, Connections) {
-        let (connections, account) = (Connections::default(), Uuid::new_v4());
+    async fn server(head_time: Duration, kept_time: Duration) -> (std::net::SocketAddr, Connections) {
+        let (connections, account) = (Connections { head_time, ..Connections::default() }, Uuid::new_v4());
         let router = Router::new().route("/", get(|| async { "x" })).route("/slow", get(|| async {
             sleep(SLOW).await;
+            "x"
+        })).route("/longer", get(|| async {
+            sleep(Duration::from_millis(1200)).await;
             "x"
         })).route("/member", get(move |Extension(connection): Extension<Refusal>| async move {
             connection.member(account);
@@ -406,7 +464,7 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let mut server = axum_server::from_tcp(listener).unwrap().acceptor(connections.clone());
-        limit(server.http_builder(), head_time);
+        limit(server.http_builder(), kept_time);
         tokio::spawn(async move { server.serve(router.into_make_service()).await.unwrap() });
         (address, connections)
     }
@@ -418,13 +476,13 @@ mod tests {
     }
 
     fn counts(connections: &Connections) -> (usize, usize) {
-        let open = connections.0.lock().unwrap();
+        let open = connections.open.lock().unwrap();
         (open.strangers.len(), open.members.len())
     }
 
     #[tokio::test]
     async fn a_crowd_of_unknown_connections_loses_its_oldest_and_those_of_members_stay() {
-        let (address, connections) = server(HEAD_TIME).await;
+        let (address, connections) = server(HEAD_TIME, KEPT_TIME).await;
         let connect = || async { TcpStream::connect(address).await.unwrap() };
         let mut members = Vec::new();
         for _ in 0..ACCOUNT + 1 {
@@ -514,7 +572,7 @@ mod tests {
 
     #[tokio::test]
     async fn http1_limits_the_head() {
-        let (address, _connections) = server(HEAD_TIME).await;
+        let (address, _connections) = server(HEAD_TIME, KEPT_TIME).await;
         for (fields, size, expected) in [(FIELDS - 1, 1, "HTTP/1.1 200"), (FIELDS, 1, "HTTP/1.1 431"), (1, 30 * 1024, "HTTP/1.1 200"), (1, 40 * 1024, "HTTP/1.1 431")] {
             let mut stream = TcpStream::connect(address).await.unwrap();
             let head = format!("GET / HTTP/1.1\r\nHost: x\r\n{}\r\n", format!("a: {}\r\n", "b".repeat(size)).repeat(fields));
@@ -523,6 +581,59 @@ mod tests {
             let size = stream.read(&mut answer).await.unwrap();
             assert!(answer[..size].starts_with(expected.as_bytes()), "{fields}: {:?}", String::from_utf8_lossy(&answer[..size]));
         }
+    }
+
+    #[tokio::test]
+    async fn a_connection_is_kept_between_requests_for_longer_than_a_head_may_take() {
+        let (head_time, kept_time) = (Duration::from_millis(500), Duration::from_secs(2));
+        let (address, connections) = server(head_time, kept_time).await;
+        let ended = |mut stream: TcpStream| async move {
+            let start = Instant::now();
+            timeout(kept_time * 2, stream.read_to_end(&mut Vec::new())).await.unwrap().ok();
+            start.elapsed()
+        };
+        for path in ["/", "/member"] {
+            let mut kept = TcpStream::connect(address).await.unwrap();
+            assert!(get_on(&mut kept, path).await);
+            // A request after a pause is served, also one that takes longer than a head may.
+            for path in ["/", "/longer", "/"] {
+                sleep(head_time * 2).await;
+                assert!(get_on(&mut kept, path).await, "{path}");
+            }
+            // The next head never ends, whether the client goes on sending or not.
+            sleep(head_time * 2).await;
+            kept.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            sleep(head_time / 2).await;
+            kept.write_all(b"Host: x\r\n").await.unwrap();
+            assert!((head_time / 4..head_time).contains(&ended(kept).await));
+        }
+        // Without another request it ends too.
+        let mut idle = TcpStream::connect(address).await.unwrap();
+        assert!(get_on(&mut idle, "/").await);
+        assert!((kept_time * 3 / 4..kept_time * 3 / 2).contains(&ended(idle).await));
+        // A new connection has as long for its first request as for a head.
+        assert!((head_time / 2..head_time * 2).contains(&ended(TcpStream::connect(address).await.unwrap()).await));
+        sleep(Duration::from_millis(100)).await;
+        assert_eq!(counts(&connections), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn http2_keeps_a_connection_after_its_first_request() {
+        let (address, connections) = server(Duration::from_millis(500), Duration::from_secs(1)).await;
+        let mut streams = Vec::new();
+        for request in [true, false] {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            stream.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n").await.unwrap();
+            stream.write_all(&frame(4, 0, 0, &[])).await.unwrap();
+            if request { stream.write_all(&frame(1, 5, 1, &[0x82, 0x86, 0x84, 0x01, 1, b'x'])).await.unwrap(); }
+            streams.push(stream);
+        }
+        for _ in 0..4 {
+            sleep(Duration::from_millis(500)).await;
+            // A ping is not the head of a request.
+            streams[0].write_all(&frame(6, 0, 0, &[0; 8])).await.unwrap();
+        }
+        assert_eq!(counts(&connections), (1, 0));
     }
 
     #[test]
@@ -534,7 +645,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_head_that_never_ends_or_is_too_large_ends_the_connection() {
-        let (address, _) = server(Duration::from_secs(1)).await;
+        let (address, _) = server(Duration::from_secs(1), KEPT_TIME).await;
         let mut slow = TcpStream::connect(address).await.unwrap();
         let start = Instant::now();
         slow.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n").await.unwrap();

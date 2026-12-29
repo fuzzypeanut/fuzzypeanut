@@ -112,7 +112,12 @@ until they have signed in. Each connection is an open file. At its start the gat
 raises its limit of open files as far as the container allows, and logs a warning
 when that is less than 4,096.
 
-The head of a request has at most 64 fields. HTTP/1 gives it 30 seconds and 32 KiB.
+The head of a request has at most 64 fields. HTTP/1 gives it 30 seconds
+from its first byte, and 32 KiB. A new connection has 30 seconds for its first
+request. Between two requests the gateway keeps an HTTP/1 connection for three
+minutes, longer than reverse proxies keep theirs. An HTTP/2 connection has no such
+limit, but it ends when the client does not answer a ping, sent every 30 seconds.
+An idle connection without a confirmed member can still give way to a new one.
 HTTP/2 allows 8 KiB for it, 16 requests at once and 512 KiB that no request has
 read yet. A connection without a confirmed member runs four requests at once. The
 others on it wait for at most two seconds. These waiting places belong to the
@@ -135,7 +140,10 @@ signed in on. A malformed or repeated one is left out.
 
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for
-reading a request stops uploads on slow connections. All clients then have the
+reading a request stops uploads on slow connections. Let the proxy close an idle
+connection to the gateway after at most two minutes (nginx does so after one).
+If it keeps them for more than three minutes, a request can meet the end of its
+connection, and the client gets `502` now and then. All clients then have the
 proxy's address, see [the installation guide](../../INSTALL.md#clients-that-share-one-address).
 
 When a check cannot be completed, the client gets the status 503 without
