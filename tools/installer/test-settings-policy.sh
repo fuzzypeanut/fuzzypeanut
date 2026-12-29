@@ -15,7 +15,11 @@ import subprocess
 
 actor = "8f9e3c0c-8a29-4d39-9a8e-111111111111"
 subprocess.run(["python", "/generate.py", "1000", "1000"], check=True)
-subprocess.run(["python", "/configure.py", "policy", "home", actor, "members"], check=True)
+# The applications' own permissions are tests/application-permissions.sh's subject.
+source = Path("/owner/sources/local")
+source.mkdir(parents=True)
+(source / "index.json").write_text('{"plugins": []}')
+subprocess.run(["python", "/configure.py", "policy", "home", actor, "members", "local"], check=True)
 policy = json.loads(Path("/owner/operator/policy.json").read_text())
 ceiling = json.loads(Path("/owner/authorization/ceiling.json").read_text())
 actions = {"platform.settings.server.manage", "platform.settings.organization.manage", "platform.settings.diagnose",

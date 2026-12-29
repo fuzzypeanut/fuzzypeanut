@@ -511,6 +511,18 @@ try {
       await setMembership(true)
       pass('the administrator added the account to `members` in the Administrative Shell')
       await openApps(memberContext, member, 'member')
+      // PRD 0102: the installer gives a package's optional permissions to the first administrator only.
+      const calendar = 'org.fuzzypeanut.calendar', files = 'org.fuzzypeanut.files'
+      const room = {name: 'Meeting room ' + randomUUID().slice(0, 8), kind: 'room', open: true, maxMinutes: 120, advanceDays: 30,
+        maxOccurrences: 1}
+      await call(memberContext, 'POST', calendar, '/admin/resources', {operation: 'create', resource: room}, [403])
+      await call(memberContext, 'GET', calendar, '/admin/resources', undefined, [403])
+      await call(memberContext, 'GET', files, '/admin/quotas', undefined, [403])
+      await call(context, 'GET', files, '/admin/quotas')
+      await call(context, 'POST', calendar, '/admin/resources', {operation: 'create', resource: room})
+      assert.ok((await call(memberContext, 'GET', calendar, '/resources')).some(item => item.name === room.name),
+        'the member does not see the published room')
+      pass('the first administrator manages rooms and storage; a member sees the room and is refused both administrative routes')
       for (const [index, app] of sharing.entries()) {
         const id = resources[index]
         const found = (await app.search(id, displayName)).items.filter(item => item.id === accountId)

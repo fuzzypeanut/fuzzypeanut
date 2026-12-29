@@ -7,9 +7,16 @@ interruption converges on the same state. Nothing here prints a secret.
   publisher                     local publisher key and the Registry trust file for locally signed packages
   storage                       TLS material and root credentials for the bundled object storage provider
   broker                        Authorization recipient-directory keys and Identity's trust in its projection
-  policy ORG ACTOR GROUP        organization policy: the first administrator holds every platform action, and
-                                every member of GROUP holds every application route
-  directory ORG GROUP APP ...   recipient-directory and group-check admissions for these applications' routes; each
+  policy ORG ACTOR GROUP SOURCE organization policy: the first administrator holds every platform action. The signed
+                                packages in the local directory source SOURCE say who may open which application route:
+                                every member of GROUP if its permission is required, only the first administrator if it
+                                is optional
+  administration ORG ACTOR SOURCE [APP]
+                                for an organization that exists, with its {revision, policy} on standard input: names
+                                the applications with an optional permission the organization never admitted, or with
+                                APP writes the policy that gives APP's to the first administrator and prints the revision
+  directory ORG GROUP SOURCE APP ...
+                                recipient-directory and group-check admissions for these applications' routes; each
                                 admits the workloads the controller enrolls for the application's plugin
   settings-gateway              administrative Gateway client identity for approved workloads
   authorization-controller      Authorization's trust in the controller's key, which binds each workload it enrolls
@@ -36,6 +43,7 @@ interruption converges on the same state. Nothing here prints a secret.
                                 profile names only, which the chart's fp-egress-profile-* policies enforce
 """
 import base64
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -48,9 +56,7 @@ root = Path("/owner")
 operator = root / "operator"
 os.umask(0o077)
 KEY_ID = "org.fuzzypeanut.fixture-key"
-APPS = ("contacts", "calendar", "mail", "documents", "spreadsheets", "presentations", "files")
-ROUTE = {"contacts": "personal", "calendar": "personal", "mail": "mailbox", "documents": "personal",
-         "spreadsheets": "personal", "presentations": "personal", "files": "workspace"}
+NAMESPACE = "org.fuzzypeanut."
 # Resource type each sharing provider registers with the recipient directory.
 SHARED = {"contacts": "address-book", "calendar": "calendar", "mail": "mailbox", "files": "node", "documents": "document",
           "spreadsheets": "workbook", "presentations": "deck"}
@@ -64,17 +70,28 @@ def platform_host(name):
     return f"{name}.{PLATFORM_DOMAIN}" if KUBERNETES else name
 
 
-def action(app):
-    return f"org.fuzzypeanut.{app}.{ROUTE[app]}"
-
-
-def route(organization, app):
-    return dict(organizationId=organization, owner=f"org.fuzzypeanut.{app}", type="platform.route", id=ROUTE[app],
-                capabilityVersion="1.0.0")
-
-
-# Separately permissioned administrative routes (PRD 0047): the installing administrator holds them; members do not.
-ADMINISTRATION = {"files": ("org.fuzzypeanut.files.administer", "administration")}
+def package_routes(organization, source):
+    """The routes of each application, by name, from the signed packages that the installer offers in SOURCE. A required
+    permission is for the members. An optional one is for the administrator who installs, never for the members."""
+    directory = root / "sources" / source
+    applications = {}
+    for plugin in json.loads((directory / "index.json").read_bytes())["plugins"]:
+        digests = [version["manifest"]["digest"] for version in plugin["versions"] if not version["revoked"]]
+        if not plugin["id"].startswith(NAMESPACE) or len(digests) != 1:
+            raise SystemExit(f"The {source} source does not offer exactly one package of {plugin['id']}")
+        data = (directory / "blobs" / "sha256" / digests[0].removeprefix("sha256:")).read_bytes()
+        manifest = json.loads(data)
+        if "sha256:" + sha256(data).hexdigest() != digests[0] or manifest["id"] != plugin["id"]:
+            raise SystemExit(f"The signed package of {plugin['id']} does not match the {source} source")
+        optional = {request["id"]: request["optional"] for request in manifest["permissions"]["requests"]}
+        routes = manifest["registrations"].get("routes", [])
+        if not all(route["permission"].startswith(plugin["id"] + ".") for route in routes):
+            raise SystemExit(f"{plugin['id']} names a permission outside its own namespace")
+        applications[plugin["id"].removeprefix(NAMESPACE)] = [
+            dict(action=route["permission"], optional=optional[route["permission"]], prefix=route["prefix"],
+                 resource=dict(organizationId=organization, owner=plugin["id"], type="platform.route", id=route["id"],
+                               capabilityVersion="1.0.0")) for route in routes]
+    return applications
 
 
 def openssl(*args, data=None):
@@ -209,9 +226,10 @@ def broker():
         keep(authorization / name, lambda: b"[]")
 
 
-def policy(organization, actor, group):
-    platform = [a for a in json.loads((operator / "actions.json").read_text()) if a != "org.fuzzypeanut.calendar.read"]
-    applications = [action(app) for app in APPS] + [name for name, _ in ADMINISTRATION.values()]
+def policy(organization, actor, group, source):
+    platform = [a for a in json.loads((operator / "actions.json").read_text()) if a.startswith("platform.")]
+    routes = [route for routes in package_routes(organization, source).values() for route in routes]
+    applications = list(dict.fromkeys(route["action"] for route in routes))
     ceiling_path = root / "authorization" / "ceiling.json"
     ceiling = json.loads(ceiling_path.read_text())
     ceiling["allow"] = list(dict.fromkeys(ceiling["allow"] + applications))
@@ -226,18 +244,58 @@ def policy(organization, actor, group):
         entitlements.append(dict(actorId=actor, action=name, effect="allow", resource=dict(
             organizationId=organization, owner=owner, type=kind, id=target, capabilityVersion="1.0.0")))
     # Every current member of GROUP may open each application and is listed in the sharing directory, so an
-    # account an administrator adds to GROUP in the Administrative Shell needs no further policy change.
-    entitlements += [dict(groupId=group, action=action(app), effect="allow", resource=route(organization, app))
-                     for app in APPS]
-    entitlements += [dict(actorId=actor, action=name, effect="allow", resource=dict(route(organization, app), id=route_id))
-                     for app, (name, route_id) in ADMINISTRATION.items()]
+    # account an administrator adds to GROUP in the Administrative Shell needs no further policy change. Separately
+    # permissioned administrative routes (PRD 0047) are only for the administrator who installs.
+    entitlements += [dict(dict(actorId=actor) if route["optional"] else dict(groupId=group), action=route["action"],
+                          effect="allow", resource=route["resource"]) for route in routes]
     allow = platform + applications
     secure(operator / "policy.json", dict(organization={"allow": allow}, groups={group: {}},
         members={actor: {"scopes": {"allow": allow}, "groupIds": [group]}}, entitlements=entitlements,
         sharing_directory={"visibleMemberGroups": [group], "visibleGroups": {group: "Members"}}))
 
 
-def directory(organization, group, *apps):
+def administration(organization, actor, source, app=None):
+    """An update leaves the policy of an organization as it is. The operator gives the first administrator what a new
+    installation would have given, one application at a time. Nobody else's access changes."""
+    current = json.load(sys.stdin)
+    policy = current["policy"]
+    allowed = policy["organization"].setdefault("allow", [])
+    offered = {name: [route for route in routes if route["optional"]]
+               for name, routes in package_routes(organization, source).items()}
+    if app is None:
+        print(*(name for name, routes in offered.items() if any(route["action"] not in allowed for route in routes)))
+        return
+    routes = offered.get(app)
+    if not routes:
+        raise SystemExit(f"{app} has no separate administrative permission. Nothing was changed.")
+    member = policy["members"].get(actor)
+    rules = policy["entitlements"]
+    if not member or "platform.plugins.install" not in member["scopes"].get("allow", []) or not any(
+            rule.get("actorId") == actor and rule["action"] == "platform.plugins.install" and rule["effect"] == "allow"
+            for rule in rules):
+        raise SystemExit("The first administrator may no longer install applications here. Nothing was changed.")
+    groups = member.get("groupIds", [])
+    actions = {route["action"] for route in routes}
+    denied = {action for scope in (policy["organization"], member["scopes"], *(policy["groups"][name] for name in groups))
+              for action in scope.get("deny", [])}
+    denied |= {rule["action"] for rule in rules if rule["effect"] == "deny"
+               and (rule.get("actorId") == actor or rule.get("groupId") in groups)}
+    if actions & denied:
+        raise SystemExit(f"The organization's policy denies {', '.join(sorted(actions & denied))}. Nothing was changed.")
+    # As when an administrator admits a plugin's actions in the Shell, which the installation ceiling covers.
+    admitted = policy.setdefault("application_actions", {}).setdefault(NAMESPACE + app, [])
+    for route in routes:
+        for names in (allowed, member["scopes"]["allow"], admitted):
+            if route["action"] not in names:
+                names.append(route["action"])
+        rule = dict(actorId=actor, action=route["action"], effect="allow", resource=route["resource"])
+        if rule not in rules:
+            rules.append(rule)
+    secure(operator / "policy.json", policy)
+    print(current["revision"])
+
+
+def directory(organization, group, source, *apps):
     # Each entry names an application's route, not a workload: Authorization admits every workload the controller
     # enrolled for the plugin that owns the route (issue #125), so the entry holds across the new workload identities
     # of an upgrade, a rollback or a re-enable in the Administrative Shell. Entries an earlier installer wrote for one
@@ -245,11 +303,13 @@ def directory(organization, group, *apps):
     path = root / "authorization" / "sharing-admission.json"
     sharing = [entry for entry in json.loads(path.read_text()) if "issuer" in entry]
     checks = json.loads((root / "authorization" / "group-admission.json").read_text())
+    applications = package_routes(organization, source)
     for app in apps:
-        sharing.append(dict(route=route(organization, app), action=action(app), resourceType=SHARED[app],
-                            groupIds=[group]))
-        if not any(c["organizationId"] == organization and c["action"] == action(app) for c in checks):
-            checks.append(dict(organizationId=organization, action=action(app), resource=route(organization, app),
+        # The application's own route: the one its other routes are nested beneath.
+        entry = min((route for route in applications[app] if not route["optional"]), key=lambda route: len(route["prefix"]))
+        sharing.append(dict(route=entry["resource"], action=entry["action"], resourceType=SHARED[app], groupIds=[group]))
+        if not any(c["organizationId"] == organization and c["action"] == entry["action"] for c in checks):
+            checks.append(dict(organizationId=organization, action=entry["action"], resource=entry["resource"],
                                groupIds=[group]))
     secure(path, sharing)
     secure(root / "authorization" / "group-admission.json", checks)
@@ -653,7 +713,7 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
 
 
 COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, broker=broker, policy=policy,
-                directory=directory, inputs=inputs, approvals=approvals,
+                administration=administration, directory=directory, inputs=inputs, approvals=approvals,
                 **{"mail-servers": mail_servers, "files-external-storage": files_external_storage,
                    "contacts-migration": contacts_migration,
                    "audit-writers": audit_writers, "authorization-controller": authorization_controller,

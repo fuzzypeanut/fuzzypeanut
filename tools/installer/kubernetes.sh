@@ -689,7 +689,7 @@ load_database() {
 }
 query_registry() {
     ns exec statefulset/postgres -- sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
-        exec psql -X -v ON_ERROR_STOP=1 -U postgres -d fp_registry -Atc "$1"' sh "$1" </dev/null
+        exec psql -X -v ON_ERROR_STOP=1 -U postgres -d "$2" -Atc "$1"' sh "$1" "${2:-fp_registry}" </dev/null
 }
 # The helper, and with it the snapshot, stays from the first archive to the second (start_controllers removes it).
 archive_objects() {
