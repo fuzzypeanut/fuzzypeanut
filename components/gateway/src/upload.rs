@@ -749,22 +749,28 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_member_has_a_limited_number_of_whole_answers() {
         use tower::ServiceExt;
-        let (_, app) = members(2).await;
-        for seed in 0..2 { app.places.note(&handle(seed), Some(Uuid::new_v4())); }
+        let (_, app) = members(4).await;
+        // Three browsers of one member, and another member.
+        let member = Uuid::new_v4();
+        for seed in 0..3 { app.places.note(&handle(seed), Some(member)); }
+        app.places.note(&handle(3), Some(Uuid::new_v4()));
         let router = Router::new().route("/api/v1/admin/list", axum::routing::get(async || vec![7; 100_000]))
             .route("/api/v1/admin/small", axum::routing::get(async || "small"))
             .route_layer(axum::middleware::from_fn_with_state(app.clone(), held::bounded));
         let get = async |seed: u8, path: &str| router.clone().oneshot(Request::builder().uri(path)
             .header("cookie", format!("__Host-fp_session={}", handle(seed))).body(Body::empty()).unwrap()).await.unwrap();
         let mut open = Vec::new();
-        for _ in 0..held::HELD.account {
-            open.push(get(0, "/api/v1/admin/small").await);
-            open.push(get(0, "/api/v1/admin/list").await);
+        for browser in 0..2 {
+            for _ in 0..held::HELD.device {
+                open.push(get(browser, "/api/v1/admin/small").await);
+                open.push(get(browser, "/api/v1/admin/list").await);
+            }
+            assert_eq!(get(browser, "/api/v1/admin/list").await.status(), UNAVAILABLE);
         }
         assert!(open.iter().all(|response| response.status() == StatusCode::OK));
         assert_eq!(app.held.all.available_permits(), held::HELD.all - held::HELD.account);
-        assert_eq!(get(0, "/api/v1/admin/list").await.status(), UNAVAILABLE);
-        let other = get(1, "/api/v1/admin/list").await;
+        assert_eq!(get(2, "/api/v1/admin/list").await.status(), UNAVAILABLE);
+        let other = get(3, "/api/v1/admin/list").await;
         assert_eq!(to_bytes(other.into_body(), 100_000).await.unwrap(), vec![7; 100_000]);
         open.clear();
         tokio::time::sleep(TICK).await;
@@ -860,7 +866,10 @@ pub(crate) mod tests {
         tokio::time::sleep(IDLE_LIMIT - Duration::from_secs(1)).await;
         assert_eq!((received.load(Ordering::Acquire), slots.available_permits(), gone.load(Ordering::Acquire)), (1000, 0, false));
         tokio::time::sleep(Duration::from_secs(3)).await;
-        assert_eq!((slots.available_permits(), gone.load(Ordering::Acquire)), (1, true));
+        // The answer is gone. Its slot stays for what the connection has queued, but not for longer than the same time again.
+        assert_eq!((slots.available_permits(), gone.load(Ordering::Acquire)), (0, true));
+        tokio::time::sleep(IDLE_LIMIT).await;
+        assert_eq!(slots.available_permits(), 1);
         assert!(!reading.is_finished());
     }
 

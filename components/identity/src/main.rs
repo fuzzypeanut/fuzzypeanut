@@ -1,4 +1,5 @@
 mod audit;
+mod connections;
 mod membership;
 mod appearance;
 mod devices;
@@ -584,7 +585,7 @@ async fn main() -> Result<()> {
                 .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: capacity::Capacity::new(64, 56, 256),
                     enrollment_provider: env::var("FP_ENROLLMENT_PROVIDER_ID").ok().filter(|id| identifier(id)) }));
             let addr: SocketAddr = env::var("FP_IDENTITY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+            connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-identity [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|operator ACTOR COMMAND]"),
     }

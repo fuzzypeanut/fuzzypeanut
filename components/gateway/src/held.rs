@@ -8,8 +8,9 @@ use std::path::Path;
 const SMALL: u64 = 4 * 1024;
 /// Requests to the platform itself with their answers for one member, such as lists and settings. Most answers are below
 /// 300 KiB, and none is above 4 MiB. A browser has one connection for all its pages, with at most 16 requests at once.
-/// Exports have limits of their own.
-pub(crate) const HELD: Limits = Limits { all: 96, organization: 96, account: 16, device: 0 };
+/// On a slow line it keeps them for a while, so another browser of the same member has as many. Exports have limits of
+/// their own.
+pub(crate) const HELD: Limits = Limits { all: 96, organization: 96, account: 32, device: 16 };
 /// How long a client can take for such an answer in all.
 const TIME: Duration = Duration::from_secs(120);
 /// All files of the Shell, and one module, are not larger than this.
@@ -26,11 +27,12 @@ pub(crate) async fn bounded(State(app): State<Arc<App>>, request: Request, next:
     let member = path.starts_with("/api/") && !path.starts_with("/api/v1/auth/");
     let secret = member.then(|| places::secret(request.headers())).flatten();
     let refusal = (request.version() < axum::http::Version::HTTP_2).then(|| request.extensions().get().cloned()).flatten();
+    let browser = secret.as_deref().map(places::id);
     let account = || secret.as_deref().and_then(|secret| app.places.account(secret));
     let refused = || (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store")]).into_response();
     let mut held = Vec::new();
     if let Some(account) = account() {
-        let Ok(slots) = app.held.wait(None, account, "").await else { return refused() };
+        let Ok(slots) = app.held.wait(browser, account, "").await else { return refused() };
         held = slots;
     }
     let (mut parts, body) = next.run(request).await.into_parts();
@@ -40,7 +42,7 @@ pub(crate) async fn bounded(State(app): State<Arc<App>>, request: Request, next:
         held.clear();
     } else if member && held.is_empty() {
         // The first request of a session is what makes its account known.
-        let Ok(slots) = app.held.wait(None, account().unwrap_or_default(), "").await else { return refused() };
+        let Ok(slots) = app.held.wait(browser, account().unwrap_or_default(), "").await else { return refused() };
         held = slots;
     }
     let Ok(data) = to_bytes(body, usize::MAX).await else { return refused() };

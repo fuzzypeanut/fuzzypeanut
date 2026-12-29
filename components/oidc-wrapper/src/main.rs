@@ -1,3 +1,4 @@
+mod connections;
 mod provider;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -507,7 +508,7 @@ async fn main() -> Result<()> {
                 .with_state(Arc::new(app));
             let addr: SocketAddr = env::var("FP_OIDC_LISTEN").unwrap_or_else(|_|"0.0.0.0:8443".into()).parse()?;
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt","/run/fp/tls.key").await?;
-            axum_server::bind_rustls(addr,tls).serve(router.into_make_service()).await?;
+            connections::bind(addr, tls).serve(router.into_make_service()).await?;
         }
         _ => bail!("usage: fp-oidc-wrapper [serve|migrate|validate-config|prune-expired]"),
     }

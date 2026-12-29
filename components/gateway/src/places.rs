@@ -36,6 +36,9 @@ fn key(secret: &str) -> Digest {
     digest(&SHA256, secret.as_bytes()).as_ref().try_into().expect("SHA-256 has 32 bytes")
 }
 
+/// SECRET as a name for its limits.
+pub(crate) fn id(secret: &str) -> Uuid { Uuid::from_slice(&key(secret)[..16]).expect("a UUID has 16 bytes") }
+
 /// What a request identifies its member with: a session, or a device's ID and password.
 pub(crate) fn secret(headers: &HeaderMap) -> Option<String> {
     session(headers).or_else(|| carddav::reader(headers).map(|(id, password)| device(id, &password)))
