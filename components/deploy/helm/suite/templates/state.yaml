@@ -40,10 +40,11 @@ spec:
             periodSeconds: 5
           resources:
             requests: {cpu: 20m, memory: 64Mi}
-            # One PostgreSQL serves every service and application database, as on Compose (1536 MiB there too).
-            # Six members editing in each of three Office applications need about 860 MiB. Below that the kernel kills
-            # PostgreSQL, and every service is away until it has recovered.
-            limits: {memory: 1536Mi}
+            # One PostgreSQL serves every service and application database, as on Compose (2560 MiB there too).
+            # Six members editing in each of three Office applications need about 860 MiB, and storing the largest accepted
+            # workbook up to 962 MiB in one statement. Below that the kernel kills PostgreSQL, and every service is away
+            # until it has recovered.
+            limits: {memory: 2560Mi}
           {{- include "fp.containerSecurity" . | nindent 10 }}
           volumeMounts:
             {{- include "fp.mounts" . | nindent 12 }}
