@@ -86,7 +86,7 @@ All three wait for official publication under 0040, which needs the owner. Indep
 | Step | PRD | Needs first |
 | --- | --- | --- |
 | 1 | [0066](Todo/0066-settings-levels.md) Server, organization and personal settings | Nothing |
-| 2 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders | 0066 |
+| 2 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders (done) | 0066 |
 
 All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. The former internal copies are removed (0052 R-7). Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
