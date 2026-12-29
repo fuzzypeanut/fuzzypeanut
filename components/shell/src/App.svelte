@@ -533,7 +533,7 @@
     if (!session || !selected || administration) return
     const question = new Confirmation({
       ask: signal => discovery.applications(selected, signal, [...loaded.keys()].reverse()),
-      judge: answer => judgeCatalog(answer, loaded), interval: refreshInterval, putAway: outOfSight,
+      judge: answer => judgeCatalog(answer, loaded), pause: answer => answer.retryAfter, interval: refreshInterval, putAway: outOfSight,
       yes: answer => {
         catalog = answer.applications
         actionCatalog = catalogActions(answer)

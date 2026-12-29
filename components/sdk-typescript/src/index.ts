@@ -82,7 +82,7 @@ export interface ApplicationSummary { pluginId: string; label: string; entryDige
 export interface ContextualAction { id: string; host: string; point: string; pointVersion: string; provider: string; label: string; order: number; handler: string; context: string[] }
 /** Field constraints of a served point, from its signed version 1 contract. */
 export interface PointFields { fields: Record<string, {maxLength: number; format?: 'uuid' | 'email'}> }
-export interface ApplicationCatalog { applications: ApplicationSummary[]; actions?: ContextualAction[]; points?: Record<string, PointFields>; unchecked?: string[] }
+export interface ApplicationCatalog { applications: ApplicationSummary[]; actions?: ContextualAction[]; points?: Record<string, PointFields>; unchecked?: string[]; retryAfter?: number }
 
 export const discovery = {
   organizations: (signal?: AbortSignal) => shell.listOrganizations({signal}),

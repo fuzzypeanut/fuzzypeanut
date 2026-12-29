@@ -177,6 +177,8 @@ exist.
 When the gateway or Identity has no free place for the catalog or for the list of
 organizations, the `503` carries `Retry-After: 1`. The Shell then waits that long
 and has only one question open. A `503` for another reason has no such header.
+A catalog that lacks an open application for this reason says `retryAfter: 1` next to
+`unchecked`.
 
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for

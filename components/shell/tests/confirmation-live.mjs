@@ -11,6 +11,7 @@ const application = `
 export async function mount(host) {
   host.innerHTML = '<h1>Private notes</h1><label>Note <input id="note"></label>' +
     '<p id="inline">Inline text</p><div id="shadow"></div>' +
+    '<iframe id="letter" title="Letter" srcdoc="&lt;input id=inside&gt;"></iframe>' +
     '<dialog id="edit"><label>Name <input id="name"></label></dialog><button id="open">Edit</button>'
   host.querySelector('#shadow').attachShadow({mode: 'open'}).innerHTML = '<p>Shadow text</p><div id="reader" tabindex="0">Shadow letter</div>'
   for (const element of [host.querySelector('#inline'), host.querySelector('#shadow').shadowRoot.querySelector('p')])
@@ -21,7 +22,11 @@ export async function mount(host) {
   const key = event => window.keys.push(event.key)
   document.addEventListener('keydown', key)
   host.querySelector('#open').onclick = () => host.querySelector('#edit').showModal()
-  return {async unmount() { document.removeEventListener('keydown', key); portal.remove() }}
+  return {async unmount() {
+    document.removeEventListener('keydown', key)
+    if (window.slowClose) await new Promise(resolve => setTimeout(resolve, 600))
+    portal.remove()
+  }}
 }`
 const engine = process.env.FP_TEST_ENGINE ?? 'chromium'
 const browser = await playwright[engine].launch()
@@ -117,13 +122,19 @@ try {
     Object.assign(server, {applications: [{pluginId: plugin, label: 'Fixture', entryDigest: digest}], unchecked: undefined})
     await page.waitForTimeout(4000)
     await kept(page, server)
+    await page.evaluate(() => { window.slowClose = true; document.title = 'Secret plan' })
     server.applications = []
+    await page.locator('html[data-fp-away]').waitFor({state: 'attached'})
+    assert.deepEqual(await page.evaluate(() => [document.title, document.querySelector('.fp-away').innerText,
+      ...[document.getElementById('portal'), document.querySelector('nav')].map(element => element.checkVisibility({visibilityProperty: true}))]),
+      ['FuzzyPeanut', '', false, false], 'nothing of the page is in sight while the application closes')
+    assert.equal(server.loads, 1)
     const gone = await reloaded(page, server)
     assert.ok(gone < 2700, `gone after ${gone} ms`)
     await page.context().close()
     console.log('PASS a short failure or an unfinished check changes nothing, and a withdrawal acts with the next answer')
   }
-  for (const where of ['note', 'name', 'reader', 'late']) {
+  for (const where of ['note', 'name', 'reader', 'late', 'letter']) {
     const {page, server} = await open()
     await page.evaluate(() => {
       document.title = 'Secret plan'
@@ -132,7 +143,13 @@ try {
         .observe(document.documentElement, {attributes: true, attributeFilter: ['data-fp-away']})
     })
     if (where === 'name') { await page.locator('#open').click(); await page.locator('#name').fill('typed name') }
-    if (where === 'reader') await page.locator('#reader').focus()
+    const inside = page.frameLocator('#letter').locator('#inside')
+    if (where === 'letter') {
+      await inside.click()
+      await inside.press('a')
+      assert.equal(await inside.inputValue(), 'a')
+    }
+    else if (where === 'reader') await page.locator('#reader').focus()
     else await page.locator(where === 'name' ? '#name' : '#note').evaluate(input => { input.focus(); input.setSelectionRange(2, 5) })
     // The two answers differ, as in life. The page is hidden once all the same.
     server.answer = {[catalogPath]: after(1500), [membershipPath]: after(1100)}
@@ -147,7 +164,7 @@ try {
       const read = nodes.filter(node => !node.ignored).map(node => `${node.role?.value}: ${node.name?.value}`)
       assert.ok(read.some(line => line.includes('Checking your access after a pause')), read.join('\n'))
       assert.ok(read.some(line => line.startsWith('status:')), read.join('\n'))
-      assert.doesNotMatch(read.join('\n'), /Private|Inline text|Shadow|Outside|Fixture|Name|Secret/)
+      assert.doesNotMatch(read.join('\n'), /Private|Inline text|Shadow|Outside|Fixture|Name|Secret|Letter/)
     }
     assert.equal(await page.evaluate(() => !!document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('.fp-away') &&
       document.activeElement.matches('.fp-away:modal')), true, 'the message is on top and has the focus')
@@ -166,7 +183,16 @@ try {
       const element = document.activeElement.shadowRoot?.activeElement ?? document.activeElement
       return [element.id, element.selectionStart, element.selectionEnd]
     })
-    if (where === 'reader') assert.equal(focus[0], 'reader')
+    if (where === 'letter') {
+      assert.equal(focus[0], 'letter')
+      assert.deepEqual(await inside.evaluate(input => [document.activeElement === input, document.hasFocus()]), [true, true],
+        'the field in the frame has the focus again')
+      // Playwright does not send the keys of the page into a frame in Firefox.
+      if (engine === 'chromium') {
+        await page.keyboard.type('b')
+        assert.equal(await inside.inputValue(), 'ab')
+      }
+    } else if (where === 'reader') assert.equal(focus[0], 'reader')
     else if (where === 'late') assert.equal(focus[0], 'name', 'the dialog that was opened meanwhile has the focus')
     else assert.deepEqual(focus, [where, 2, 5])
     if (where === 'name') assert.equal(await page.locator('#edit').evaluate(dialog => dialog.matches(':modal')), true)

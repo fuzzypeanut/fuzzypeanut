@@ -5,10 +5,10 @@ import {ApiError} from '../../sdk-typescript/src/transport.ts'
 
 // A false clock. Timers run only when a test lets time pass, so the seconds below are exact.
 const real = {setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout}
-let now, timers, running
+let now, timers, running, random
 const settle = () => new Promise(resolve => setImmediate(resolve))
 beforeEach(() => {
-  now = 0
+  now = random = 0
   timers = new Map()
   let id = 0
   globalThis.setTimeout = (run, wait) => { timers.set(++id, {run, at: now + wait}); return id }
@@ -37,7 +37,7 @@ function start(...answers) {
   const events = [], asked = []
   let open = 0, most = 0
   const question = new Confirmation({
-    now: () => now, interval: () => 2000,
+    now: () => now, interval: () => 2000, random: () => random, pause: value => value.pause,
     ask: signal => new Promise((resolve, reject) => {
       const [after, answer] = answers.shift() ?? []
       asked.push(now)
@@ -47,7 +47,7 @@ function start(...answers) {
       signal.addEventListener('abort', () => end(() => reject(signal.reason)))
       if (after !== undefined) setTimeout(() => end(() => answer instanceof Error ? reject(answer) : resolve(answer)), after)
     }),
-    judge: value => value,
+    judge: value => value.pause ? 'unknown' : value,
     yes: () => events.push(['yes', now]),
     lost: failure => { events.push(['lost', now, failure]); question.stop() },
     putAway: () => { events.push(['away', now]); return () => events.push(['back', now]) }
@@ -166,6 +166,18 @@ test('a full server is not asked before the time it named', async () => {
   assert.equal(page.lost(), undefined)
 })
 
+test('full servers are not asked by all pages at the same moment, and a catalog can say it too', async () => {
+  random = 0.5
+  const page = start([100, 'yes'], [100, full(1)])
+  await pass(4400)
+  assert.deepEqual(page.asked, [0, 2000, 3350])
+  page.question.stop()
+  now = 0
+  const catalog = start([100, 'yes'], [100, {pause: 1}])
+  await pass(4400)
+  assert.deepEqual(catalog.asked, [0, 2000, 3350], 'one at a time')
+})
+
 test('a yes that is still on its way does not shorten the pause of a full server', async () => {
   const page = start([100, 'yes'], [1500, 'yes'], [100, full(3)], [100, 'yes'])
   await pass(6500)
@@ -198,6 +210,28 @@ test('after a sleep the page is out of sight before it asks, and comes back with
   assert.equal(page.asked.length, 2)
   await pass(100)
   assert.deepEqual(page.names(), ['yes', 'away', 'yes', 'back'])
+})
+
+test('putting the page away can call the question again, as Chromium does when the focus leaves a frame', async () => {
+  const events = []
+  let asked = 0
+  const question = new Confirmation({
+    now: () => now, interval: () => 2000, judge: value => value, yes: () => {}, lost: () => events.push('lost'),
+    ask: () => { asked++; return new Promise(resolve => setTimeout(() => resolve('yes'), 100)) },
+    putAway: () => { events.push('away'); question.run(); return () => events.push('back') }
+  })
+  question.run()
+  await pass(200)
+  await sleep(3_600_000)
+  question.run()
+  await pass(200)
+  assert.deepEqual(events, ['away', 'back'])
+  assert.equal(asked, 2)
+  await sleep(3_600_000)
+  question.sleep()
+  await pass(200)
+  assert.deepEqual(events, ['away', 'back', 'away', 'back'])
+  question.stop()
 })
 
 test('after a sleep a refusal loses the page without showing it again', async () => {

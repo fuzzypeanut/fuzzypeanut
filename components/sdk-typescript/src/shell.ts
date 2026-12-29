@@ -1217,6 +1217,7 @@ export type ListApplicationsResponse = {
     }>
   }>
   unchecked?: string[]
+  retryAfter?: number
 }
 
 export const OPERATIONS = [

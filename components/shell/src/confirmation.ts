@@ -48,7 +48,10 @@ export interface Rules<T> {
   lost: (failure: unknown) => void
   /** Takes the page out of sight, and returns what brings it back. Used only after a sleep. */
   putAway: () => () => void
+  /** The seconds that an answer other than yes asks to wait, when a server was full. */
+  pause?: (value: T) => number | undefined
   now?: () => number
+  random?: () => number
 }
 
 interface Question { start: number; end: AbortController }
@@ -117,8 +120,13 @@ export class Confirmation<T> {
   /** Nobody asked in time. Out of sight first, then ask: what was open may have been withdrawn long ago. */
   #hide(now: number): void {
     this.#drop()
-    this.#away = {since: now, back: this.#rules.putAway()}
     this.#next = now
+    // Before the page is put away: that moves the focus, and the browser can call `run` in the middle of it.
+    const away = {since: now, back: () => {}}
+    this.#away = away
+    const back = this.#rules.putAway()
+    if (this.#away === away) away.back = back
+    else back()
   }
 
   stop(): void {
@@ -170,10 +178,12 @@ export class Confirmation<T> {
       this.#return()
     } else {
       this.#open = this.#open.filter(other => other !== question)
-      const pause = 'failure' in result && result.failure instanceof ApiError ? result.failure.retryAfter : undefined
+      const pause = 'value' in result ? this.#rules.pause?.(result.value)
+        : result.failure instanceof ApiError ? result.failure.retryAfter : undefined
       if (pause !== undefined) {
         this.#full = true
-        this.#hold = now + pause * 1000
+        // Not all pages at the same moment.
+        this.#hold = now + (pause + (this.#rules.random ?? Math.random)() / 2) * 1000
       }
       this.#next = Math.max(this.#next, this.#hold, now + askAgainAfter)
     }

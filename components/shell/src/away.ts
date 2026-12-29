@@ -25,7 +25,7 @@ if (typeof window !== 'undefined') {
   dialog = document.createElement('dialog')
   dialog.className = 'fp-away'
   dialog.tabIndex = -1
-  dialog.setAttribute('aria-label', neutral)
+  dialog.setAttribute('aria-label', 'Checking access')
   dialog.append(status)
   dialog.addEventListener('cancel', event => event.preventDefault())
   dialog.addEventListener('close', () => { if (holders && !dialog.open) raise() })
@@ -39,9 +39,9 @@ function raise(): void {
   dialog.focus({preventScroll: true})
 }
 
-/** The element with the focus, also inside of open shadow roots. */
-function focused(): Element | null {
-  let element = document.activeElement
+/** The element of ROOT with the focus, also inside of open shadow roots. */
+function focused(root: Document = document): Element | null {
+  let element = root.activeElement
   while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
   return element
 }
@@ -65,8 +65,15 @@ function focusDialog(open: HTMLElement): boolean {
   return focus(open)
 }
 
+/** The document in a frame of this origin. Of any other frame only the frame itself can get the focus back. */
+function inner(frame: Element | null): Document | null {
+  try { return frame instanceof HTMLIFrameElement ? frame.contentDocument : null } catch { return null }
+}
+
 function hide(): () => void {
   const active = focused()
+  const content = inner(active)
+  const within = content && focused(content)
   const selection = window.getSelection()
   const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined
   const scroll = [window.scrollX, window.scrollY] as const
@@ -99,6 +106,8 @@ function hide(): () => void {
     status.textContent = ''
     window.scrollTo(...scroll)
     if (focus(active)) {
+      // Elements of a frame belong to the frame's own window, so they are no HTMLElement of this one.
+      if (within && within !== content?.body) (within as HTMLElement).focus?.({preventScroll: true})
       if (range?.startContainer.isConnected && active instanceof HTMLElement && active.isContentEditable) {
         selection?.removeAllRanges()
         selection?.addRange(range)
@@ -124,12 +133,12 @@ export function putAway(): () => void {
 }
 
 /**
- * The page is lost and will be reloaded. If it is out of sight, it stays so, without the promise that the work is still
- * here. The limit is for a browser that does not reload.
+ * The page is lost and will be reloaded. Until then nothing of it is in sight, also not what an application put outside of
+ * its own place, and no text says that the work is still here. The limit is for a browser that does not reload.
  */
 export function stayAway(limit = 5000): void {
-  if (!holders) return
-  setTimeout(putAway(), limit)
+  const back = putAway()
   title = neutral
   status.hidden = true
+  setTimeout(() => { status.hidden = false; back() }, limit)
 }

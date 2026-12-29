@@ -2910,6 +2910,12 @@ paths:
                     minItems: 1
                     maxItems: 16
                     items: {type: string}
+                  retryAfter:
+                    description: >-
+                      Only with `unchecked`, when a server had no free place for a check. Wait this many seconds before the
+                      next request, and send one at a time.
+                    type: integer
+                    minimum: 1
         '400': {description: Invalid organization or list of open applications}
         '401': {description: Authentication required}
         '503': {description: Catalog authority unavailable. With Retry-After when a server had no free place}

@@ -400,7 +400,7 @@ async fn authorized_actions(app: Arc<App>, handle: &str, organization: &str, vis
 /// The outcome of one catalog route check. Only a completed allow is visible. A denial excludes the
 /// route; a timeout or any other failure makes its application unavailable, never visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RouteCheck { Visible, Denied, Unavailable }
+enum RouteCheck { Visible, Denied, Unavailable, Busy }
 
 impl RouteCheck {
     /// `None` is a check that did not finish within its timeout.
@@ -408,6 +408,7 @@ impl RouteCheck {
         match checked {
             Some(Ok(())) => Self::Visible,
             Some(Err(DENIED)) => Self::Denied,
+            Some(Err(super::BUSY)) => Self::Busy,
             _ => Self::Unavailable,
         }
     }
@@ -420,14 +421,15 @@ impl RouteCheck {
 fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Option<&str>)
     -> Result<(Applications, std::collections::BTreeSet<String>)>
 {
+    let busy = checked.iter().any(|(_, check)| *check == RouteCheck::Busy);
     let degraded: std::collections::BTreeSet<String> = checked.iter()
-        .filter(|(_, check)| *check == RouteCheck::Unavailable)
+        .filter(|(_, check)| matches!(check, RouteCheck::Unavailable | RouteCheck::Busy))
         .map(|(route, _)| route.plugin_id.clone()).collect();
     let visible_applications: Applications = checked.into_iter()
         .filter(|(route, check)| *check == RouteCheck::Visible && !degraded.contains(&route.plugin_id))
         .map(|(route, _)| (route.plugin_id.clone(), route)).collect();
     if !degraded.is_empty() && (only_plugin.is_some() || visible_applications.is_empty()) {
-        return Err(UNAVAILABLE);
+        return Err(if busy { super::BUSY } else { UNAVAILABLE });
     }
     Ok((visible_applications, degraded))
 }
@@ -491,6 +493,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
         }
     }));
     let checked: Vec<(CandidateRoute, RouteCheck)> = checks.buffered(8).collect().await;
+    let busy = checked.iter().any(|(_, check)| *check == RouteCheck::Busy);
     let (visible, degraded) = assemble_catalog(checked, only_plugin)?;
     if !degraded.is_empty() {
         // One unavailable application is left out instead of hiding every other one (architecture gap D-4).
@@ -498,7 +501,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
             degraded.iter().cloned().collect::<Vec<_>>().join(", "));
     }
     if only_plugin.is_some() {
-        return Ok(Catalog { visible, unfinished: degraded, optional: OptionalCapabilities::new(), actions: Vec::new(),
+        return Ok(Catalog { visible, unfinished: degraded, busy, optional: OptionalCapabilities::new(), actions: Vec::new(),
             points: serde_json::Map::new() });
     }
     let claims = serde_json::from_value::<Vec<OptionalRoute>>(catalog["optional"].clone()).unwrap_or_default();
@@ -512,13 +515,15 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                 authorized_optional(app.clone(), handle, organization, &visible, claims)).await.unwrap_or_default()
         },
         authorized_actions(app.clone(), handle, organization, &visible, offers));
-    Ok(Catalog { visible, unfinished: degraded, optional, actions, points })
+    Ok(Catalog { visible, unfinished: degraded, busy, optional, actions, points })
 }
 
 struct Catalog {
     visible: Applications,
     /// Applications that are left out because a check of theirs did not finish.
     unfinished: std::collections::BTreeSet<String>,
+    /// Whether one of these checks found no free place at Identity.
+    busy: bool,
     optional: OptionalCapabilities,
     actions: Vec<ActionOffer>,
     points: serde_json::Map<String, serde_json::Value>,
@@ -550,7 +555,7 @@ async fn current_applications(app: Arc<App>, request: Request) -> Result<Respons
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let open = crate::opened::named(request.headers())?;
-    let Catalog { visible: applications, unfinished, mut optional, actions, points } =
+    let Catalog { visible: applications, unfinished, busy, mut optional, actions, points } =
         authorized_catalog(app.clone(), &handle, organization, None).await?;
     let unchecked = app.opened.unchecked(&handle, organization, open, |plugin| applications.contains_key(plugin), &unfinished);
     let available = std::env::var_os("FP_FRONTEND_BLOBS").is_some();
@@ -572,7 +577,11 @@ async fn current_applications(app: Arc<App>, request: Request) -> Result<Respons
         item
     }).collect();
     let mut reply = json!({"applications":summary,"actions":actions,"points":points});
-    if !unchecked.is_empty() { reply["unchecked"] = json!(unchecked); }
+    if !unchecked.is_empty() {
+        reply["unchecked"] = json!(unchecked);
+        // As the header of a refused catalog (`busy` in main.rs).
+        if busy { reply["retryAfter"] = json!(1); }
+    }
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(reply)).into_response())
 }
 
@@ -2284,6 +2293,7 @@ mod catalog_tests {
         assert_eq!(RouteCheck::of(Some(Err(UNAVAILABLE))), RouteCheck::Unavailable);
         assert_eq!(RouteCheck::of(Some(Err(INVALID))), RouteCheck::Unavailable);
         assert_eq!(RouteCheck::of(None), RouteCheck::Unavailable);
+        assert_eq!(RouteCheck::of(Some(Err(crate::BUSY))), RouteCheck::Busy);
     }
 
     #[test]
@@ -2340,6 +2350,10 @@ mod catalog_tests {
 
     #[test]
     fn a_requested_application_that_cannot_be_checked_is_unavailable() {
+        assert_eq!(assemble_catalog(vec![(route("mail", false), RouteCheck::Busy)], None).err(), Some(crate::BUSY));
+        let (visible, degraded) = assemble_catalog(vec![(route("mail", false), RouteCheck::Busy),
+            (route("calendar", false), RouteCheck::Visible)], None).unwrap();
+        assert_eq!((plugins(&visible), degraded.contains("mail")), (vec!["calendar"], true));
         assert_eq!(assemble_catalog(vec![(route("mail", false), RouteCheck::Unavailable)], Some("mail")).err(),
             Some(UNAVAILABLE));
         let (visible, _) = assemble_catalog(vec![(route("mail", false), RouteCheck::Visible)], Some("mail")).unwrap();
