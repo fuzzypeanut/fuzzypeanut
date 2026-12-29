@@ -37,6 +37,11 @@ served_certificates() {
     if [[ ${FP_TARGET:-compose} == helm ]]; then
         local space protocol
         for space in fuzzypeanut-system fp-workloads; do
+            # A Pod that is still ending would show its earlier certificate.
+            for _ in $(seq 1 90); do
+                kubectl -n "$space" get pods -o json | jq -e 'any(.items[]; .metadata.deletionTimestamp)' >/dev/null || break
+                sleep 1
+            done
             while read -r name port <&3; do
                 : >"$work/tunnel"
                 kubectl -n "$space" port-forward --address 127.0.0.1 "service/$name" ":$port" >"$work/tunnel" 2>&1 </dev/null &
@@ -47,7 +52,8 @@ served_certificates() {
                 [[ "$port" != 5432 ]] || protocol=postgres
                 served_certificate "$name" 127.0.0.1 "$address" "$protocol" "$1" ||
                     { echo "$name serves no certificate" >&2; cat "$work/tunnel" >&2; exit 1; }
-                kill "$tunnel"
+                # It can end by itself when the server closes the connection.
+                kill "$tunnel" 2>/dev/null || true
                 wait "$tunnel" 2>/dev/null || true
             done 3< <(kubectl -n "$space" get services -o json | jq -r '.items[] | "\(.metadata.name) \(.spec.ports[0].port)"')
         done

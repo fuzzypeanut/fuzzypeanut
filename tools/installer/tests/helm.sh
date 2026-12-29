@@ -245,6 +245,7 @@ $FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut
     home=$FP_HOME
     auth_services=()
     check_shells() { :; }
+    architecture() { docker version --format '{{.Server.Arch}}'; }
     source tools/installer/kubernetes.sh
     fp_source=local
     FP_SECRETS_DIR=$FP_HOME/runtime
