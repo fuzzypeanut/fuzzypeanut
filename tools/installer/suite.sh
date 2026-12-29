@@ -5,6 +5,7 @@
 #            | restore DIRECTORY --replace-data [--ignore-revocations]
 #            | renew-enrollment | recover-administrator | reissue-certificates [--if-due] | mail-servers FILE
 #            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
+#            | outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off]
 #            | grant-administration APPLICATION
 #            | update [--approve-input PLUGIN:egress|secret:NAME ...]
 #            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
@@ -25,7 +26,8 @@
 #   FP_APP_HOST / FP_ADMIN_HOST   browser host names      default fp-app.localhost / fp-admin.localhost
 #   FP_APP_PORT / FP_ADMIN_PORT   HTTPS ports             default 8443 / 8444
 #   FP_BIND          listen address                       default 127.0.0.1 (loopback only)
-#   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
+#   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail). Read at the first
+#                                 install only, like the next one; afterwards outside-access changes both
 #   FP_FILES_EXTERNAL_STORAGE=1   let Files reach the external storage an operator approves with files-external-storage
 #                                 (default: no outbound storage traffic; INSTALL.md, "External storage for Files")
 #   FP_CONTACTS_MIGRATION=1       let Contacts reach the import sources an operator approves with contacts-migration
@@ -99,8 +101,8 @@ requested_identity=${FP_IDENTITY:-}
 requested_migration=${FP_CONTACTS_MIGRATION:-}
 settings="$home/settings"
 if [[ -f "$settings" ]]; then
-    # Settings saved before this one existed mean off, whatever the environment says.
-    FP_CONTACTS_MIGRATION=0
+    # Settings saved before these existed mean off, whatever the environment says.
+    FP_CONTACTS_MIGRATION=0 FP_FILES_EXTERNAL_STORAGE=0
     # shellcheck disable=SC1090
     source "$settings"
 else
@@ -136,7 +138,7 @@ for value in "$FP_APP_PORT" "$FP_ADMIN_PORT"; do
     [[ "$value" =~ ^[0-9]{2,5}$ ]] || { echo "Invalid port: $value" >&2; exit 2; }
 done
 FP_FILES_EXTERNAL_STORAGE=${FP_FILES_EXTERNAL_STORAGE:-0}
-export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET FP_IDENTITY
+export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET FP_IDENTITY FP_POD_CIDR
 export FP_OIDC_ISSUER=${FP_OIDC_ISSUER:-} FP_OIDC_CLIENT_ID=${FP_OIDC_CLIENT_ID:-} FP_OIDC_EGRESS=${FP_OIDC_EGRESS:-} FP_OIDC_STEP_UP_ACR=${FP_OIDC_STEP_UP_ACR:-}
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 # What this installer installs: its release's version, or this checkout's revision.
@@ -201,25 +203,25 @@ configure() {
     docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
 }
-# Saves FP_CONTACTS_MIGRATION=VALUE in the installation's settings, replacing or adding that one line.
-save_contacts_migration() {
-    { sed '/^FP_CONTACTS_MIGRATION=/d' "$settings" && printf 'FP_CONTACTS_MIGRATION=%q\n' "$1"; } >"$settings.partial"
+# Saves NAME=VALUE in the installation's settings, replacing or adding that one line.
+save_setting() {
+    { sed "/^$1=/d" "$settings" && printf '%s=%q\n' "$1" "$2"; } >"$settings.partial"
     chmod --reference="$settings" "$settings.partial"
     mv "$settings.partial" "$settings"
-    FP_CONTACTS_MIGRATION=$1
+    printf -v "$1" '%s' "$2"
 }
-# Compose: the network of Contacts' contacts-migration egress profile, internal unless the operator allowed imports.
-# A network of the other kind is replaced. Contacts' container is removed with it, because the controller refuses a
-# kept container whose networks differ from the approved ones; reconciling creates it again.
-contacts_migration_network() {
-    local name="${project}_contacts-migration" internal=true host='' other options=()
-    if [[ "$FP_CONTACTS_MIGRATION" == 1 ]]; then internal=false; else options=(--internal); fi
+# egress_network APP NAME OPEN SUBNET: Compose: the network of an egress profile of APP, internal unless OPEN is 1. A
+# network of the other kind is replaced. APP's container is removed with it, because the controller refuses a kept
+# container whose networks differ from the approved ones; reconciling creates it again.
+egress_network() {
+    local app=$1 name="${project}_$2" open=$3 subnet=$4 internal=true host='' other options=()
+    if [[ "$open" == 1 ]]; then internal=false; else options=(--internal); fi
     [[ "$(docker network inspect "$name" --format '{{.Internal}}' 2>/dev/null)" != "$internal" ]] || return 0
-    [[ ! -f "$state/workload-contacts" ]] || host=$(sed -n 2p "$state/workload-contacts")
+    [[ ! -f "$state/workload-$app" ]] || host=$(sed -n 2p "$state/workload-$app")
     if docker network inspect "$name" >/dev/null 2>&1; then
         other=$(docker network inspect "$name" --format '{{range .Containers}}{{println .Name}}{{end}}' | grep -vx "$host" | grep . || true)
         [[ -z "$other" ]] || fail "Another container uses the network $name: $other. Stop it first."
-        stop_workload contacts
+        stop_workload "$app"
     fi
     # Also after an interruption between the two: the container may still name the earlier network.
     if [[ -n "$host" ]] && docker inspect "$host" --format '{{json .NetworkSettings.Networks}}' 2>/dev/null |
@@ -227,8 +229,20 @@ contacts_migration_network() {
         docker rm -f "$host" >/dev/null
     fi
     if docker network inspect "$name" >/dev/null 2>&1; then docker network rm "$name" >/dev/null; fi
-    [[ -z "${FP_CONTACTS_MIGRATION_SUBNET:-}" ]] || options+=(--subnet "$FP_CONTACTS_MIGRATION_SUBNET")
+    [[ -z "$subnet" ]] || options+=(--subnet "$subnet")
     docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "$name" >/dev/null
+}
+# These networks have no member until their applications run, so Compose would not create them. All are internal unless
+# the operator allowed the access at the first install, with contacts-migration-access or with outside-access.
+egress_networks() {
+    egress_network mail mail "$FP_MAIL_PUBLIC_HOSTS" "${FP_MAIL_SUBNET:-}"
+    egress_network calendar calendar "$(calendar_subscriptions_open)" "${FP_CALENDAR_SUBNET:-}"
+    egress_network files files-external "$FP_FILES_EXTERNAL_STORAGE" "${FP_FILES_EXTERNAL_SUBNET:-}"
+    egress_network contacts contacts-migration "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}"
+}
+# The calendar servers approved with outside-access, as [{origin, cidr, ports}]. Without any, Calendar's network is closed.
+calendar_subscriptions_open() {
+    if [[ -s "$state/calendar-subscriptions.json" && "$(cat "$state/calendar-subscriptions.json")" != '[]' ]]; then echo 1; else echo 0; fi
 }
 # Whether the installation Contacts runs has both import inputs approved, as the controller sees it.
 contacts_migration_approved() {
@@ -240,14 +254,38 @@ contacts_migration_approved() {
         .inputs.egress["contacts-migration"] == "contacts-migration" and
         .inputs.secrets["contacts-migration-oauth"] == "operator"' <<<"$handoff" >/dev/null
 }
-# Starts Contacts again with its current inputs and network.
-start_contacts() {
+# Starts APP again with its current inputs and network.
+start_application() {
     local fence host request
-    { read -r fence; read -r host; read -r request; } <"$state/workload-contacts"
+    { read -r fence; read -r host; read -r request; } <"$state/workload-$1"
     sync_inputs
     controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
-        fail 'Contacts did not restart. See suite.sh status.'
-    workload_ready "$host" || fail 'Contacts did not become ready. See suite.sh status.'
+        fail "${1^} did not restart. See suite.sh status."
+    workload_ready "$host" || fail "${1^} did not become ready. See suite.sh status."
+}
+# Gives the running installation the network access that the settings and approvals name now. APP is the application
+# concerned.
+apply_outside_access() {
+    if [[ "$fp_target" == kubernetes ]]; then
+        release true
+        # A new Pod, so that a connection opened before does not outlive the policy.
+        stop_workload "$1"
+    else
+        # The container goes first, also when only its inputs changed.
+        stop_workload "$1"
+        egress_networks
+        approve_inputs
+        refresh_controller
+        hold_repairs
+    fi
+}
+show_outside_access() {
+    on_off() { if [[ "$1" == 1 ]]; then echo on; else echo off; fi; }
+    printf '%-24s %s\n' mail-public-hosts "$(on_off "$FP_MAIL_PUBLIC_HOSTS")" \
+        files-external-storage "$(on_off "$FP_FILES_EXTERNAL_STORAGE")" \
+        calendar-subscriptions "$([[ "$(calendar_subscriptions_open)" == 0 ]] && echo off ||
+            jq -r '[.[] | "\(.origin) (\(.cidr | split("/")[0]))"] | join(", ")' "$state/calendar-subscriptions.json")"
+    echo "Contacts' import sources: $(on_off "$FP_CONTACTS_MIGRATION") (contacts-migration-access)"
 }
 certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
@@ -656,21 +694,7 @@ start_platform() {
             'mkdir -p /data/fuzzypeanut-files && chown 999:999 /data /data/fuzzypeanut-files && chmod 0700 /data'
         mark storage-volume
     fi
-    # The approved egress networks of Mail, Calendar and Files' external storage have no member until those workloads
-    # run, so Compose would not create them. All are internal; Mail's is not if the operator allowed public mail hosts at
-    # installation, nor is external storage's if the operator allowed it (FP_FILES_EXTERNAL_STORAGE=1).
-    local name options
-    for name in mail calendar files-external; do
-        docker network inspect "${project}_$name" >/dev/null 2>&1 && continue
-        options=(--internal)
-        [[ "$name" == mail && "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && options=()
-        [[ "$name" == mail && -n "${FP_MAIL_SUBNET:-}" ]] && options+=(--subnet "$FP_MAIL_SUBNET")
-        [[ "$name" == calendar && -n "${FP_CALENDAR_SUBNET:-}" ]] && options+=(--subnet "$FP_CALENDAR_SUBNET")
-        [[ "$name" == files-external && "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] && options=()
-        [[ "$name" == files-external && -n "${FP_FILES_EXTERNAL_SUBNET:-}" ]] && options+=(--subnet "$FP_FILES_EXTERNAL_SUBNET")
-        docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
-    done
-    contacts_migration_network
+    egress_networks
     # An installation made by an earlier release receives the Identity scopes this release grants.
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-trust
@@ -1700,6 +1724,12 @@ teardown() {
         docker rm -f "$container" >/dev/null
     done
     dc down --remove-orphans >/dev/null 2>&1 || true
+    # What comes next may be older, or an earlier release that takes an existing network as it is. start creates them.
+    local network
+    for network in mail calendar files-external contacts-migration; do
+        [[ "$(docker network inspect "${project}_$network" --format '{{.Internal}}' 2>/dev/null)" != false ]] ||
+            docker network rm "${project}_$network" >/dev/null 2>&1 || true
+    done
 }
 
 # Stop every writer: the controllers first, so that none restarts an application, then the applications, then the
@@ -1776,7 +1806,7 @@ restore() {
          ! tar tzf /installation.tar.gz verified-plan >/dev/null 2>&1 || rm -rf /home/verified-plan
          tar xzpf /installation.tar.gz --same-owner -C /home'
 
-    FP_CONTACTS_MIGRATION=0
+    FP_CONTACTS_MIGRATION=0 FP_FILES_EXTERNAL_STORAGE=0
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
@@ -2586,7 +2616,7 @@ case "${1:-}" in
     follow_workloads
     [[ -f "${2:-}" ]] || fail 'Usage: suite.sh files-external-storage FILE'
     [[ "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] ||
-        echo 'Warning: this installation was made without FP_FILES_EXTERNAL_STORAGE=1, so Files cannot reach external storage.' >&2
+        echo 'Files cannot reach it yet. To allow it, run: bash tools/installer/suite.sh outside-access files-external-storage on' >&2
     scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.files | tr -d '\r')
     docker run --rm -i --network none -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" \
@@ -2617,7 +2647,7 @@ case "${1:-}" in
         release true
     fi
     stop_workload contacts
-    start_contacts
+    start_application contacts
     echo 'Contacts restarted with the approved import sources.'
     [[ "$FP_CONTACTS_MIGRATION" == 1 ]] ||
         echo 'Contacts cannot reach them yet. To allow it, run: bash tools/installer/suite.sh contacts-migration-access on'
@@ -2630,23 +2660,60 @@ case "${1:-}" in
     [[ -f "$state/workload-contacts" ]] || fail 'Contacts is not installed. Run install first.'
     follow_workloads
     contacts_migration_approved || fail 'Contacts has no approved import inputs yet. Nothing was changed.'
-    save_contacts_migration "$([[ "$2" == on ]] && echo 1 || echo 0)"
-    if [[ "$fp_target" == kubernetes ]]; then
-        release true
-        # A new Pod, so that a connection opened before does not outlive the policy.
-        stop_workload contacts
-    else
-        contacts_migration_network
-        approve_inputs
-        refresh_controller
-        hold_repairs
-    fi
-    start_contacts
+    save_setting FP_CONTACTS_MIGRATION "$([[ "$2" == on ]] && echo 1 || echo 0)"
+    apply_outside_access contacts
+    start_application contacts
     if [[ "$2" == on ]]; then
         echo 'Contacts may reach the import sources approved with suite.sh contacts-migration FILE.'
     else
         echo 'Contacts can no longer reach any import source. The approved sources stay on file.'
     fi
+    ;;
+  outside-access)
+    # Show, allow or end the network access of Mail, Files and Calendar to servers outside this installation, and save
+    # the choice for every later start, update and release (INSTALL.md, "Access to servers outside"). Safe to repeat,
+    # also after an interruption.
+    [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    if (( $# == 1 )); then show_outside_access; exit 0; fi
+    usage='Usage: suite.sh outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off]'
+    (( $# == 3 )) || fail "$usage"
+    case $2 in
+      mail-public-hosts) app=mail setting=FP_MAIL_PUBLIC_HOSTS ;;
+      files-external-storage) app=files setting=FP_FILES_EXTERNAL_STORAGE ;;
+      calendar-subscriptions) app=calendar setting= ;;
+      *) fail "$usage" ;;
+    esac
+    [[ "$3" =~ ^(on|off)$ ]] || [[ -z "$setting" && -f "$3" ]] || fail "$usage"
+    [[ -n "$setting" || "$3" != on ]] || fail "$usage"
+    claim_installation
+    [[ ! -f "$home/update-in-progress" ]] || fail 'An update did not finish. Run update or rollback first. Nothing was changed.'
+    refuse_unfinished_restore
+    [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
+        fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG. Nothing was changed."
+    [[ -f "$state/workload-$app" ]] || fail "${app^} is not installed. Nothing was changed."
+    hold_repairs
+    installs=$(installed_workloads) || fail 'The platform did not answer. Nothing was changed.'
+    follow_workloads
+    scope=$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$app" </dev/null | tr -d '\r')
+    if [[ -z "$setting" ]]; then
+        if [[ "$3" == off ]]; then servers='{"destinations": []}'; else servers=$(cat "$3"); fi
+        docker run --rm -i --network none -e FP_TARGET -e FP_POD_CIDR -v "$FP_SECRETS_DIR:/owner" \
+            -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py \
+            calendar-subscriptions "$scope" "$(id -u)" <<<"$servers" >"$state/calendar-subscriptions.json.partial" ||
+            { rm -f "$state/calendar-subscriptions.json.partial"; exit 1; }
+        mv "$state/calendar-subscriptions.json.partial" "$state/calendar-subscriptions.json"
+    else
+        save_setting "$setting" "$([[ "$3" == on ]] && echo 1 || echo 0)"
+        [[ "$app" != mail ]] || configure mail-public-hosts "$scope" "$(id -u)"
+    fi
+    apply_outside_access "$app"
+    if grep -q " org.fuzzypeanut.$app\$" <<<"$installs"; then
+        start_application "$app"
+        echo "${app^} restarted. It may now reach:"
+    else
+        echo "${app^} is disabled, so nothing was started. Once it is enabled, it may reach:"
+    fi
+    show_outside_access | grep "^$2 "
     ;;
   grant-administration)
     # Give the first administrator an application's administrative permissions, as a new installation does (INSTALL.md,
@@ -2764,5 +2831,5 @@ If it expires, run recover-administrator again.
 EOF
     ;;
   remove) remove_installation "${2:-}" ;;
-  *) sed -n '2,10p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,11p' "$0" >&2; exit 2 ;;
 esac

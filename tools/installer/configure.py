@@ -33,6 +33,10 @@ interruption converges on the same state. Nothing here prints a secret.
                                 their credentials with the JSON on standard input
   contacts-migration SCOPE UID  replace the import sources and OAuth clients an operator approved for Contacts with the JSON
                                 on standard input; prints the pinned addresses the Helm chart admits
+  mail-public-hosts SCOPE UID   whether Mail may use public mail hosts, from FP_MAIL_PUBLIC_HOSTS
+  calendar-subscriptions SCOPE UID
+                                replace the calendar servers Calendar may subscribe to with the JSON on standard input;
+                                prints their origins, addresses and ports
   audit-writers                 Identity's, fp_auth's (when installed) and the Registry's Audit writer keys and Audit's trust in them,
                                 for installations created before those services wrote to Audit; keeps keys that exist
   provisioner                   the fp_provisioner password (operator/provisioner-password, for
@@ -394,7 +398,10 @@ def inputs(app, scope, uid):
             secure(target / "egress.files-external-storage.json", json.dumps({"destinations": []}), 0o440, uid)
     if not KUBERNETES:
         return
-    # Private mail servers an operator approved with mail-servers survive a rerun.
+    # Private mail servers an operator approved with mail-servers, and calendar servers approved with outside-access,
+    # survive a rerun.
+    if app == "calendar" and (target / "egress.calendar-subscriptions.json").exists():
+        return
     existing = target / "egress.mail-destinations.json"
     providers = json.loads(existing.read_text())["providers"] if existing.exists() else []
     profile, document = {
@@ -403,7 +410,7 @@ def inputs(app, scope, uid):
         "files": ("files-object-storage", dict(endpoint=dict(host=platform_host("storage"), port=7070),
                                                ca=(root / "development-ca.crt").read_text(), bucket="fuzzypeanut-files",
                                                prefix="files", memberQuotaBytes=10 * 1024 ** 3)),
-        # Calendar subscribes only to destinations the operator lists; none by default.
+        # Calendar subscribes only to destinations the operator lists with outside-access; none by default.
         "calendar": ("calendar-subscriptions", {"destinations": []}),
     }[app]
     secure(target / f"egress.{profile}.json", json.dumps(document), 0o440, uid)
@@ -546,14 +553,102 @@ def files_external_storage(scope, uid):
     print(f"Approved {len(destinations)} external storage destination(s).")
 
 
+def https_origin(value):
+    """The host and port of an HTTPS origin with a host name. A last label that is a number makes it an address."""
+    import re
+    label = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    form = re.compile(rf"https://(?=[^/:]{{1,253}}(?:[/:]|$))(?P<host>{label}(?:\.{label})*)(?::(?P<port>[0-9]{{1,5}}))?/?")
+    match = form.fullmatch(value) if isinstance(value, str) else None
+    host, port = (match["host"].lower(), int(match["port"] or 443)) if match else ("", 0)
+    try:
+        if any(part.startswith("xn--") for part in host.split(".")):
+            host.encode().decode("idna")
+    except UnicodeError:
+        match = None
+    if not match or not 0 < port < 65536 or re.fullmatch(r"[0-9]+|0x[0-9a-f]*", host.rsplit(".", 1)[-1]):
+        raise SystemExit("Each origin must be https:// with a host name, not an address, and an optional port.")
+    return host, port
+
+
+def certificate_authority(origin, ca):
+    if not (isinstance(ca, str) and "-----BEGIN CERTIFICATE-----" in ca and subprocess.run(
+            ["openssl", "x509", "-noout"], input=ca.encode(), capture_output=True).returncode == 0):
+        raise SystemExit(f"{origin}: ca must be the PEM text of the origin's certificate authority.")
+    return ca
+
+
+def mail_public_hosts(scope, uid):
+    """Whether Mail may use public mail hosts (FP_MAIL_PUBLIC_HOSTS); its private providers are unchanged."""
+    delivered = root / "application-inputs" / scope / "egress.mail-destinations.json"
+    if not delivered.exists():
+        raise SystemExit("Mail has no approved inputs yet; finish install first.")
+    document = json.loads(delivered.read_text())
+    document["allowPublicHosts"] = os.environ.get("FP_MAIL_PUBLIC_HOSTS") == "1"
+    secure(delivered, json.dumps(document), 0o440, int(uid))
+    profile = root / "controller" / "egress" / "mail-destinations.json"
+    if profile.exists():
+        secure(profile, json.dumps(document))
+
+
+def calendar_subscriptions(scope, uid):
+    """Validate the operator's calendar servers and write them as the only ones Calendar may subscribe to. Prints what
+    suite.sh keeps for the chart. Calendar connects to the address given here and follows no redirect, and refuses to
+    start with an entry that it cannot read, so the rules are at least as strict as its own."""
+    import ipaddress
+    usage = 'Expected JSON of the form {"destinations": [{"origin": "https://...", "address": "..."}]}; see INSTALL.md.'
+    try:
+        given = json.load(sys.stdin)
+    except ValueError:
+        raise SystemExit(usage) from None
+    entries = given.get("destinations") if isinstance(given, dict) and set(given) == {"destinations"} else None
+    if not isinstance(entries, list):
+        raise SystemExit(usage)
+    if len(entries) > 32:
+        raise SystemExit("destinations must be a list of at most 32 origins.")
+    # Addresses that a NAT64 gateway translates can stand for internal ones.
+    internal = [ipaddress.ip_network(block) for block in ("64:ff9b::/96", os.environ.get("FP_POD_CIDR") or "10.42.0.0/16")]
+    destinations, approved = {}, []
+    for entry in entries:
+        if not isinstance(entry, dict) or not {"origin", "address"} <= set(entry) <= {"origin", "address", "ca"}:
+            raise SystemExit("Each destination needs origin and address, and takes ca.")
+        host, port = https_origin(entry["origin"])
+        origin = f"https://{host}" + ("" if port == 443 else f":{port}")
+        if origin in destinations:
+            raise SystemExit(f"{origin} is listed twice.")
+        value = entry["address"]
+        try:
+            address = ipaddress.ip_address(value) if isinstance(value, str) and "%" not in value else None
+        except ValueError:
+            address = None
+        address = getattr(address, "ipv4_mapped", None) or address
+        if address is None or not address.is_global or address.is_multicast or getattr(address, "sixtofour", None) \
+                or any(address in block for block in internal if block.version == address.version):
+            raise SystemExit(f"{origin}: address must be one public IPv4 or IPv6 address. Calendar never connects to internal ones.")
+        destinations[origin] = {"origin": origin, "address": str(address)}
+        if "ca" in entry:
+            destinations[origin]["ca"] = certificate_authority(origin, entry["ca"])
+        approved.append(dict(origin=origin, cidr=f"{address}/{address.max_prefixlen}", ports=[port]))
+    delivered = root / "application-inputs" / scope / "egress.calendar-subscriptions.json"
+    if not delivered.exists():
+        raise SystemExit("Calendar has no approved inputs yet; finish install first.")
+    document = json.dumps(dict(destinations=list(destinations.values())))
+    # The controller delivers at most this much.
+    if len(document) > 256 * 1024:
+        raise SystemExit("The destinations with their certificates are larger than 256 KiB.")
+    secure(delivered, document, 0o440, int(uid))
+    # The operator's profile document, which the controller delivers whenever it provisions Calendar again.
+    profile = root / "controller" / "egress" / "calendar-subscriptions.json"
+    if profile.exists():
+        secure(profile, document)
+    print(json.dumps(approved, separators=(",", ":")))
+
+
 def contacts_migration(scope, uid):
     """Validate the operator's import sources and write them as Contacts' inputs: the destination document of the
     contacts-migration egress profile and, apart from it, the OAuth clients. The rules are at least as strict as
     Contacts' own, which turns every import off for one invalid entry. No message repeats a value of the clients."""
     import ipaddress
     import re
-    label = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-    form = re.compile(rf"https://(?=[^/:]{{1,253}}(?:[/:]|$))(?P<host>{label}(?:\.{label})*)(?::(?P<port>[0-9]{{1,5}}))?/?")
     google = ("https://oauth2.googleapis.com", "https://people.googleapis.com")
     microsoft = ("https://login.microsoftonline.com", "https://graph.microsoft.com")
 
@@ -564,19 +659,6 @@ def contacts_migration(scope, uid):
 
     def text(value):
         return isinstance(value, str) and 0 < len(value.strip()) and len(value) <= 2048 and value.isprintable()
-
-    def parse(value):
-        """The host and port of an HTTPS origin with a host name. A last label that is a number makes it an address."""
-        match = form.fullmatch(value) if isinstance(value, str) else None
-        host, port = (match["host"].lower(), int(match["port"] or 443)) if match else ("", 0)
-        try:
-            if any(part.startswith("xn--") for part in host.split(".")):
-                host.encode().decode("idna")
-        except UnicodeError:
-            match = None
-        if not match or not 0 < port < 65536 or re.fullmatch(r"[0-9]+|0x[0-9a-f]*", host.rsplit(".", 1)[-1]):
-            raise SystemExit("Each origin must be https:// with a host name, not an address, and an optional port.")
-        return host, port
 
     try:
         given = json.load(sys.stdin)
@@ -589,7 +671,7 @@ def contacts_migration(scope, uid):
     destinations, pinned = {}, []
     for entry in entries:
         fields(entry, ("origin", "carddav", "address", "ca"), "Each destination")
-        host, port = parse(entry.get("origin"))
+        host, port = https_origin(entry.get("origin"))
         origin = f"https://{host}" + ("" if port == 443 else f":{port}")
         if origin in destinations:
             raise SystemExit(f"{origin} is listed twice.")
@@ -615,11 +697,7 @@ def contacts_migration(scope, uid):
         elif KUBERNETES and port != 443:
             raise SystemExit(f"{origin}: on Helm an origin on another port than 443 needs address.")
         if "ca" in entry:
-            ca = entry["ca"]
-            if not (isinstance(ca, str) and "-----BEGIN CERTIFICATE-----" in ca and subprocess.run(
-                    ["openssl", "x509", "-noout"], input=ca.encode(), capture_output=True).returncode == 0):
-                raise SystemExit(f"{origin}: ca must be the PEM text of the origin's certificate authority.")
-            document["ca"] = ca
+            document["ca"] = certificate_authority(origin, entry["ca"])
         destinations[origin] = document
 
     clients = {}
@@ -643,7 +721,7 @@ def contacts_migration(scope, uid):
         if given.get("redirectUri") != expected:
             raise SystemExit(f"redirectUri must be {expected}, as registered with the provider.")
         # Contacts reads this address with the same rules as an origin.
-        parse(f"https://{os.environ['FP_APP_HOST']}")
+        https_origin(f"https://{os.environ['FP_APP_HOST']}")
         clients["redirectUri"] = expected
 
     target = root / "application-inputs" / scope
@@ -706,7 +784,7 @@ def audit_writers():
 
 def destinations():
     """The operator's destination document of each egress profile, which the controller delivers on Compose as
-    egress.<profile>.json to every plugin bound to the profile. Operator changes (mail-servers) are kept."""
+    egress.<profile>.json to every plugin bound to the profile. Operator changes, such as mail-servers, are kept."""
     directory = root / "controller" / "egress"
     directory.mkdir(exist_ok=True)
     os.chown(directory, -1, 999)
@@ -715,6 +793,7 @@ def destinations():
     providers = json.loads(mail.read_text())["providers"] if mail.exists() else []
     external = directory / "files-external-storage.json"
     migration = directory / "contacts-migration.json"
+    calendar = directory / "calendar-subscriptions.json"
     documents = {
         # Contacts' direct imports: none until the operator approves sources with contacts-migration.
         "contacts-migration": json.loads(migration.read_text()) if migration.exists() else {"destinations": []},
@@ -724,8 +803,8 @@ def destinations():
         "files-object-storage": dict(endpoint=dict(host=platform_host("storage"), port=7070),
                                      ca=(root / "development-ca.crt").read_text(), bucket="fuzzypeanut-files",
                                      prefix="files", memberQuotaBytes=10 * 1024 ** 3),
-        # Calendar subscribes only to destinations the operator lists; none by default.
-        "calendar-subscriptions": {"destinations": []},
+        # Calendar's subscriptions: none until the operator lists calendar servers with outside-access.
+        "calendar-subscriptions": json.loads(calendar.read_text()) if calendar.exists() else {"destinations": []},
     }
     for profile, document in documents.items():
         secure(directory / f"{profile}.json", json.dumps(document))
@@ -750,7 +829,8 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
 COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, broker=broker, policy=policy,
                 administration=administration, installed=installed, directory=directory, inputs=inputs, approvals=approvals,
                 **{"mail-servers": mail_servers, "files-external-storage": files_external_storage,
-                   "contacts-migration": contacts_migration,
+                   "contacts-migration": contacts_migration, "mail-public-hosts": mail_public_hosts,
+                   "calendar-subscriptions": calendar_subscriptions,
                    "audit-writers": audit_writers, "authorization-controller": authorization_controller,
                    "settings-gateway": settings_gateway})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

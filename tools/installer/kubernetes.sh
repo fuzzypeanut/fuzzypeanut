@@ -214,6 +214,9 @@ chart_values() {
     chart_args+=(--set "contactsMigration.enabled=$([[ "$FP_CONTACTS_MIGRATION" == 1 ]] && echo true || echo false)")
     [[ ! -s "$state/contacts-migration-egress.json" ]] ||
         chart_args+=(--set-json "contactsMigration.pinned=$(cat "$state/contacts-migration-egress.json")")
+    # The calendar servers approved with suite.sh outside-access.
+    [[ ! -s "$state/calendar-subscriptions.json" ]] ||
+        chart_args+=(--set-json "calendarSubscriptions=$(jq -c 'map({cidr, ports})' "$state/calendar-subscriptions.json")")
     # PRD 0041: FP_IDENTITY=oidc runs the two OIDC adapters (oidc-app, oidc-admin) instead of fp-auth and admin-auth,
     # with egress only to the approved address of the issuer's host.
     chart_args+=(--set-string "identity.provider=$FP_IDENTITY")
