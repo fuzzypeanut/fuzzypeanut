@@ -2,6 +2,7 @@ mod carddav;
 mod browser;
 mod capability;
 mod connection;
+mod places;
 mod sealed;
 mod upload;
 
@@ -282,7 +283,7 @@ struct App {
     identity_key: Signer,
     workloads: BTreeMap<String, Arc<Workload>>,
     dynamic: Option<DynamicWorkloads>,
-    slots: Arc<Semaphore>,
+    places: places::Places,
     streams: Streams,
     uploads: Streams,
     answers: Streams,
@@ -399,7 +400,7 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, slots: Arc::new(Semaphore::new(64)), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: PACE })
+            workloads, dynamic, places: places::Places::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: PACE })
     }
 }
 
@@ -563,7 +564,13 @@ impl Access {
 
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
-        let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
+        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?;
+        match &checked {
+            Ok(proof) => self.app.places.note(&self.handle, account(proof)),
+            Err(DENIED) => self.app.places.note(&self.handle, None),
+            Err(_) => {}
+        }
+        let proof = checked?;
         Ok((proof, Confirmation::new(started)))
     }
 }
@@ -595,8 +602,8 @@ async fn recheck<F: Future<Output = Result<(String, Confirmation)>>>(last: Confi
 }
 
 /// Open WebDAV requests, uploads that are large or slow, and answers of applications have their own slots, so slow
-/// clients leave those of the Shells and other requests free. One device, one account with several devices, and one organization with
-/// several accounts can each take only a part.
+/// clients leave those of the Shells and other requests free. One device, one account with several devices, and one
+/// organization with several accounts can each take only a part.
 struct Streams {
     limits: Limits,
     all: Arc<Semaphore>,
@@ -641,21 +648,33 @@ impl Streams {
         Self { limits, all: Arc::new(Semaphore::new(limits.all)), shares: Mutex::new(BTreeMap::new()) }
     }
 
-    /// DEVICE is none for a member's session.
-    fn open(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+    /// What a request needs a slot of. DEVICE is none for a member's session.
+    fn shares(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<Arc<Semaphore>>> {
         let mut shares = self.shares.lock().map_err(|_| UNAVAILABLE)?;
         shares.retain(|_, slots| slots.strong_count() > 0);
-        let mut permits = Vec::with_capacity(4);
-        for share in device.map(Share::Device).into_iter().chain([Share::Account(account), Share::Organization(organization.into())]) {
-            let slots = shares.get(&share).and_then(Weak::upgrade).unwrap_or_else(|| {
+        let wanted = device.map(Share::Device).into_iter().chain([Share::Account(account), Share::Organization(organization.to_owned())]);
+        Ok(wanted.map(|share| {
+            shares.get(&share).and_then(Weak::upgrade).unwrap_or_else(|| {
                 let slots = Arc::new(Semaphore::new(self.limits.of(&share)));
                 shares.insert(share, Arc::downgrade(&slots));
                 slots
-            });
-            permits.push(slots.try_acquire_owned().map_err(|_| UNAVAILABLE)?);
-        }
-        permits.push(self.all.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?);
-        Ok(permits)
+            })
+        }).chain([self.all.clone()]).collect())
+    }
+
+    fn open(&self, device: Option<Uuid>, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+        self.shares(device, account, organization)?.into_iter()
+            .map(|slots| slots.try_acquire_owned().map_err(|_| UNAVAILABLE)).collect()
+    }
+
+    /// For requests that are over soon, such as many small ones of one page.
+    async fn wait(&self, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+        let shares = self.shares(None, account, organization)?;
+        timeout(Duration::from_secs(1), async {
+            let mut permits = Vec::with_capacity(shares.len());
+            for slots in shares { permits.push(slots.acquire_owned().await.map_err(|_| UNAVAILABLE)?); }
+            Ok(permits)
+        }).await.map_err(|_| UNAVAILABLE)?
     }
 }
 
@@ -894,7 +913,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     }
     let org = unique_header(&parts.headers, "x-fp-organization").filter(|v| identifier(v)).ok_or(INVALID)?;
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let mut slots = vec![app.slots.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?];
+    let mut slots = app.places.open(&handle).await?;
     let (path, capability) = match addressed {
         Some((capability, suffix)) => {
             let bound = timeout(CHECK_TIMEOUT, capability.resolve(&app, org)).await.map_err(|_| UNAVAILABLE)??;
@@ -919,7 +938,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     // The access that counts is that after the last byte.
     let (proof, mut confirmed) = access.check(&binding).await?;
     // The answer's slot is taken before the application gets the request, so no answer is lost for want of one.
-    let answer = access.app.answers.open(None, account(&proof).ok_or(UNAVAILABLE)?, org)?;
+    let answer = access.app.answers.wait(account(&proof).ok_or(UNAVAILABLE)?, org).await?;
     if small { slots.clear(); }
     slots.extend(answer);
     let (workload, _) = access.peer(&binding)?;
@@ -986,7 +1005,7 @@ async fn serve() -> Result<()> {
     rustls::crypto::ring::default_provider().install_default().map_err(|_| UNAVAILABLE)?;
     let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
     let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
-    let app = App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?;
+    let app = Arc::new(App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?);
     let addr = listener(env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))
         .map_err(|reason| {
             eprintln!("FP_GATEWAY_LISTEN {reason}");
@@ -1089,7 +1108,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/finish", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
-        .fallback(proxy).with_state(Arc::new(app));
+        .fallback(proxy).with_state(app);
     let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections));
     connection::limit(server.http_builder());
     server.serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)

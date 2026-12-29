@@ -370,6 +370,7 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     let Some(credential) = device(app, &command).await? else { return Ok(None) };
     if credential["organization"] != org { return Err(UNAVAILABLE) }
     let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?.to_owned();
+    app.places.note(&crate::places::device(id, password), account(&proof));
     access.check_delegation(&binding, &proof).await?;
     let (workload, _) = access.peer(&binding)?;
     let namespace = provider.dav();
@@ -431,11 +432,8 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     let Some((id, password)) = reader(&parts.headers) else {
         return Ok(authenticate(dav));
     };
-    let permit = app
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| UNAVAILABLE)?;
+    let secret = crate::places::device(id, &password);
+    let place = app.places.open(&secret).await?;
     if dav == Dav::Files {
         // Files content streams in both directions: only admission is bounded by the check timeout, and the bodies
         // are never buffered here. Files bounds each request by the member's quota and its own size limits. While
@@ -445,7 +443,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
         let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
         let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
         let slots = app.streams.open(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
-        drop(permit);
+        drop(place);
         let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
         let body = (parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING))
             .then_some(body);
@@ -456,7 +454,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     }
     let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
     let Some(Admitted { mut proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
-    let mut slots = vec![permit];
+    let mut slots = place;
     let mut upload = Upload::new(body, app.pace, BODY_LIMIT);
     if !upload.small().await? {
         // Like an upload from an application in the browser: in a slot of its own, and checked again after the last byte.

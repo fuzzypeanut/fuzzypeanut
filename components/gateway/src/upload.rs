@@ -14,7 +14,7 @@ pub(crate) const UNCOUNTED_SIZE: usize = 16 * 1024;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Pace {
-    /// The time for that, before the Gateway asks.
+    /// What came with the head of the request may still be on its way through the server. Anything later is slow.
     unknown: Duration,
     /// How long a client with access may send nothing.
     idle: Duration,
@@ -22,7 +22,7 @@ pub(crate) struct Pace {
     total: Duration,
 }
 
-pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(250), idle: IDLE_LIMIT, total: Duration::from_secs(300) };
+pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(20), idle: IDLE_LIMIT, total: Duration::from_secs(300) };
 
 pub(crate) struct Upload {
     pace: Pace,
@@ -88,7 +88,7 @@ impl Upload {
 #[cfg(test)]
 mod tests {
     use super::{PACE, Pace};
-    use crate::*;
+    use crate::{*, places::STRANGERS};
     use axum::{Json, body::to_bytes, routing::post};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -180,7 +180,7 @@ mod tests {
         App { public_origin: ORIGIN.into(), application_origin: None, administration_only: false, registry: peer(),
             identity: peer(), authorization: peer(), registry_key: signer(), identity_key: signer(),
             workloads: BTreeMap::from([(text("workloadIdentity"), Arc::new(workload))]), dynamic: None,
-            slots: Arc::new(Semaphore::new(64)),
+            places: places::Places::new(),
             streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: TEST, local_auth: None, local_provider_id: None,
             federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
             federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
@@ -221,7 +221,7 @@ mod tests {
     }
 
     /// Real sockets need real time, so the limits are shorter here.
-    const TEST: Pace = Pace { unknown: Duration::from_millis(200), idle: Duration::from_secs(1), total: Duration::from_secs(4) };
+    const TEST: Pace = Pace { unknown: PACE.unknown, idle: Duration::from_secs(1), total: Duration::from_secs(4) };
     const TICK: Duration = Duration::from_millis(100);
     /// What Files sends for one part of a file.
     const PART: usize = 4_128_768;
@@ -239,7 +239,7 @@ mod tests {
         assert!(start.elapsed() > TEST.idle * 2);
         assert_eq!((before, &reply["proof"]), (1, &json!(2)));
         tokio::time::sleep(TICK).await;
-        assert_eq!((app.slots.available_permits(), app.uploads.all.available_permits()), (64, UPLOADS.all));
+        assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all));
     }
 
     #[tokio::test]
@@ -261,7 +261,7 @@ mod tests {
         let slow = |seed: u8| { let app = app.clone(); tokio::spawn(async move { answer(&app, seed, parts(25, 1000, TICK, false)).await }) };
         let held: Vec<_> = (0..UPLOADS.account).map(|_| slow(0)).collect();
         tokio::time::sleep(TICK * 6).await;
-        assert_eq!((app.slots.available_permits(), app.uploads.all.available_permits()), (64, UPLOADS.all - UPLOADS.account));
+        assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all - UPLOADS.account));
         assert_eq!(slow(0).await.unwrap(), (StatusCode::SERVICE_UNAVAILABLE, json!({"code":"OPERATION_NOT_DISPATCHED"})));
         // The same member can still work, and another one can upload.
         assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
@@ -289,7 +289,7 @@ mod tests {
             assert_eq!(answer(&app, 99, body).await, (StatusCode::FORBIDDEN, json!({"code":"OPERATION_DENIED"})));
             assert!(start.elapsed() < TEST.idle, "{:?}", start.elapsed());
         }
-        assert_eq!((world.served.load(Ordering::Acquire), app.slots.available_permits(), app.uploads.all.available_permits()), (0, 64, UPLOADS.all));
+        assert_eq!((world.served.load(Ordering::Acquire), app.places.free(), app.uploads.all.available_permits()), (0, (64, STRANGERS), UPLOADS.all));
     }
 
     #[tokio::test]
@@ -321,7 +321,7 @@ mod tests {
             assert_eq!(settings(0, body()).await.status(), DENIED);
             assert!(start.elapsed() < TEST.idle, "{:?}", start.elapsed());
         }
-        assert_eq!((app.slots.available_permits(), app.uploads.all.available_permits()), (64, UPLOADS.all));
+        assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all));
         // A member's slow request arrives, and holds a slot for uploads until it ends.
         let (data, slots) = admission(0, parts(20, 1000, TICK, false)).await.unwrap();
         assert_eq!((data.len(), app.uploads.all.available_permits()), (20_000, UPLOADS.all - 1));
@@ -355,12 +355,12 @@ mod tests {
             // Without a valid password nothing of the body is waited for.
             let start = Instant::now();
             assert_eq!(put(dav, path, 99, parts(1, 1, TICK, true)).await.unwrap().status(), StatusCode::UNAUTHORIZED);
-            assert!(start.elapsed() < TEST.unknown, "{:?}", start.elapsed());
+            assert!(start.elapsed() < TICK * 2, "{:?}", start.elapsed());
         }
         let served = world.served.load(Ordering::Acquire);
         let sending = tokio::spawn(put(contact.0, contact.1, 0, parts(20, 1000, TICK, false)));
         tokio::time::sleep(TICK * 10).await;
-        assert_eq!((app.slots.available_permits(), app.uploads.all.available_permits()), (64, UPLOADS.all - 1));
+        assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all - 1));
         world.withdrawn.store(true, Ordering::Release);
         assert_eq!(sending.await.unwrap().unwrap_err(), DENIED);
         assert_eq!((world.served.load(Ordering::Acquire), app.uploads.all.available_permits()), (served, UPLOADS.all));
@@ -376,13 +376,39 @@ mod tests {
             // Nobody reads it yet.
             open.push(response);
         }
-        assert_eq!((app.slots.available_permits(), app.answers.all.available_permits()), (64, ANSWERS.all - ANSWERS.account));
+        assert_eq!((app.places.free(), app.answers.all.available_permits()), ((64, STRANGERS), ANSWERS.all - ANSWERS.account));
         // Refused before the application gets the request.
         assert_eq!(answer(&app, 0, Body::from("small")).await, (StatusCode::SERVICE_UNAVAILABLE, json!({"code":"OPERATION_NOT_DISPATCHED"})));
         assert_eq!(answer(&app, 1, Body::from("small")).await.0, StatusCode::OK);
+        // One that ends soon makes room for the next.
+        let waiting = tokio::spawn({ let app = app.clone(); async move { answer(&app, 0, Body::from("small")).await } });
+        tokio::time::sleep(TICK * 2).await;
+        open.pop();
+        assert_eq!(waiting.await.unwrap().0, StatusCode::OK);
         open.clear();
         tokio::time::sleep(TICK).await;
         assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn clients_without_a_session_do_not_take_the_places_of_members() {
+        let (world, app) = members(2).await;
+        assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
+        assert_eq!(app.places.account(&handle(0)), world.accounts.lock().unwrap().get(&handle(0)).copied());
+        // Each of them comes back at once, with a body that never ends.
+        let flood: Vec<_> = (0..300).map(|_| tokio::spawn({ let app = app.clone(); async move {
+            loop { answer(&app, 99, parts(1, 1, Duration::ZERO, true)).await; }
+        } })).collect();
+        tokio::time::sleep(TICK * 5).await;
+        assert_eq!(app.places.free(), (64, 0));
+        for _ in 0..20 { assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK); }
+        // One whom the Gateway does not know yet waits for a turn.
+        assert_eq!(answer(&app, 1, Body::from("small")).await.0, StatusCode::OK);
+        for client in flood { client.abort(); }
+        // A refused session is a stranger's again.
+        world.withdrawn.store(true, Ordering::Release);
+        assert_eq!(answer(&app, 0, Body::from("small")).await.0, DENIED);
+        assert_eq!(app.places.account(&handle(0)), None);
     }
 
     #[tokio::test]

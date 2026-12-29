@@ -16,8 +16,14 @@ async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<O
     let upstream = authority.client.post(authority.url("/internal/v1/identity/sessions/lookup", None))
         .bearer_auth(proof).json(&json!({"handle":handle,"organization":organization}));
     match super::json_reply(upstream).await {
-        Ok(session) => Ok(Some(session)),
-        Err(DENIED) => Ok(None),
+        Ok(session) => {
+            app.places.note(handle, session["actorId"].as_str().and_then(|id| Uuid::parse_str(id).ok()));
+            Ok(Some(session))
+        }
+        Err(DENIED) => {
+            app.places.note(handle, None);
+            Ok(None)
+        }
         Err(error) => Err(error),
     }
 }
