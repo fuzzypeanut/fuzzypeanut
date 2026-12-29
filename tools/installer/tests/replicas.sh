@@ -277,7 +277,7 @@ install_policy "$work/policy.json"
 jq 'del(.download)' "$work/with-download.json" >"$work/observer/replicas.json"
 pass 'every replica ended the open downloads and uploads within five seconds of the policy commit, and Identity recorded each'
 
-# 2. An administrator disables Contacts for the organization and enables it again.
+# 2. An administrator disables Contacts for the organization and enables it again. Calendar requires it and stops with it.
 journal=$(sql fp_registry 'SELECT coalesce(max(id),0) FROM registry_journal')
 observe_start watch /state/samples.json
 browser replaced contacts
@@ -287,8 +287,8 @@ sql fp_registry "SELECT id, extract(epoch FROM recorded_at), action, subject FRO
 disabled=$(sql fp_registry "SELECT extract(epoch FROM recorded_at) FROM registry_journal WHERE id>$journal ORDER BY id LIMIT 1")
 enabled=$(sql fp_registry "SELECT extract(epoch FROM recorded_at) FROM registry_journal WHERE id>$journal ORDER BY id OFFSET 1 LIMIT 1")
 echo 'MEASURE plugin disablement of Contacts' | tee -a "$results"
-report "$disabled" "$enabled" "$contacts"
-pass 'every Gateway replica stopped serving the disabled plugin within five seconds of its commit and kept serving everything else'
+report "$disabled" "$enabled" "$contacts" "$calendar"
+pass 'every Gateway replica stopped serving the disabled plugin and the one that requires it within five seconds of its commit and kept serving everything else'
 
 # 3. Recovery of the administrator's account by the operator, with one open download and upload on each Gateway replica.
 cp "$work/with-download.json" "$work/observer/replicas.json"
