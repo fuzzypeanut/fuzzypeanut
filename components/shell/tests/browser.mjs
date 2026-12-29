@@ -123,6 +123,18 @@ try {
   }
   assert.equal(await signIn('incorrect-password'), 401)
   await page.getByRole('alert').filter({hasText:'Check your sign-in'}).waitFor()
+  // The provider can have spent the code before it stopped answering.
+  await page.route(/\/api\/v1\/auth\/local\/(login|recover)$/, route => route.fulfill({status:503}))
+  assert.equal(await signIn(credentials.password), 503)
+  await page.getByRole('alert').getByText('Sign-in is temporarily unavailable. Wait for a new verification code, then try again.', {exact:true}).waitFor()
+  await page.getByRole('button', {name:'Use a recovery code'}).click()
+  await page.getByLabel('Password', {exact:true}).fill(credentials.password)
+  await page.getByLabel('Recovery code').fill('A'.repeat(43))
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  await page.getByRole('alert').getByText('Sign-in is temporarily unavailable. This recovery code may be used up. Try another one.', {exact:true}).waitFor()
+  await page.unrouteAll({behavior:'wait'})
+  await page.getByRole('button', {name:'Use a verification code'}).click()
+  console.log('PASS a sign-in without an answer says to use another code')
   const protectedRoles = process.env.FP_TEST_PROTECTED_ROLES === '1'
   if (Date.now() % 30_000 > 28_000) await new Promise(resolve => setTimeout(resolve, 2100))
   const signInStep = Math.floor(Date.now() / 30_000)
