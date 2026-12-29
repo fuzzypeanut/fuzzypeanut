@@ -30,6 +30,7 @@ from uuid import uuid4
 
 STATE = Path("/state")
 STOP = STATE / "stop"
+HELD = STATE / "held"
 CONFIG = json.loads((STATE / "replicas.json").read_text()) if (STATE / "replicas.json").exists() else {}
 ORGANIZATION = "household"
 CONTACTS = "/api/v1/plugins/org.fuzzypeanut.contacts/contacts"
@@ -312,6 +313,9 @@ def load(out, writers=2, pause=.2, earlier=None):
         """A client that repeats an unanswered write with the same idempotency key until it is acknowledged."""
         while not STOP.exists():
             with lock:
+                if HELD.exists():  # One write whose key replicas.sh keeps locked in the database, so that it waits.
+                    repeat.append((f"Replica write {uuid4()}", (HELD.read_text(), 0, None)))
+                    HELD.unlink()
                 name, (key, attempts, first) = repeat.pop() if repeat else (f"Replica write {uuid4()}", (str(uuid4()), 0, None))
             sent = [first]  # when the first attempt was fully sent
             while True:
