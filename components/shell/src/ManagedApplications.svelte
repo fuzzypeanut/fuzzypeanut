@@ -5,6 +5,8 @@
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import SettingInput from './SettingInput.svelte'
+  import {followSettingsList, type SettingsListState} from './settings-list'
+  import SettingsListStatus from './SettingsListStatus.svelte'
   import {workspaceLaunchUrl} from './workspace-route'
   import {managedDraft, managedValue, mayLock, sharingNotice, type Draft, type ManagedLevel} from './setting-value'
 
@@ -12,8 +14,8 @@
   type Application = shell.ListManagedApplicationsResponse['applications'][number]
   const workspace = $derived(single && level==='organization')
   const title = $derived(workspace ? 'Workspace application defaults' : 'Application settings')
-  let catalog = $state.raw<shell.ListManagedApplicationsResponse>()
-  let busy = $state(false)
+  let applications = $state.raw<Application[]>([])
+  let listState = $state<SettingsListState>('complete')
   let application = $state.raw<Application>()
   let open = $state(false)
   let loading = $state(false)
@@ -40,21 +42,13 @@
   })
   const busyEditor = $derived(saving || stale || !!pending)
   const disabled = $derived(busyEditor || locked)
-  const lifetime = new AbortController()
   let editor:AbortController|undefined
-  onDestroy(()=>{ lifetime.abort(); editor?.abort() })
+  onDestroy(()=>{ follower.stop(); editor?.abort() })
   onMount(()=>{ void list() })
 
-  async function list() {
-    if (busy) return
-    busy = true
-    try {
-      const result = await shell.listManagedApplications({level,organization},{signal:lifetime.signal})
-      if (!lifetime.signal.aborted) catalog = result
-    } catch {
-      if (!lifetime.signal.aborted) catalog = {applications:[],unavailable:true}
-    } finally { busy = false }
-  }
+  const follower = followSettingsList(signal=>shell.listManagedApplications({level,organization},{signal}),
+    (found,state)=>{ applications = found; listState = state })
+  const list = ()=>follower.reload()
 
   $effect(()=>{
     if (open) return
@@ -178,18 +172,15 @@
   }
 </script>
 
-{#if catalog && (catalog.applications.length || catalog.unavailable)}
+{#if applications.length || listState==='retrying' || listState==='unavailable'}
   <section class="fp-panel" aria-label={title}>
     <h2>{title}</h2>
     <div class="fp-actions">
-      {#each catalog.applications as app (app.id)}
+      {#each applications as app (app.id)}
         <Button onclick={()=>load(app)}>{app.label} {workspace ? 'defaults' : 'settings'}</Button>
       {/each}
     </div>
-    {#if catalog.unavailable}
-      <Status>Some application settings are unavailable.</Status>
-      <Button disabled={busy} onclick={list}>Reload application list</Button>
-    {/if}
+    <SettingsListStatus list={listState} subject="application settings" action="Reload application list" reload={list} />
   </section>
 {/if}
 

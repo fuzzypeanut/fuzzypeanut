@@ -13,7 +13,7 @@ export type CatalogRefresh<T> =
  */
 export const transportRetryDelay = 500
 
-function pause(ms: number, signal: AbortSignal): Promise<boolean> {
+export function pause(ms: number, signal: AbortSignal): Promise<boolean> {
   return new Promise(resolve => {
     const done = (completed: boolean) => { clearTimeout(timer); signal.removeEventListener('abort', aborted); resolve(completed) }
     const aborted = () => done(false)

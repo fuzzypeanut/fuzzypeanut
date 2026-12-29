@@ -40,6 +40,7 @@
           <li>
             <time datetime={item.occurredAt}>{new Date(item.occurredAt).toLocaleString()}</time>
             · Administrator <code>{item.actorId}</code> · Application <code>{item.applicationId}</code>
+            {#if item.testId}· Test <code>{item.testId}</code>{/if}
           </li>
         {/each}
       </ol>

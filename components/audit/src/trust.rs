@@ -32,6 +32,7 @@ pub struct Claims {
     pub target: Option<String>,
     pub event_id: Option<String>,
     pub application_id: Option<String>,
+    pub test_id: Option<String>,
     /// SHA-256 of the exact workload-key admission request body.
     pub workload_key_digest: Option<String>,
 }

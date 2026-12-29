@@ -16,6 +16,7 @@
 | `release.sh`, `release.py` | The release path (PRD 0040 increments 4 and 5): fetch, verify and load the installer's own release by digest (into Docker, and with `FP_TARGET=helm` also into the cluster node under each digest reference), the official local directory source and publisher trust, and `suite.sh mirror` |
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
 | `RELEASE`, `ARCHITECTURES` | Only in a release bundle: its version, whose presence makes `suite.sh` take the release path, and the platforms it was built for |
+| `tests/second-organization.sh` | Sourced by `qualify.sh`: a second organization inherits what the preview lists (PRD 0066 S-13) |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
 | `tests/withhold.sh`, `tests/withhold-test.sh` | Keeps the one-time invitation that `install` and `recover-administrator` end with out of public CI logs; its test runs in `installer.yml` `preflight`. The browser suites withhold typed values and invitations in an uncaught error themselves (`tests/withhold-error-test.sh`) |
 | `tests/contacts-migration.sh`, `test-contacts-migration.py` | Contacts' import inputs without an installation (PRD 0055): file validation, the chart's policy, the saved setting, the network and the approval of new inputs, run by `installer.yml` `preflight` |

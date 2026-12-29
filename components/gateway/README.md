@@ -64,9 +64,20 @@ on a one-second schedule and stops forwarding while a check is pending.
 A check without an answer within two seconds is repeated until 4.5 seconds after the
 last confirmed one; a refusal ends the stream at once. An unsent queue slot is bounded and
 expired chunks are discarded. Closing the stream stops future releases
-through that path. Bytes already handed to the transport can still arrive,
-and bytes already delivered cannot be recalled. This component currently
+through that path. Over HTTP/1.1 the gateway then resets the client's
+connection, which drops everything the kernel had not sent. An HTTP/2
+connection carries other responses too, so only the refused response is reset
+there; the kernel holds at most 128 KiB of unsent data for any client. Bytes
+already on their way can still arrive, and bytes already delivered cannot be
+recalled. This component currently
 rejects WebSocket upgrades and caps buffered request bodies at 4 MiB.
+
+When a check cannot be completed, the client gets the status 503 without
+the reason. The gateway's log has one line that names the service, its path
+and the time: `Gateway upstream registry/internal/v1/registry/applications
+answered 503 after 1802 ms`. It never contains an answer's body, a proof or a
+header. Reads of settings on the Administration origin also carry
+`{"code": "SETTINGS_UNAVAILABLE"}`.
 
 Closing an upstream request also cannot roll back an operation the application
 already accepted. Application services enforce current resource authorization

@@ -115,7 +115,7 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 | --- | --- | --- |
 | Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) | Blocked senders |
 | Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md) | Retention limits |
-| Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) | Organization-wide address books |
+| Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md) | Organization-wide address books |
 | Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0070-calendar-settings-levels.md) | Working hours |
 | Documents, Spreadsheets and Presentations | [0071](../Done/0071-office-settings-levels.md) | Default page size |
 
@@ -123,26 +123,26 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 
 State of the main branches on 2026-12-28, with Files 0068 ([Files #26](https://github.com/fuzzypeanut/files/pull/26)) included. "Platform" is this repository: contracts, SDKs, Registry, Gateway, Authorization, Audit and Shell. The platform part of every requirement except S-2 is on main.
 
-**Met:** S-7, S-12 and S-13. They need nothing from the applications. **Met as proposed:** the platform part of S-9, which waits for the owner's confirmation.
+**Met:** S-1, S-7 and S-12. **Met as proposed:** the platform part of S-9, which waits for the owner's confirmation.
 
 **Open:** the rest, for the reasons in the table.
 
 | ID | On main in the platform | Open |
 | --- | --- | --- |
-| S-1 | Schema, conformance fixtures and Registry tests | Contacts has no declaration |
-| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default. It is written on `finish/0066-require-settings` and waits for Contacts' declaration and for suite pins to releases that declare settings |
-| S-3 | Contract, fixtures and generated SDK types. Calendar, Files and the three Office editors check their answers against the contract | Contacts and Mail. Removal of application configuration v1 follows S-2 |
-| S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Documents and Files store and enforce all three levels, Spreadsheets and Presentations their personal settings | Contacts and Mail |
-| S-5 | Three separate grants, checked by Authorization and by the Gateway on every request. Calendar, Files and the Office editors check them in the service too | Contacts and Mail |
-| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Files and the Office editors read and write the same stored values as those pages | Contacts and Mail |
+| S-1 | Schema, conformance fixtures and Registry tests. All seven applications declare their settings | None |
+| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default. It follows in its own change, after the suite pins to seven releases that declare their settings |
+| S-3 | Contract, fixtures and generated SDK types. Calendar, Contacts, Files and the three Office editors check their answers against the contract | Mail. Removal of application configuration v1, in its own change |
+| S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Contacts, Documents and Files store and enforce all their levels, Spreadsheets and Presentations their personal settings. Calendar serves one organization for each deployment and shares the server values through its database | Mail |
+| S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | Mail |
+| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Contacts, Files and the Office editors read and write the same stored values as those pages. An open page finds an application that starts serving later, and asks again when an answer is missing | Mail |
 | S-7 | Sources, locks and limits in the editors | None |
-| S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application. Calendar, Files and the Office editors answer the diagnosis route | Contacts and Mail. No application on main declares a test yet; Mail's is in progress |
-| S-9 | Audit receipt before disclosure, and the member's own history (*proposed*). Files settings states that administrators can view these settings | The owner's confirmation. The same statement in the personal settings screens of Calendar (written on `finish/0066-adoption`), Contacts and Mail. The Office editors have no such screen |
-| S-10 | Core settings and the open personal editor within 5 seconds. Files times requests and a running cleanup pass | A timed test in Calendar and the Office editors (written on `finish/0066-adoption` in each repository), Contacts and Mail |
-| S-11 | Gateway and Authorization scoping. Documents and Files keep one account's settings apart in two organizations. Calendar, Spreadsheets and Presentations serve one organization for each deployment and refuse any other | Contacts and Mail |
+| S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application. Calendar, Contacts, Files and the Office editors answer the diagnosis route | Mail, with the only declared test |
+| S-9 | Audit receipt before disclosure, and the member's own history (*proposed*). The record of a test names the tested setting. Calendar, Contacts and Files say in their settings that administrators can look. The Office editors have no such screen | The owner's confirmation. The statement in Mail |
+| S-10 | Core settings and the open personal editor within 5 seconds. Calendar, Contacts, Files and the Office editors time the next request, and Files a running cleanup pass | Mail |
+| S-11 | Gateway and Authorization scoping. Contacts, Documents and Files keep one account's settings apart in two organizations. Calendar, Spreadsheets and Presentations serve one organization for each deployment, refuse any other, and are tested with two deployments on one database | Mail |
 | S-12 | Rust, TypeScript and Python SDKs, shared vectors, and an example in all three templates | None |
-| S-13 | One organization, then two, with the inherited values listed first | None |
-| S-14 | Inherited values without other organizations, including the raw response. Calendar, Files and the Office editors supply the inherited values | Contacts and Mail |
+| S-13 | One organization, then two, with the inherited values listed first. The installed test creates the second organization with the operator command and compares its preview with the Shell's | The first hosted run of that installed test. It uses Documents, whose pinned release declares a server setting |
+| S-14 | Inherited values without other organizations, including the raw response. Calendar, Contacts, Files and the Office editors supply the inherited values | Mail |
 | S-15 | Shared vectors, both refusals, the confirmation and the notice. Files applies them in its transaction | Mail |
 
 ### Applications
@@ -155,7 +155,7 @@ State of the main branches on 2026-12-28, with Files 0068 ([Files #26](https://g
 | Presentations | [0071](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0071-presentations-settings.md), done | Yes | No |
 | Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md), done | Yes | Personal settings only |
 | Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md), in progress | Yes | No |
-| Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md), in progress | No | No |
+| Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md), done | Yes | No |
 
 The pins are in [compat/suite.json](../../compat/suite.json).
 
@@ -212,8 +212,8 @@ For S-7 and S-15, a member whose saved number falls outside a tightened range ca
 
 | Requirements | Local evidence | Remaining verification |
 | --- | --- | --- |
-| S-1, S-2 | Registry validates declarations. To check a signed suite before rollout, append `--require-settings` to the normal `fp.sh preflight` command with a Registry image supporting the option. | At the pinned commits only Files has a declaration, and Contacts has none on main either. Rehearse all seven signed releases together before enforcing the check by default or retiring application configuration v1. |
-| S-3 to S-5, S-11 | Gateway unit tests, Authorization service conformance, and Compose and Helm settings policy checks cover route permissions and organization isolation. The first installation administrator receives three separate grants. | Verify each application's storage and enforcement. Provision organization administrators with explicit organization and diagnosis grants. A role name alone confers no access. |
-| S-6 to S-9, S-13, S-14 | Signed Shell browser scenarios cover personal and managed settings, lock propagation, workspace changes, diagnostic recording and paginated member history. Audit service conformance checks ledger access. | Confirm the proposed S-9 scope with the owner before release. The inheritance preview reads saved server values. Verify the preview in the actual second-organization provisioning flow. |
-| S-10 | Applications own the read path for requests and background work. | Measure propagation within five seconds in each service, including background consumers. |
+| S-1, S-2 | Registry validates declarations. To check a signed suite before rollout, append `--require-settings` to the normal `fp.sh preflight` command with a Registry image supporting the option. | At the pins in `compat/suite.json` Contacts (`b7e5032`), Mail (`96942a4`) and Calendar (`186f559`) have no declaration, so the refusal makes their installation fail. Land pins to seven declaring releases first, then install them together before merging the refusal or retiring application configuration v1. |
+| S-3 to S-5, S-11 | Gateway unit tests, Authorization service conformance, and Compose and Helm settings policy checks cover route permissions and organization isolation. The first installation administrator receives three separate grants. | Verify each application's storage and enforcement. A role name alone confers no access. |
+| S-6 to S-9, S-13, S-14 | Signed Shell browser scenarios cover personal and managed settings, lock propagation, workspace changes, diagnostic recording and paginated member history. Audit service conformance checks ledger access. | Confirm the proposed S-9 scope with the owner before release. The inheritance preview reads saved server values. Run the installed second-organization test in hosted CI. |
+| S-10 | Applications own the read path for requests and background work, and time it in their service tests. | Mail, including delivery. |
 | S-12, S-15 | The SDK qualification job checks shared vectors. Gateway and Shell tests cover inherited limits and locks. | The template examples pass in their own CI. Check them again when the SDKs are released. |

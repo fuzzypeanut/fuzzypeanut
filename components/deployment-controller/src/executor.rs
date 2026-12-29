@@ -43,6 +43,12 @@ struct Snapshot {
     provisioning: BTreeMap<String, Value>,
 }
 
+/// The rotation that the platform services have on Compose (components/deploy/compose.yaml), instead of Docker's default,
+/// which keeps every line.
+pub(crate) fn log_limits() -> Value {
+    json!({"Type":"json-file","Config":{"max-size":"10m","max-file":"3"}})
+}
+
 /// The node architecture as OCI platforms name it.
 pub(crate) fn node_architecture() -> Result<&'static str> {
     match std::env::consts::ARCH {
@@ -402,7 +408,8 @@ impl Adapter {
                     "ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
                     "NanoCpus":u64::from(workload.cpu_millis)*1_000_000,
                     "Memory":u64::from(workload.memory_mib)*1_048_576,"PidsLimit":128,
-                    "NetworkMode":mode
+                    // Not compared below: a container made before this limit is still the approved one.
+                    "LogConfig":log_limits(),"NetworkMode":mode
                 }
             });
             if let Some(connected) = &workload.connected {

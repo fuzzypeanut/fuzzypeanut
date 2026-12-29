@@ -192,11 +192,16 @@ sessions=('browser session' "$contacts" 'WebDAV device credential' 'new delegati
 report() { observe report /state/samples.json "$@" | tee -a "$results"; }
 files=('WebDAV device credential' 'open WebDAV download' 'open WebDAV upload')
 # Identity records one refusal for each transfer a withdrawal ended: a download and an upload on each Gateway replica.
+# Its times say when the Gateways stopped, whatever a client still had to read. Run this before `report`, which can fail.
 refusals() {
-    local count
-    count=$(sql fp_identity "SELECT count(*) FROM device_credential_event WHERE action='refuse' AND occurred_at>=to_timestamp($1)")
-    measure "refusals of open transfers recorded by Identity: $count"
+    local times count last
+    times=$(sql fp_identity "SELECT round(1000*(extract(epoch FROM occurred_at)-$1)) FROM device_credential_event
+        WHERE action='refuse' AND occurred_at>=to_timestamp($1) ORDER BY occurred_at")
+    count=$(grep -c . <<<"$times" || true)
+    last=$(tail -n 1 <<<"$times")
+    measure "refusals of open transfers recorded by Identity: $count, in ms after the withdrawal: $(paste -sd ' ' <<<"$times")"
     [[ "$count" == $((2 * replicas)) ]] || fail "Identity recorded $count refusals for $((2 * replicas)) ended transfers"
+    ((last < 5000)) || fail "a Gateway ended a transfer only $last ms after the withdrawal"
 }
 
 browser signin
@@ -247,8 +252,8 @@ sleep 8
 observe_stop
 withdrawn=$(sql fp_authorization "SELECT extract(epoch FROM max(occurred_at)) FROM policy_operator_journal WHERE actor='replica-test'")
 echo "MEASURE policy withdrawal of Files from one member" | tee -a "$results"
-report "$withdrawn" 0 "${files[@]}"
 refusals "$withdrawn"
+report "$withdrawn" 0 "${files[@]}"
 install_policy "$work/policy.json"
 jq 'del(.download)' "$work/with-download.json" >"$work/observer/replicas.json"
 pass 'every replica ended the open downloads and uploads within five seconds of the policy commit, and Identity recorded each'
@@ -275,8 +280,8 @@ observe_stop
 recovered=$(sql fp_identity "SELECT extract(epoch FROM max(created_at)) FROM identity_operator_journal WHERE action='issue-recovery-invitation'")
 [[ -n "$recovered" ]] || fail 'Identity recorded no recovery'
 echo 'MEASURE operator recovery of the administrator account' | tee -a "$results"
-report "$recovered" 0 "${sessions[@]}" 'open WebDAV download' 'open WebDAV upload'
 refusals "$recovered"
+report "$recovered" 0 "${sessions[@]}" 'open WebDAV download' 'open WebDAV upload'
 pass 'every replica refused the recovered account'"'"'s sessions, device credential, delegated proofs, open downloads and open uploads within five seconds of the commit, and none accepted them again'
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover

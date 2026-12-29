@@ -329,7 +329,7 @@ def exercise(folder, tls, callers, identity_admin, gateway_key, subject, route, 
                 try:
                     while response.read(9):
                         assert time.monotonic()-committed < 5, label
-                except IncompleteRead:
+                except (IncompleteRead, ConnectionResetError):
                     pass
                 finally:
                     peer.close()

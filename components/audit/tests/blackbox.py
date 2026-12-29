@@ -186,6 +186,18 @@ def main():
                               "organizationId":"org-history","action":"settings.diagnosis"}, record
             assert write({**event,"action":"settings.diagnosis"})[0] == 400
             assert write({**event,"applicationId":app})[0] == 400
+            assert write({**event,"testId":app+".tags"})[0] == 400
+            # A diagnostic test names its setting, for the member and the audit reader. A view names none.
+            tested = str(uuid4())
+            claims = {"scope":"audit:diagnosis","organization_id":"org-history","sub":actor,"target":member,
+                      "application_id":app,"jti":tested}
+            assert http(tls, history, make_token(key, {**claims,"test_id":"not an identifier"}), {})[0] == 400
+            assert http(tls, history, make_token(key, {**claims,"test_id":app+".tags"}), {}) == (200, {"id":tested})
+            newest, oldest = http(tls, history, mine)[1]["items"]
+            assert newest == {"actorId":actor,"applicationId":app,"testId":app+".tags","occurredAt":newest["occurredAt"]}
+            assert oldest == row
+            view, test = http(tls, RECORDS+"?organizationId=org-history", reader)[1]["items"]
+            assert view == record and test["testId"] == app+".tags" and test["action"] == "settings.diagnosis"
             print("PASS one durable settings disclosure, replay, reserved event shape and isolated member history")
             assert write(event, aud="other")[0] == 401
             assert write(event, exp=1)[0] == 401

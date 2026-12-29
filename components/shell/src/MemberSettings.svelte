@@ -3,12 +3,15 @@
   import {shell, type pluginSettings} from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
+  import {followSettingsList, type SettingsListState} from './settings-list'
+  import SettingsListStatus from './SettingsListStatus.svelte'
   import {checkedEffective} from './setting-value'
   import EffectiveSetting from './EffectiveSetting.svelte'
   import SettingTest from './SettingTest.svelte'
 
   let {organization, actor}: {organization:string; actor:string} = $props()
-  let catalog = $state.raw<shell.ListDiagnosticApplicationsResponse>()
+  let applications = $state.raw<shell.ListDiagnosticApplicationsResponse['applications']>([])
+  let listState = $state<SettingsListState>('complete')
   let member = $state('')
   let plugin = $state('')
   let busy = $state(false)
@@ -24,19 +27,10 @@
   const matches = $derived(resources ? Object.keys(resources).filter(id=>id.includes(filter)) : [])
 
   // Discovery checks the viewer's grants without reading any member's values.
-  async function discover() {
-    request?.abort()
-    request = new AbortController()
-    const {signal} = request
-    try {
-      const response = await shell.listDiagnosticApplications({organization,member:actor},{signal})
-      if (!signal.aborted) catalog = response
-    } catch {
-      if (!signal.aborted) catalog = {applications:[],unavailable:true}
-    }
-  }
-  onMount(()=>{void discover()})
-  onDestroy(()=>request?.abort())
+  const follower = followSettingsList(signal=>shell.listDiagnosticApplications({organization,member:actor},{signal}),
+    (found,state)=>{ applications = found; listState = state })
+  onMount(()=>{void follower.reload()})
+  onDestroy(()=>{follower.stop(); request?.abort()})
 
   // An open report only checks access. Reading values again requires an
   // explicit action, so a background refresh cannot generate extra views.
@@ -91,10 +85,10 @@
   }
 </script>
 
-{#if catalog && (catalog.applications.length || catalog.unavailable)}
+{#if applications.length || listState==='retrying' || listState==='unavailable'}
   <section class="fp-panel" aria-label="Member settings">
     <h2>Member settings</h2>
-    {#if catalog.applications.length}
+    {#if applications.length}
       <p>Inspect effective settings for one member of this workspace. Private settings show only whether a value is set.</p>
       <form onsubmit={view}>
         <label>Member account ID
@@ -104,7 +98,7 @@
         <label>Application
           <select bind:value={plugin} onchange={clear} required>
             <option value="">Choose an application</option>
-            {#each catalog.applications as app (app.id)}<option value={app.id}>{app.label}</option>{/each}
+            {#each applications as app (app.id)}<option value={app.id}>{app.label}</option>{/each}
           </select>
         </label>
         <div class="fp-actions">
@@ -115,10 +109,7 @@
         </div>
       </form>
     {/if}
-    {#if catalog.unavailable}
-      <Status>Some applications are unavailable.</Status>
-      <Button onclick={()=>{clear(); void discover()}}>Reload applications</Button>
-    {/if}
+    <SettingsListStatus list={listState} subject="applications" action="Reload applications" reload={()=>{void follower.reload()}} />
     {#if busy}<Status kind="loading">Checking access and reading settings…</Status>{/if}
     {#if error}<Status kind="error">{error}</Status>{/if}
     {#if result && field}

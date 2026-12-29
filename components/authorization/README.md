@@ -70,7 +70,24 @@ The service rereads the operator file and checks membership and route access aga
 
 ## Settings permissions
 
-Fresh Compose and Helm installations grant the first installation administrator three independent actions on the exact bootstrap organization resource owned by `fp.authorization`. The actions are `platform.settings.server.manage`, `platform.settings.organization.manage` and `platform.settings.diagnose`. An organization administrator needs the latter two on their own organization. Never infer server authority from a role name or application access. Check server authority against the installation's trusted administrative organization, never a caller-selected organization.
+Fresh Compose and Helm installations grant the first installation administrator three independent actions on the exact bootstrap organization resource owned by `fp.authorization`. The actions are `platform.settings.server.manage`, `platform.settings.organization.manage` and `platform.settings.diagnose`.
+
+In a new organization, `install-policy` gives the latter two to every member who may use `platform.application-access.manage` on that organization under the supplied policy. The command and its preview list each of these members under `settingsAdministrators`, with the permissions the member received (`granted`) and every default that was left out, with the reason (`skipped`): `DENIED` by the file, `RULE_IN_POLICY` when the file already has a rule for this member and action, or `WOULD_ENABLE_OTHER_GRANTS`, described below. The installation ceiling must allow the actions too. To withhold one, deny it in the first policy file at the organization, group or member level, or in a member's rule. A default is also left out for everybody when the file does not allow the action for the organization but already has an allow rule for it, or for organization settings an entry in `organization_settings_grants`: allowing the action would switch those on. Allow the action for the organization in the file if you want them.
+
+An organization that already exists keeps its policy, also on an update of the platform. Its administrators do not receive these permissions. To give them, start from the organization's current policy (`organization_policy.snapshot`) and its revision, add the following, and run `install-policy` with that revision:
+
+1. Both actions to `organization.allow`, and to `scopes.allow` of each administrator in `members`.
+2. For each administrator and action, an entry in `entitlements`:
+
+```json
+{"actorId": "ADMINISTRATOR_ID", "effect": "allow", "action": "platform.settings.diagnose",
+ "resource": {"organizationId": "ORG", "owner": "fp.authorization", "type": "platform.organization",
+              "id": "ORG", "capabilityVersion": "1.0.0"}}
+```
+
+The installation ceiling (`FP_INSTALLATION_CEILING_FILE`) must allow both actions as well. Every later `install-policy` stores the file as written, so leaving a grant out withdraws it.
+
+Never infer server authority from a role name or application access. Check server authority against the installation's trusted administrative organization, never a caller-selected organization.
 
 Operators can withdraw each entitlement independently. Existing policy snapshots are unchanged.
 

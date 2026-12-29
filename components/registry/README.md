@@ -39,6 +39,10 @@ Catalog mutations take the publisher-authority lock before any organization lock
 
 ### Private controller transport
 
+The serving Registry keeps its four database connections open and runs the reads that a Shell waits for on each of them every 30 seconds, for an organization that does not exist. PostgreSQL then has their plans ready. Planning them takes about 0.3 seconds on each new connection, and more than the limit of a request on a small busy host. When PostgreSQL does not answer them within 15 seconds, the Registry closes that connection and opens another one.
+
+The Registry reads its database credential only when it starts. After a change of the password, restart it. A connection lives for up to 30 minutes, so without a restart the Registry fails only when it opens the next one.
+
 Run `fp-registry serve-handoff` with the service runtime PostgreSQL credential, its TLS certificate and key at `/run/fp/tls.crt` and `/run/fp/tls.key`, and a private listener. In the protected operator context run `catalog controller-key admit ISSUER ORG KEY_ID PUBLIC_PEM` after migrations. Withdraw the exact binding with `catalog controller-key withdraw ISSUER ORG KEY_ID`. The runtime role can read current admission and fence state. Operator deployment and revocation remain separate. [Handoff contract](../../contracts/registry/handoff-v1.md)
 
 `catalog approve-upgrade` and `catalog approve-rollback` accept the same
