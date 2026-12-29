@@ -1,3 +1,4 @@
+mod connections;
 mod ledger;
 mod diagnosis;
 mod retention;
@@ -360,12 +361,7 @@ async fn main() -> Result<()> {
                 .with_state(Arc::new(App { db, trust, capacity: tokio::sync::Semaphore::new(64),
                     exports: Arc::new(tokio::sync::Semaphore::new(EXPORTS)) }));
             let addr: SocketAddr = env::var("FP_AUDIT_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            let mut server = axum_server::bind_rustls(addr, tls);
-            // A proof has at most 8 KiB. The library's own limit for a request head is much larger, and it has none for
-            // the time. An idle connection stays for longer than the 90 seconds for which our clients keep theirs.
-            server.http_builder().http1().timer(hyper_util::rt::TokioTimer::new())
-                .header_read_timeout(std::time::Duration::from_secs(180)).max_buf_size(32 * 1024);
-            server.serve(app.into_make_service()).await?;
+            connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-audit [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|checkpoint ORG|verify ORG ANCHOR|sign-checkpoint ORG PRIVATE_KEY|advance-checkpoint ORG PRIVATE_KEY PREVIOUS PUBLIC_KEY|verify-signed ORG ANCHOR PUBLIC_KEY|sign-retention ORG TARGET CHECKPOINT PUBLIC_KEY PRIVATE_KEY OUTPUT PREVIOUS|apply-retention EVIDENCE PUBLIC_KEY DIRECTORY PREVIOUS CONFIRMATION|verify-retained EVIDENCE PUBLIC_KEY|sign-retained-checkpoint EVIDENCE PUBLIC_KEY PRIVATE_KEY|archive ORG CHECKPOINT PUBLIC_KEY PREVIOUS OPERATION OUTPUT]"),
     }

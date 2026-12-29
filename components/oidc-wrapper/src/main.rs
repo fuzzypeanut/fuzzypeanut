@@ -1,3 +1,4 @@
+mod connections;
 mod provider;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -456,13 +457,7 @@ async fn main() -> Result<()> {
                 .with_state(Arc::new(app));
             let addr: SocketAddr = env::var("FP_OIDC_LISTEN").unwrap_or_else(|_|"0.0.0.0:8443".into()).parse()?;
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt","/run/fp/tls.key").await?;
-            let mut server = axum_server::bind_rustls(addr, tls);
-            // The Gateway forwards at most 8 KiB of a callback's query. The library's own limit for a request
-            // head is much larger, and it has none for the time. An idle connection stays for longer than the 90 seconds
-            // for which our clients keep theirs.
-            server.http_builder().http1().timer(hyper_util::rt::TokioTimer::new())
-                .header_read_timeout(std::time::Duration::from_secs(180)).max_buf_size(32 * 1024);
-            server.serve(router.into_make_service()).await?;
+            connections::bind(addr, tls).serve(router.into_make_service()).await?;
         }
         _ => bail!("usage: fp-oidc-wrapper [serve|migrate|validate-config|prune-expired]"),
     }
