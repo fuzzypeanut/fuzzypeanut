@@ -81,11 +81,15 @@ is enough for 4 MiB at 14 KB each second, and ends with `408` when the client
 sends nothing for 30 seconds. A body that is larger than 256 KiB or takes longer
 than 20 ms first needs a session with access to the route. It then leaves
 the shared request slots for one of 24 upload slots, at most 6 for each account
-and 16 for each organization; more get `503`. These uploads are held in memory,
-so do not lower the container's memory limit of 512 MiB. Settings writes and
-package admission on the administration origin follow the same rules, and so do
+and 16 for each organization; more get `503`. Settings writes and package
+admission on the administration origin follow the same rules, and so do
 CardDAV and CalDAV requests, with at most 256 KiB, once the device's password has
 been checked. Contacts takes 200 KB for one contact with its photo.
+
+These uploads are held in memory, so do not lower the container's memory limit of
+512 MiB. You can raise it. On Compose, set `mem_limit` of the services `app` and
+`admin` in a file that `FP_COMPOSE_OVERRIDE` names. In the Helm chart, set the value
+`gateway.memoryLimit`. `suite.sh` does not pass that value on yet.
 
 An application also refuses a proof that expired while the request waited there,
 and its answer does not tell the two apart. In a test of the seven applications
@@ -104,15 +108,18 @@ and 256 others. When there are more others, one gives way: first one that is idl
 then one without a request, and among equals the oldest. An address with more than
 16 of them loses its own before any other address does. An IPv6 address counts as
 its /64 network. Clients behind one address, such as a proxy or NAT, share its part
-until they have signed in.
+until they have signed in. Each connection is an open file. At its start the gateway
+raises its limit of open files as far as the container allows, and logs a warning
+when that is less than 4,096.
 
 The head of a request has at most 64 fields. HTTP/1 gives it 30 seconds and 32 KiB.
 HTTP/2 allows 8 KiB for it, 16 requests at once and 512 KiB that no request has
 read yet. A connection without a confirmed member runs four requests at once. The
 others on it wait for at most two seconds. These waiting places belong to the
 connection, so one busy client does not take those of another. Up to 1,024 requests
-wait for the 32 slots above. More get `503`. When a request finds no slot, the log
-says `Gateway refused a request: all of its places are taken`, at most once a second.
+wait for the 32 slots above. More get `503` at once. A request whose two seconds in a
+queue run out gets it too. When a request finds no slot, the log says
+`Gateway refused a request: all of its places are taken`, at most once a second.
 
 A head above these limits gets `431`. A browser may send each cookie as a field of
 its own over HTTP/2, so many cookies count as many fields. Cookies that another

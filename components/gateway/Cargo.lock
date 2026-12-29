@@ -336,6 +336,7 @@ dependencies = [
  "hpke",
  "http-body",
  "hyper-util",
+ "libc",
  "reqwest",
  "ring",
  "rustls",

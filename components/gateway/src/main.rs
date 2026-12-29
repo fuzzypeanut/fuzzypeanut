@@ -1170,6 +1170,7 @@ async fn serve() -> Result<()> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    connection::raise_open_files();
     match serve().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(status) => {
