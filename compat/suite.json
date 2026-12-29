@@ -28,8 +28,8 @@
     {
       "id": "org.fuzzypeanut.calendar",
       "repository": "https://github.com/fuzzypeanut/calendar",
-      "version": "1.0.0-dev.26",
-      "commit": "be5a15ef661ea8a12f9ea080e87cbc247a2af838"
+      "version": "1.0.0-dev.27",
+      "commit": "6165327df3e4a8395b8d0fca73eccd1fcb4f3c16"
     },
     {
       "id": "org.fuzzypeanut.documents",
