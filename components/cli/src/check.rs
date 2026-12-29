@@ -1,6 +1,6 @@
 //! `fp plugin validate`: the Registry's verdict on a manifest, explained. The verdict and its code always come from
 //! the shared Registry files; this file only finds the input and words the answer.
-use crate::{manifest::items, strict_json, validation, version};
+use crate::{manifest::{check_settings, items}, strict_json, validation, version};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -61,6 +61,13 @@ fn explain(code: &str) -> &'static str {
             "a provider declaration does not fit the capability it names: contractRange must include the capability's \
              version, and a feature cannot be both supported and unsupported"
         }
+        "CONFIGURATION_CONTRACT_WITHDRAWN" => {
+            "a route uses the withdrawn contract plugin-configuration v1. Declare the settings under settings and serve \
+             the settings v1 contract"
+        }
+        "PROVIDER_PERSONAL_SETTING" => {
+            "an infrastructure provider can declare settings only at the server and organization levels, not at personal"
+        }
         "SDK_INCOMPATIBLE" => "sdks names an unknown SDK or a range that excludes the current SDK release",
         "ARTIFACT_MISMATCH" => "the same path is listed with two different digests",
         "SCHEMA_UNAVAILABLE" | "SDK_METADATA_UNAVAILABLE" => "this build of fp is broken: its embedded rules are unreadable",
@@ -103,6 +110,7 @@ pub fn manifest(bytes: &[u8]) -> Result<Value, Vec<String>> {
         }
         refusals
     })?;
+    check_settings(&value).map_err(|code| vec![refusal(code)])?;
     version::check_sdks(&value)
         .map_err(|code| vec![format!("{} (SDK releases: {})", refusal(code), SDK_RELEASES.trim())])?;
     Ok(value)

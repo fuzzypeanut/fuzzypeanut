@@ -154,15 +154,80 @@ try {
   await row('Fixture mirror').getByText('(in use)').waitFor()
   console.log('PASS both upgrade dialogs name the capability that an upgrade of its selected provider makes unavailable')
 
-  // Native configuration: the workspace lists the provider's settings route, but not through the capability.
-  const applications = (await (await read('/api/v1/registry/contributions')).json()).applications
+  // PRD 0054 P-2: the provider declares settings v1. Only the administrative Shell reaches them, at both of its levels.
+  const manage = (path, change, organization = 'org-household') => page.evaluate(async request => {
+    const response = await fetch('/api/v1/admin/' + request.path, {method:request.change ? 'PUT' : 'GET',
+      headers:{'X-FP-Organization':request.organization, 'Content-Type':'application/json'},
+      body:request.change && JSON.stringify(request.change)})
+    return {status:response.status, body:await response.json().catch(() => null)}
+  }, {path, change, organization})
+  const limit = mirror + '.limit', token = mirror + '.access-token'
+  for (const level of ['server', 'organization']) {
+    const list = await manage('application-settings/' + level)
+    assert.equal(list.status, 200)
+    // The other provider declares no settings, so it is not listed.
+    assert.deepEqual(list.body.applications.map(application => application.id), [mirror], level)
+  }
+  await nav.getByRole('button', {name:'Server settings', exact:true}).click()
+  await page.getByRole('region', {name:'Application settings', exact:true})
+    .getByRole('button', {name:'Fixture mirror settings', exact:true}).click()
+  const editor = page.getByRole('dialog', {name:'Fixture mirror settings', exact:true})
+  await editor.getByLabel('Maximum').fill('40')
+  await editor.getByRole('button', {name:'Save application setting', exact:true}).click()
+  await editor.getByText('Application setting saved.', {exact:true}).waitFor()
+  await editor.getByRole('button', {name:'Close', exact:true}).click()
+  const stored = (await manage('application-settings/server/' + mirror)).body
+  assert.deepEqual(stored.snapshot, {revision:2, values:{[limit]:{max:40}}})
+  assert.deepEqual(stored.settings.map(setting => setting.id), [limit])
+  const organizationSettings = 'application-settings/organization/' + mirror
+  const write = {revision:0, requestId:crypto.randomUUID(), values:{[token]:'shown to administrators'}}
+  assert.equal((await manage(organizationSettings, write)).status, 200)
+  assert.equal((await manage(organizationSettings, {...write, requestId:crypto.randomUUID()})).status, 409)
+  // A name like a secret's protects nothing: the value comes back as it was written.
+  const second = (await manage(organizationSettings)).body
+  assert.deepEqual(second.snapshot.values, {[token]:'shown to administrators'})
+  assert.deepEqual(second.settings.map(setting => setting.id), [limit, token])
+  assert.equal(second.settings.some(setting => setting.private), false)
+  console.log('PASS an administrator changes the settings v1 of a provider at the server and organization levels')
+
+  // The workspace lists no provider and gives its settings away to nobody, this administrator included.
   const settings = `/api/v1/plugins/${mirror}/settings`
-  assert.equal(applications.find(application => application.pluginId === mirror).configurationPath, settings)
-  assert.equal(applications.some(application => application.pluginId === native), false)
-  assert.equal((await (await read(settings)).json()).values.limit, 5)
-  assert.equal((await read(`/api/v1/capabilities/${capability}/v1/settings`)).status(), 403)
-  await row('Fixture mirror').getByText('Its settings are in the workspace').waitFor()
-  console.log('PASS the provider configuration route is listed in the workspace and is not reachable through the capability')
+  const inWorkspace = async request => {
+    const reply = await request.get(workspace + '/api/v1/registry/contributions', {headers})
+    assert.equal(reply.status(), 200)
+    const text = await reply.text()
+    assert.equal(text.includes(mirror) || text.includes(settings) || text.includes('configurationPath'), false)
+    assert.equal(JSON.parse(text).applications.some(application => [mirror, native].includes(application.pluginId)), false)
+    assert.equal((await request.get(`${workspace}/api/v1/registry/settings/${mirror}`, {headers})).status(), 403)
+    assert.equal((await request.get(`${workspace}/api/v1/capabilities/${capability}/v1/settings/organization`, {headers})).status(), 403)
+    assert.equal((await request.get(`${workspace}/api/v1/admin/application-settings/organization`, {headers})).status(), 404)
+  }
+  await inWorkspace(context.request)
+  const member = await browser.newContext({ignoreHTTPSErrors:true})
+  try {
+    const {login, password, recovery} = credentials.ordinary
+    assert.equal((await member.request.post(origin + '/api/v1/auth/local/recover',
+      {headers:{Origin:origin}, data:{login, password, code:recovery}})).status(), 200)
+    await inWorkspace(member.request)
+    for (const level of ['server', 'organization']) {
+      assert.equal((await member.request.get(`${workspace}${settings}/${level}`, {headers})).status(), 403)
+      const listing = await member.request.get(`${origin}/api/v1/admin/application-settings/${level}`, {headers})
+      assert.equal(listing.status() === 403 || (await listing.json()).applications.length === 0, true)
+      assert.equal((await member.request.get(`${origin}/api/v1/admin/application-settings/${level}/${mirror}`, {headers})).status(), 403)
+    }
+  } finally { await member.close() }
+  const personal = await context.newPage()
+  await personal.goto(workspace)
+  await personal.getByRole('navigation', {name:'Workspace'}).getByRole('combobox', {name:'Organization'}).selectOption('org-household')
+  await personal.getByRole('button', {name:'Account', exact:true}).first().click()
+  await personal.getByRole('heading', {name:'Account', exact:true}).first().waitFor()
+  await personal.waitForTimeout(1000)
+  assert.equal(await personal.getByText('Fixture mirror').count(), 0)
+  await personal.close()
+  await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
+  await row('Fixture mirror').getByText('An administrator changes its settings under Server settings or Organization settings.').waitFor()
+  assert.equal(await row('Fixture events').getByText('An administrator changes its settings').count(), 0)
+  console.log('PASS neither the workspace, Personal settings, the capability address nor an ordinary member reaches the settings of a provider')
 
   // A failed provider stays selected and the capability is unavailable: nothing falls back.
   await harness('stop-mirror', 'mirror-stopped')

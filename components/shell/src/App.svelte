@@ -38,7 +38,6 @@
   import Sources from './Sources.svelte'
   import CapabilityProviders from './CapabilityProviders.svelte'
   import Available from './Available.svelte'
-  import PluginConfiguration from './PluginConfiguration.svelte'
   import PersonalApplication from './PersonalApplication.svelte'
   import Enrollment from './Enrollment.svelte'
   import FederatedInvitation from './FederatedInvitation.svelte'
@@ -1245,7 +1244,6 @@
           {#snippet row(app)}
             <th scope="row">{app.label}</th><td>
               {app.entryDigest ? 'Available in navigation' : 'No approved frontend is available'}
-              {#key organization}<PluginConfiguration {organization} application={app} />{/key}
             </td>
           {/snippet}
         </Table>

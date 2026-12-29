@@ -54,6 +54,23 @@ pub fn approved_routes(value: &Value, grants: &BTreeSet<String>) -> Vec<Value> {
         .collect()
 }
 
+/// PRD 0066 S-3: a package newly verified for admission does not use the withdrawn configuration contract, and as an
+/// infrastructure provider has no personal settings. `validate` accepts both so that packages
+/// admitted earlier keep running and can be upgraded or removed.
+pub fn check_settings(value: &Value) -> Result<(), &'static str> {
+    if items(&value["registrations"]["routes"])
+        .any(|route| route["contract"]["path"] == "/contracts/plugin-configuration/v1.openapi.yaml")
+    {
+        return Err("CONFIGURATION_CONTRACT_WITHDRAWN");
+    }
+    if text(value, "category") == "infrastructure-provider"
+        && items(&value["settings"]).any(|setting| items(&setting["levels"]).any(|level| level == "personal"))
+    {
+        return Err("PROVIDER_PERSONAL_SETTING");
+    }
+    Ok(())
+}
+
 pub fn validate(value: &Value) -> Result<(), &'static str> {
     let id = text(value, "id");
     let owned = format!("{id}.");

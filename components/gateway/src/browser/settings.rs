@@ -44,8 +44,13 @@ impl Scope {
     }
 
     async fn routes(&self) -> Result<Vec<CandidateRoute>> {
-        let (routes, _) = catalog_routes(&self.app, &self.handle, &self.organization).await?;
-        Ok(routes.into_iter().filter(|r| r.has_settings && !r.configuration).collect())
+        let (mut routes, catalog) = catalog_routes(&self.app, &self.handle, &self.organization).await?;
+        // Infrastructure providers have server and organization settings only. The workspace never lists them, and
+        // they have no member whose values could be diagnosed.
+        if self.member.is_none() && let Some(providers) = catalog.get("providers") {
+            routes.extend(serde_json::from_value::<Vec<CandidateRoute>>(providers.clone()).map_err(|_| UNAVAILABLE)?);
+        }
+        Ok(routes.into_iter().filter(|r| r.has_settings).collect())
     }
 
     async fn target(&self, route: &CandidateRoute, method: Method) -> Result<Target> {

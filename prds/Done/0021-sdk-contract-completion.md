@@ -18,7 +18,7 @@ Complete under the approved scope below, except registry publication. Contract-g
 
 ## Implementation acceptance criteria (approved plan, 2026-12-10)
 
-Scope: the TypeScript SDK is the browser/session client (Shell v1, Appearance v1, plugin-configuration v1). The Rust and Python SDKs are workload clients (Authorization v1, the office-resources capability, recipient-discovery v1 models). Publication to crates.io, PyPI and npm is deferred with decision D-3 of [PRD 0052](../Todo/0052-component-repositories.md). The previous-major support-window check is not applicable until a stable release exists.
+Scope: the TypeScript SDK is the browser/session client (Shell v1, Appearance v1 and, until PRD 0066 S-3 removed it on 2026-12-28, plugin-configuration v1). The Rust and Python SDKs are workload clients (Authorization v1, the office-resources capability, recipient-discovery v1 models). Publication to crates.io, PyPI and npm is deferred with decision D-3 of [PRD 0052](../Todo/0052-component-repositories.md). The previous-major support-window check is not applicable until a stable release exists.
 
 | AC | Measurable criterion | Task | Verification |
 |---|---|---|---|

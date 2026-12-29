@@ -106,7 +106,7 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             println!("{}", catalog::run(rest).await?);
             Ok(())
         }
-        ["validate-local", path] => validate(&validator()?, path).map(|_| ()),
+        ["validate-local", path] => manifest::check_settings(&validate(&validator()?, path)?),
         ["resolve-dependencies", paths @ ..] if (1..=128).contains(&paths.len()) => {
             let validator = validator()?;
             let manifests = paths.iter().map(|path| validate(&validator, path)).collect::<Result<Vec<_>, _>>()?;
@@ -126,6 +126,7 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             let trust = read_json(trust).map_err(|_| "INVALID_TRUST_STORE")?;
             let digest = signature::verify(manifest.clone(), trust)?;
             version::check_sdks(&manifest)?;
+            manifest::check_settings(&manifest)?;
             artifact::verify(&manifest, Path::new(blobs), target)?;
             // S-2 adoption rehearsal only. Do not enable general refusal until
             // every first-party release declares its settings.
@@ -182,7 +183,7 @@ mod audit_declaration_tests {
 
 #[cfg(test)]
 mod settings_declaration_tests {
-    use super::{validate_manifest, validator};
+    use super::{manifest::check_settings, validate_manifest, validator};
     use serde_json::{Value, json};
 
     #[test]
@@ -195,6 +196,22 @@ mod settings_declaration_tests {
             app["settings"] = declaration;
             assert!(validate_manifest(&schema, app.clone()).is_ok());
         }
+        // An infrastructure provider has no members of its own, and nobody publishes the withdrawn contract any more.
+        let mut provider = app.clone();
+        provider["category"] = json!("infrastructure-provider");
+        assert_eq!(check_settings(&provider), Err("PROVIDER_PERSONAL_SETTING"));
+        provider["settings"] = json!([{"id":"org.fuzzypeanut.calendar.limit","title":"Limit","description":"Limit",
+            "levels":["server","organization"],"rule":"limit","type":"number"}]);
+        assert_eq!(check_settings(&provider), Ok(()));
+        for mut package in [provider, app.clone()] {
+            package["registrations"]["routes"][0]["contract"]["path"] =
+                json!("/contracts/plugin-configuration/v1.openapi.yaml");
+            assert_eq!(check_settings(&package), Err("CONFIGURATION_CONTRACT_WITHDRAWN"));
+        }
+        let mut earlier = app.clone();
+        earlier["registrations"]["routes"][0]["contract"]["path"] =
+            json!("/contracts/plugin-configuration/v1.openapi.yaml");
+        assert!(validate_manifest(&schema, earlier).is_ok(), "a package admitted earlier stays valid");
         for (index, key, value) in [
             (0, "levels", json!(["personal"])),
             (0, "rule", json!("merge")),

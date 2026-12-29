@@ -164,7 +164,7 @@
               <Button disabled={busy || !provider.test?.current || !!provider.test.code} aria-label={`Use ${provider.name}`}
                 onclick={() => review(capability, provider)}>Use this provider</Button>
             {/if}
-            {#if provider.configurable}<p class="fp-hint">Its settings are in the workspace, under Available applications.</p>{/if}
+            {#if provider.configurable}<p class="fp-hint">An administrator changes its settings under Server settings or Organization settings.</p>{/if}
           </td>
         {/snippet}
       </Table>

@@ -18,7 +18,7 @@ FOUNDATION = json.loads((ROOT / "contracts/foundation/v1.schema.json").read_text
 
 # Each contract, the SDKs that emit it, and how its paths reach the platform origin: "absolute"
 # paths are canonical /api/v1/ paths; "servers" paths join a discovered capability route prefix;
-# "replace" replaces a single documented path. "settings" joins each operation to
+# "settings" joins each operation to
 # the application's discovered settings path and requires the active organization.
 CONTRACTS = {
     "authorization": {"spec": "contracts/authorization/v1.openapi.json", "sdks": ("rs", "py", "ts"),
@@ -32,8 +32,6 @@ CONTRACTS = {
                    "operations": 9},
     "plugin_settings": {"spec": "contracts/settings/v1.openapi.json", "sdks": ("ts",),
                         "base": "settings", "operations": 9},
-    "plugin_configuration": {"spec": "contracts/plugin-configuration/v1.openapi.yaml", "sdks": ("ts",),
-                             "base": "replace", "operations": 2},
 }
 # TypeScript keeps only the established authorization client; Rust and Python cover both operations.
 TS_AUTHORIZATION_OPERATIONS = ("checkAuthorization",)
@@ -652,9 +650,8 @@ def ts_parameter(name):
 
 def ts_operation(operation, contract):
     fields, headers, query = [], [], []
-    if contract["base"] in ("replace", "settings"):
-        fields.append("path: string")
     if contract["base"] == "settings":
+        fields.append("path: string")
         fields.append("organization: string")
         headers.append("'X-FP-Organization': params.organization")
     for parameter in operation.path_parameters:
@@ -691,8 +688,6 @@ def ts_operation(operation, contract):
         assert operation.path.startswith("/settings/"), operation.id
         suffix = re.sub(r"\{(\w+)\}", r"${pathSegment(params.\1)}", operation.path[len("/settings"):])
         path = "`${applicationSettingsPath(params.path)}" + suffix + "`"
-    elif contract["base"] == "replace":
-        path = "routePath(params.path)"
     elif operation.path_parameters:
         path = "`" + re.sub(r"\{(\w+)\}", r"${pathSegment(params.\1)}", operation.path) + "`"
     else:
@@ -721,7 +716,7 @@ def typescript(module):
     contract, spec = CONTRACTS[module], load(module)
     found = operations(spec)
     for operation in found:
-        assert operation.path.startswith("/api/v1/") or contract["base"] in ("replace", "settings"), operation.id
+        assert operation.path.startswith("/api/v1/") or contract["base"] == "settings", operation.id
     parts = [f"export type {name} = {ts_type(schema, '')}"
              for name, schema in spec.get("components", {}).get("schemas", {}).items()]
     functions = []
@@ -782,7 +777,6 @@ FILES = {
     ("ts", "shell"): "components/sdk-typescript/src/shell.ts",
     ("ts", "appearance"): "components/sdk-typescript/src/appearance.ts",
     ("ts", "plugin_settings"): "components/sdk-typescript/src/plugin-settings.ts",
-    ("ts", "plugin_configuration"): "components/sdk-typescript/src/plugin-configuration.ts",
 }
 
 

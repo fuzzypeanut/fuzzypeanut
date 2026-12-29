@@ -146,6 +146,15 @@ def prepare(folder, admin, registry_url, sources_root):
             else:
                 staged.write_bytes(data)
         Path("/fixture-ready/provider-manifest.json").write_text(json.dumps(provider.manifest))
+        # PRD 0066 S-3: correctly signed, and refused for their settings.
+        withdrawn, personal = copy.deepcopy(provider.manifest), copy.deepcopy(provider.manifest)
+        withdrawn["registrations"]["routes"][0]["contract"]["path"] = "/contracts/plugin-configuration/v1.openapi.yaml"
+        personal["settings"] = json.loads(Path("/contracts/fixtures/settings-declarations.json").read_text()
+                                          .replace("org.fuzzypeanut.calendar", PROVIDER))
+        for name, manifest in (("withdrawn", withdrawn), ("personal", personal)):
+            del manifest["integrity"]["signature"]
+            manifest["integrity"]["signature"] = encoded(publisher.sign(canonical(manifest)))
+            Path(f"/fixture-ready/{name}-manifest.json").write_text(json.dumps(manifest))
 
     def publish_second():
         write([first, second, provider, forged], 2, revoked={"1.0.0"})
