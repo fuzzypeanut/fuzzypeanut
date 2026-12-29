@@ -1,0 +1,33 @@
+name: Third-party source
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/third-party.yml'
+      - 'components/**/Cargo.lock'
+      - 'components/**/Cargo.toml'
+      - 'third-party/**'
+      - 'tools/distribution/check-sqlx-core.sh'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/third-party.yml'
+      - 'components/**/Cargo.lock'
+      - 'components/**/Cargo.toml'
+      - 'third-party/**'
+      - 'tools/distribution/check-sqlx-core.sh'
+concurrency:
+  group: third-party-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  sqlx-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash tools/distribution/check-sqlx-core.sh
