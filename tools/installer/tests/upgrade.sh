@@ -292,7 +292,7 @@ if [[ "$current" == "$target" ]]; then
     check_provider_update "$evidence/update.out" "$consumer_digests"
     pass 'provider bumps replaced Contacts and Files and all four required consumers, retained their data and left unrelated apps alone'
 fi
-bash "$suite" update | grep -q 'Already up to date'
+bash "$suite" update | grep 'Already up to date' >/dev/null
 pass 'rerunning update on an updated installation changed nothing'
 seed "$current"
 

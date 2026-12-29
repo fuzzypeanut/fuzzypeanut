@@ -838,7 +838,8 @@ organization_policy() {
     configure policy "$FP_ORGANIZATION" "$(cat "$state/administrator")" members "$source_name"
     # An installation that stopped before mark, below, already has this policy.
     with_policy installed || operator authorization authorization install-policy installer "$FP_ORGANIZATION" 0 \
-        /bootstrap/policy.json "${FP_ORGANIZATION_NAME:-Household}" >/dev/null
+        /bootstrap/policy.json "${FP_ORGANIZATION_NAME:-Household}" >/dev/null ||
+        fail "The organization's first policy could not be saved, for the reason above. After \"policy revision conflict\", an interrupted installation from another checkout already saved a different one: continue with install from that checkout."
     mark policy
 }
 

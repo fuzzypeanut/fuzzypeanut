@@ -267,7 +267,7 @@ bash tools/installer/suite.sh grant-administration calendar
 
 The command changes nobody else's access and needs no restart. It refuses if the organization's policy denies the permission or the first administrator may no longer install applications. Run it again to give the permission back after it was withdrawn.
 
-It also refuses if the installation's ceiling, `FP_HOME/runtime/authorization/ceiling.json`, does not cover the permission. Very old installations have such a file. Add `"applicationActions": "administrator-approved"` to it, so that the ceiling covers whatever an administrator admits for an installed application, then run `suite.sh stop`, `suite.sh start` and the command again.
+It also refuses if the installation's ceiling, `FP_HOME/runtime/authorization/ceiling.json`, does not cover the permission. Very old installations have such a file. Add `"applicationActions": "administrator-approved"` to it, so that the ceiling covers whatever an administrator admits for an installed application, then run `suite.sh stop`, `suite.sh start` and the command again. If the ceiling names the permission under `deny`, that entry must be removed too, because it overrides everything else.
 
 An update can also bring a route with a new permission that every member needs. Members are refused there until they have it. The update names the application, the permission and the route, and changes nothing. To give it to `members`, start from the organization's current policy (`organization_policy.snapshot`) and its revision, add the following, and run `install-policy` with that revision, as for [settings permissions](components/authorization/README.md#settings-permissions):
 

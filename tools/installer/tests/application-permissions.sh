@@ -50,3 +50,8 @@ with_policy() { return 1; }
 organization_policy
 [[ -f "$work/policy" && -f "$work/installed" ]]
 echo 'PASS an installation that stopped after saving its first policy goes on'
+rm "$work/policy"
+operator() { echo 'Error: policy revision conflict' >&2; return 1; }
+if said=$(organization_policy 2>&1); then echo "FAIL the conflict was not reported: $said" >&2; exit 1; fi
+[[ "$said" == *'policy revision conflict'*'from that checkout'* && ! -e "$work/policy" ]]
+echo 'PASS a different policy of an interrupted installation is reported and not replaced'
