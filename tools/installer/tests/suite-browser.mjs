@@ -32,8 +32,8 @@
 //   subscriptions on|off  Calendar reads a subscription from the server approved with suite.sh outside-access and refuses
 //           another; with off it refuses both
 //   seed    synthetic records in all seven applications, recorded for later phases
-//   open_document  opens the seeded document, creates /state/document-open, types while the suite is away (after
-//           /state/document-away) and again after /state/document-back, and finds all of it saved
+//   open_document  types in the seeded document, creates /state/document-open, waits for /state/document-back, reloads
+//           the page, types again and finds all of it saved
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
 //           re-enrolls with the recovery invitation in a browser holding nothing, and the same account remains
@@ -2128,7 +2128,7 @@ try {
     await tab.getByRole('link', {name: new RegExp(seed.name)}).first().click()
     const editor = tab.locator('.fp-editor').first()
     const saved = () => tab.getByRole('status').filter({hasText: /^\s*Saved/}).first().waitFor({timeout: 180000})
-    const words = ['before', 'during', 'after'].map(when => `${when} ${randomUUID().slice(0, 8)}`)
+    const words = ['before', 'after'].map(when => `${when} ${randomUUID().slice(0, 8)}`)
     const type = async text => { await editor.click(); await tab.keyboard.press('Control+End'); await tab.keyboard.type(text + '. ') }
     const file = async name => {
       for (const deadline = Date.now() + 1800000; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 500))) {
@@ -2139,15 +2139,16 @@ try {
     await type(words[0])
     await saved()
     await writeFile('/state/document-open', '')
-    await file('document-away')
-    await type(words[1])
+    // The Shell removes an application while it cannot verify the member's organization.
     await file('document-back')
-    await type(words[2])
+    await tab.reload()
+    await editor.waitFor({timeout: 180000})
+    await type(words[1])
     await saved()
     const again = await context.newPage()
     await again.goto(tab.url())
     for (const text of words) await again.locator('.fp-editor').first().getByText(text).waitFor({timeout: 60000})
-    pass('a document that stayed open over the renewal kept what was typed before, during and after it, in the same session')
+    pass('a document that was open during the renewal opens again after a reload, in the same session, with what was typed before and after it')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
     const contact = await api('GET', 'org.fuzzypeanut.contacts', `/contacts?id=${seed.contact}`)
