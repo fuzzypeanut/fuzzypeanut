@@ -2,7 +2,7 @@
 
 For administrators: how much FuzzyPeanut holds, what a member sees at each limit, and what you can change.
 
-> **Draft for 1.0.0.** Limits marked **(open)** come from work that is not merged yet and can still change. The commits are in [the evidence file](releases/1.0.0-notes-evidence.md#limits).
+> **Draft for 1.0.0.** Limits can still change until then. The commits are in [the evidence file](releases/1.0.0-notes-evidence.md#limits).
 
 A limit refuses only what goes beyond it. Data that is already stored stays, and can be read and deleted.
 
@@ -60,7 +60,7 @@ A lower storage limit deletes nothing. It stops new uploads until there is room.
 
 | Limit | Value | What a member sees |
 | --- | --- | --- |
-| Contacts | **No limit yet (open)** | |
+| Contacts | **No limit yet** | |
 | Address books of an organization | 500 | The new address book is refused |
 | Sharing one address book | 100 people and 32 groups | "This address book has reached its sharing limit." |
 | One file to import | 100 contacts and 512 KB | "Choose a file under 512 KB with up to 100 contacts." |
@@ -79,6 +79,7 @@ A lower storage limit deletes nothing. It stops new uploads until there is room.
 | All attachments of a message | 25 MB in at most 100 attachments | The same message, or "A message can have at most 100 attachments." |
 | Drafts of one member | 1,000 | "You have 1,000 drafts. Delete some of them first." |
 | Messages of one member that wait or could not be sent | 2,000 | "2,000 of your messages wait to be sent or could not be sent. Cancel some that wait, or send failed ones again." |
+| Copy of a message that could not be sent, for sending it again | Deleted 90 days after its last change | Nothing. The draft of the message stays |
 | Attachments of drafts, and the content of those messages, for one member | 4 GiB together | "Your drafts, waiting messages and messages that could not be sent take all the space they may have. Delete drafts, cancel messages that wait, or send failed ones again." |
 | Downloaded mail of one member | The newest 5 GiB | Nothing: Mail gets an older message from the mail server when it is opened |
 | A received message | 50 MiB | "This is larger than Mail allows." |
