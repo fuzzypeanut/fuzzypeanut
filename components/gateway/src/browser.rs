@@ -418,8 +418,30 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
     Ok((visible_applications, degraded))
 }
 
+/// How often a catalog check without an answer is asked again, and until when after its start. An application that is
+/// really away must not hold up the catalog of the others: the Shell waits 1.8 seconds for it.
+const REPEATS: usize = 2;
+const REPEAT_UNTIL: std::time::Duration = std::time::Duration::from_millis(800);
+
+/// Asks CHECK again when it got no answer, never after a refusal. The pause is random, so that checks which failed
+/// together do not come back together. The caller's time limit covers all attempts.
+async fn repeated<T, F: Future<Output = Result<T>>>(check: impl Fn() -> F) -> Result<T> {
+    let started = tokio::time::Instant::now();
+    let mut repeats = 0;
+    loop {
+        match check().await {
+            Err(UNAVAILABLE) if repeats < REPEATS && started.elapsed() < REPEAT_UNTIL => {
+                repeats += 1;
+                let random = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
+                tokio::time::sleep(std::time::Duration::from_millis(50 + random / 2)).await;
+            }
+            answer => return answer,
+        }
+    }
+}
+
 async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(Vec<CandidateRoute>, serde_json::Value)> {
-    if timeout(CHECK_TIMEOUT, lookup(app, handle, Some(organization)))
+    if timeout(CHECK_TIMEOUT, repeated(|| lookup(app, handle, Some(organization))))
         .await.map_err(|_| UNAVAILABLE)??.is_none() {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -445,7 +467,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
             path:route.path.clone(), method:axum::http::Method::GET, capability:None };
         async move {
             if !super::canonical_path(&access.path) { return (route, RouteCheck::Unavailable); }
-            let checked = timeout(CHECK_TIMEOUT, async {
+            let checked = timeout(CHECK_TIMEOUT, repeated(|| async {
                 let binding = access.route().await?;
                 if binding["route"]["pluginId"] != route.plugin_id ||
                     binding["destination"]["candidate"] != route.candidate {
@@ -453,7 +475,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                 }
                 access.authorize(&binding).await?;
                 Ok(())
-            }).await.ok();
+            })).await.ok();
             (route, RouteCheck::of(checked))
         }
     }));
@@ -2192,6 +2214,37 @@ mod catalog_tests {
             "point":"contacts.contact-actions","pointVersion":"1.0.0","provider":"calendar","label":"create-meeting",
             "order":100,"handler":"create-meeting","context":["email"]})]);
         assert_eq!(served, json!({"contacts.contact-actions":{"fields":{"email":{"maxLength":254,"format":"email"}}}}));
+    }
+
+    #[tokio::test]
+    async fn a_catalog_check_is_repeated_without_an_answer_and_never_after_a_refusal() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let asked = AtomicUsize::new(0);
+        let ask = |answers: &'static [Result<()>]| {
+            asked.store(0, Relaxed);
+            repeated(|| async { answers[asked.fetch_add(1, Relaxed).min(answers.len() - 1)] })
+        };
+        assert_eq!(ask(&[Err(UNAVAILABLE), Ok(())]).await, Ok(()));
+        assert_eq!(asked.load(Relaxed), 2);
+        assert_eq!(ask(&[Err(DENIED), Ok(())]).await, Err(DENIED));
+        assert_eq!(asked.load(Relaxed), 1, "a refusal is final");
+        assert_eq!(ask(&[Err(UNAVAILABLE), Err(DENIED), Ok(())]).await, Err(DENIED));
+        assert_eq!(asked.load(Relaxed), 2, "a refusal ends the repetition");
+
+        // An application that is away stays unavailable, and soon enough for the rest of the catalog.
+        let started = tokio::time::Instant::now();
+        assert_eq!(ask(&[Err(UNAVAILABLE)]).await, Err(UNAVAILABLE));
+        assert_eq!(asked.load(Relaxed), 1 + REPEATS);
+        assert!(started.elapsed() < std::time::Duration::from_millis(1000));
+        // A check that failed late is not asked again.
+        asked.store(0, Relaxed);
+        let late = repeated(|| async {
+            asked.fetch_add(1, Relaxed);
+            tokio::time::sleep(REPEAT_UNTIL).await;
+            Err::<(), _>(UNAVAILABLE)
+        });
+        assert_eq!(late.await, Err(UNAVAILABLE));
+        assert_eq!(asked.load(Relaxed), 1);
     }
 
     #[test]
