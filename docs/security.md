@@ -42,7 +42,7 @@ The five seconds promise the following, counted from the commit of the withdrawa
 *Proposed, awaits the owner ([decision](decisions.md#one-deadline-for-an-open-application-proposed-awaits-the-owner)):*
 
 - **An open application in the browser** is taken out of the page 4.5 seconds after the start of the last question that the Gateway answered with yes. A refusal takes it out at once. No answer, a server error and a check that did not finish change nothing until that deadline. The same rule holds for the membership in the organization. The half second that is left is for the browser: a page whose timer runs later than that is not covered by the five seconds.
-- **After a computer slept, or a browser held a hidden page,** the deadline has passed. The page is taken out of sight first and asks then. It returns with a yes, and is reloaded after a refusal or after 4.5 seconds without a yes. The browser can show its last picture of the page for a moment before the Shell runs again. The title of the tab stays.
+- **After a computer slept, or a browser held a hidden page,** the deadline has passed. The page is taken out of sight first and asks then. It returns with a yes, and is reloaded after a refusal or after 4.5 seconds without a yes. The browser can show its last picture of the page, and the old title of the tab, for a moment before the Shell runs again.
 
 Clients that have not signed in have a small number of requests and connections of their own, so they do not take those of members. The numbers are in the [Gateway's README](../components/gateway/README.md). Four limits remain:
 
