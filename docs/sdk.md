@@ -122,6 +122,8 @@ The check needs PyYAML from `contracts/conformance/generator-requirements.lock`.
 
 1. Change the contract first, then run `generate_sdk.py` without `--check` and commit the generated files together with the contract change.
 2. Bump only the SDKs whose package contents changed: `Cargo.toml`, `pyproject.toml`, or `package.json` with `package-lock.json`. A Rust version bump also updates each consumer's `Cargo.lock` entry for `fuzzypeanut-sdk`. Use a patch version for additive changes. Before 1.0, a breaking change takes the next minor version. That bump must update every manifest `sdks` range and the Registry conformance vectors in the same change, and add a migration note here.
+
+   **Recorded exception for 0.1.2 (2026-12-29).** The Rust, Python and TypeScript SDKs all stay at 0.1.2, although the TypeScript SDK breaks callers in this version. No SDK has been published yet, so nobody outside depends on 0.1.1. The breaking changes are listed under [TypeScript 0.1.1 to 0.1.2](#typescript-011-to-012); Rust and Python only add to 0.1.1. A plugin that uses the removed parts must be changed, because the range `>=0.1.0 <0.2.0` does not refuse it.
 3. CI must pass the `sdk` job:
    - generator check;
    - HTTPS conformance for the three SDKs;
