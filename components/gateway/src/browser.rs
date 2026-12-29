@@ -1,12 +1,13 @@
 pub(crate) mod settings;
 use crate::{connection::Refusal, upload::Upload};
-use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
+use super::{App, Authority, CHECK_TIMEOUT, Confirmation, DENIED, INVALID, REQUEST_LIMIT, Result, Transfer, UNAVAILABLE, session,
+    unique_header};
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
 use serde_json::json;
 use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
 use std::sync::Arc;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<Option<serde_json::Value>> {
@@ -204,13 +205,13 @@ async fn provider_reply(outbound: reqwest::RequestBuilder, limit: std::time::Dur
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
-pub async fn workspace(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+pub async fn workspace(State(app): State<Arc<App>>) -> Result<Response> {
     if app.administration_only { return Err(StatusCode::NOT_FOUND); }
-    static_shell(request.uri().path(), true).await
+    page(&app.pages, "/index.html")
 }
 
-pub async fn shell(request: Request) -> Result<Response> {
-    static_shell(request.uri().path(), false).await
+pub async fn shell(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    page(&app.pages, match request.uri().path() { "/" => "/index.html", path => path })
 }
 
 /// The Shell's Content Security Policy. `media-src 'self' blob:` lets application modules play audio and video they
@@ -218,33 +219,14 @@ pub async fn shell(request: Request) -> Result<Response> {
 pub(crate) const SHELL_CSP: &str =
     "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
-async fn static_shell(path: &str, workspace: bool) -> Result<Response> {
-    let root = std::env::var("FP_SHELL_DIST").map_err(|_| StatusCode::NOT_FOUND)?;
-    serve_shell(&root, path, workspace).await
-}
-
-async fn serve_shell(root: &str, path: &str, workspace: bool) -> Result<Response> {
-    let (relative, mime) = if workspace || path == "/" {
-        ("index.html", "text/html; charset=utf-8")
-    } else {
-        let asset = path.strip_prefix("/assets/").ok_or(StatusCode::NOT_FOUND)?;
-        if asset.is_empty() || asset.len() > 128 || !asset.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
-            return Err(StatusCode::NOT_FOUND);
-        }
-        let mime = match asset.rsplit_once('.').map(|(_, ext)| ext) {
-            Some("js") => "text/javascript; charset=utf-8",
-            Some("css") => "text/css; charset=utf-8",
-            Some("png") => "image/png",
-            _ => return Err(StatusCode::NOT_FOUND),
-        };
-        (&path[1..], mime)
-    };
-    let bytes = tokio::fs::read(std::path::Path::new(root).join(relative)).await.map_err(|_| StatusCode::NOT_FOUND)?;
+fn page(pages: &super::held::Pages, path: &str) -> Result<Response> {
+    let (mime, bytes) = pages.get(path).ok_or(StatusCode::NOT_FOUND)?;
     Response::builder().header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
         .header("referrer-policy", "no-referrer")
         .header("content-security-policy", SHELL_CSP)
+        .extension(super::held::Shared)
         .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
@@ -611,16 +593,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
         return Err(StatusCode::NOT_FOUND);
     }
     let root = std::env::var("FP_FRONTEND_BLOBS").map_err(|_| StatusCode::NOT_FOUND)?;
-    let path = std::path::Path::new(&root).join(&hash);
-    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 { return Err(StatusCode::NOT_FOUND); }
-    use tokio::io::AsyncReadExt;
-    let file = tokio::fs::File::open(path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    let mut bytes = Vec::new();
-    file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes).await.map_err(|_| UNAVAILABLE)?;
-    let observed: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
-        .as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-    if observed != hash { return Err(UNAVAILABLE); }
+    let bytes = app.modules.get(root.as_ref(), &hash).await?;
     let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await?.visible;
     if current.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
@@ -628,7 +601,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
     Response::builder().header(header::CONTENT_TYPE, "text/javascript; charset=utf-8")
         .header("cross-origin-resource-policy", "same-origin")
         .header(header::CACHE_CONTROL, "no-store").header("x-content-type-options", "nosniff")
-        .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+        .extension(super::held::Shared).body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
 /// Enabled provider IDs from Identity. The sign-in page offers only configured adapters whose provider is enabled;
@@ -1124,21 +1097,44 @@ impl AuditPage {
     }
 }
 
-/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors.
-async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::header::HeaderMap, Vec<u8>)> {
+/// The session behind an open export. Its permission is checked until the browser has the whole export.
+pub(super) struct AuditReader { app: Arc<App>, handle: String, organization: String, actor: String, until: Instant }
+
+impl AuditReader {
+    pub(super) async fn check(&self) -> Result<(String, Confirmation)> {
+        let started = Instant::now();
+        // A browser that takes a little now and then would keep the place for hours.
+        if started >= self.until { return Err(StatusCode::REQUEST_TIMEOUT); }
+        let actor = timeout(CHECK_TIMEOUT, audit_actor(&self.app, &self.handle, &self.organization)).await.map_err(|_| UNAVAILABLE)??;
+        if actor != self.actor { return Err(DENIED); }
+        Ok((String::new(), Confirmation::new(started)))
+    }
+}
+
+/// Too many exports are open. The page tells this apart from a failure.
+fn export_limit() -> Response {
+    (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store")], axum::Json(json!({"code":"EXPORT_LIMIT"}))).into_response()
+}
+
+/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors, and so does its limit
+/// on exports.
+async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::Response, Vec<u8>)> {
     let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
     match response.status().as_u16() {
         200 => {}
         400 => return Err(INVALID),
         401 | 403 | 404 | 409 => return Err(DENIED),
+        429 => return Err(StatusCode::TOO_MANY_REQUESTS),
         _ => return Err(UNAVAILABLE),
     }
-    let mut body = Vec::new();
+    let size = response.content_length().unwrap_or(0);
+    if size > limit as u64 { return Err(UNAVAILABLE); }
+    let mut body = Vec::with_capacity(size as usize);
     while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
         if body.len() + chunk.len() > limit { return Err(UNAVAILABLE); }
         body.extend_from_slice(&chunk);
     }
-    Ok((response.headers().clone(), body))
+    Ok((response, body))
 }
 
 pub async fn audit_access(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -1173,7 +1169,9 @@ pub async fn read_audit(State(app): State<Arc<App>>, axum::extract::Query(page):
 }
 
 /// Scoped JSON Lines download on the administrative origin only. Authorization is checked before and after
-/// the upstream read, and the record cursor to resume from is relayed when Audit capped the export.
+/// the upstream read and until the browser has everything, and the record cursor to resume from is relayed when Audit
+/// capped the export. An export keeps its place until then. It ends when the browser takes nothing for IDLE_LIMIT, or
+/// after the total time for an export.
 pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page): axum::extract::Query<AuditPage>,
     request: Request) -> Result<Response>
 {
@@ -1190,23 +1188,32 @@ pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page
     let query = page.query(organization)?;
     timeout(AUDIT_EXPORT_TIMEOUT, async {
         let actor = audit_actor(&app, &handle, organization).await?;
+        let account = Uuid::parse_str(&actor).map_err(|_| UNAVAILABLE)?;
+        let Ok(slots) = app.exports.open(None, account, organization) else { return Ok(export_limit()) };
         let proof = signer.proof("fp.audit", "audit:read",
             json!({"jti":Uuid::new_v4().to_string(),"sub":actor,"organization_id":organization}))?;
         let upstream = peer.client.get(peer.url("/api/v1/audit/records/export", None)).bearer_auth(proof).query(&query);
-        let (headers, body) = audit_reply(upstream, AUDIT_EXPORT_LIMIT).await?;
-        let next = match headers.get("fp-audit-next-sequence") {
+        let (upstream, body) = match audit_reply(upstream, AUDIT_EXPORT_LIMIT).await {
+            Err(StatusCode::TOO_MANY_REQUESTS) => return Ok(export_limit()),
+            reply => reply?,
+        };
+        let next = match upstream.headers().get("fp-audit-next-sequence") {
             None => None,
             Some(value) => Some(value.to_str().ok().and_then(|text| text.parse::<u64>().ok())
                 .filter(|sequence| *sequence <= 9_007_199_254_740_991).ok_or(UNAVAILABLE)?),
         };
-        if audit_actor(&app, &handle, organization).await? != actor { return Err(DENIED); }
+        let until = Instant::now() + app.pace.held;
+        let reader = AuditReader { app: app.clone(), handle, organization: organization.to_owned(), actor, until };
+        let (_, confirmed) = reader.check().await?;
         let mut reply = Response::builder()
             .header(header::CONTENT_TYPE, "application/x-ndjson")
             .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"audit-{organization}.jsonl\""))
             .header(header::CACHE_CONTROL, "no-store")
             .header("x-content-type-options", "nosniff");
         if let Some(sequence) = next { reply = reply.header("fp-audit-next-sequence", sequence); }
-        reply.body(Body::from(body)).map_err(|_| UNAVAILABLE)
+        // The upstream reply has ended; what is left of the export is in BODY.
+        reply.body(super::stream_body(Transfer { authority: Authority::Audit(reader), binding: serde_json::Value::Null, upstream,
+            confirmed, buffered: body.into(), refusal: super::refusal(&parts), slots })).map_err(|_| UNAVAILABLE)
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
@@ -2263,15 +2270,17 @@ mod catalog_tests {
 mod shell_csp_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn the_shell_and_its_assets_carry_the_exact_policy() {
+    #[test]
+    fn the_shell_and_its_assets_carry_the_exact_policy() {
         let root = std::env::temp_dir().join(format!("fp-shell-csp-{}", std::process::id()));
         std::fs::create_dir_all(root.join("assets")).unwrap();
         std::fs::write(root.join("index.html"), "<!doctype html>").unwrap();
         std::fs::write(root.join("assets/app.js"), "export {}").unwrap();
-        let root = root.to_str().unwrap();
-        for (path, workspace) in [("/", false), ("/w/files", true), ("/assets/app.js", false)] {
-            let response = serve_shell(root, path, workspace).await.unwrap();
+        std::fs::write(root.join("assets/notes.txt"), "not a file of the Shell").unwrap();
+        let pages = crate::held::Pages::load(&root).unwrap();
+        assert_eq!(page(&pages, "/assets/notes.txt").unwrap_err(), StatusCode::NOT_FOUND);
+        for path in ["/index.html", "/assets/app.js"] {
+            let response = page(&pages, path).unwrap();
             assert_eq!(response.headers()["content-security-policy"],
                 "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
                 "{path}");
