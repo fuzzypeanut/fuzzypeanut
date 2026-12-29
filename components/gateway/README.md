@@ -111,8 +111,9 @@ HTTP/2 allows 8 KiB for it, 16 requests at once and 512 KiB that no request has
 read yet. A connection without a confirmed member runs four requests at once. The
 others on it wait for at most two seconds. These waiting places belong to the
 connection, so one busy client does not take those of another. Up to 1,024 requests
-wait for the 32 slots above. More get `503`. When a request finds no slot, the log
-says `Gateway refused a request: all of its places are taken`, at most once a second.
+wait for the 32 slots above. More get `503` at once. A request whose two seconds in a
+queue run out gets it too. When a request finds no slot, the log says
+`Gateway refused a request: all of its places are taken`, at most once a second.
 
 A head above these limits gets `431`. A browser may send each cookie as a field of
 its own over HTTP/2, so many cookies count as many fields. Cookies that another
