@@ -9,6 +9,7 @@ publish = false
 anyhow = "=1.0.102"
 axum = { version = "=0.8.8", features = ["json", "query"] }
 axum-server = { version = "=0.8.0", features = ["tls-rustls-no-provider"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
 chrono = { version = "=0.4.44", default-features = false, features = ["clock", "serde"] }
 hex = "=0.4.3"
 jsonwebtoken = { version = "=10.3.0", default-features = false, features = ["use_pem", "rust_crypto"] }

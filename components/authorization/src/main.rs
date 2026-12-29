@@ -250,7 +250,12 @@ async fn main() -> Result<()> {
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
-            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+            let mut server = axum_server::bind_rustls(addr, tls);
+            // A proof has at most 8 KiB. The library's own limit for a request head is much larger, and it has none for
+            // the time. An idle connection stays for longer than the 90 seconds for which our clients keep theirs.
+            server.http_builder().http1().timer(hyper_util::rt::TokioTimer::new())
+                .header_read_timeout(std::time::Duration::from_secs(180)).max_buf_size(32 * 1024);
+            server.serve(app.into_make_service()).await?;
         }
         _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
     }

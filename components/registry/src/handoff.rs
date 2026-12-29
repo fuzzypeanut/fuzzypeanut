@@ -437,7 +437,12 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/catalog/install", post(crate::catalog_admin::install_package)
             .layer(DefaultBodyLimit::max(80 * 1024)))
         .layer(DefaultBodyLimit::max(4096)).with_state(db);
-    axum_server::bind_rustls(listen, tls).serve(app.into_make_service()).await.map_err(|_| "LISTENER_UNAVAILABLE")
+    let mut server = axum_server::bind_rustls(listen, tls);
+    // A proof has at most 4 KiB. The library's own limit for a request head is much larger, and it has none for
+    // the time. An idle connection stays for longer than the 90 seconds for which our clients keep theirs.
+    server.http_builder().http1().timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(std::time::Duration::from_secs(180)).max_buf_size(32 * 1024);
+    server.serve(app.into_make_service()).await.map_err(|_| "LISTENER_UNAVAILABLE")
 }
 
 pub async fn manage(db: &PgPool, args: &[&str]) -> Result<Value, &'static str> {
