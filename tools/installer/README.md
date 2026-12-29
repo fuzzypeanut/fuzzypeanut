@@ -17,6 +17,7 @@
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
 | `RELEASE`, `ARCHITECTURES` | Only in a release bundle: its version, whose presence makes `suite.sh` take the release path, and the platforms it was built for |
 | `tests/second-organization.sh` | Sourced by `qualify.sh`: a second organization inherits what the preview lists (PRD 0066 S-13) |
+| `tests/organization-removal.sh` | INSTALL.md section 13 once as a whole, on Compose: two organizations with records in all seven applications, one removed, the other unchanged; run by hand |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
 | `tests/withhold.sh`, `tests/withhold-test.sh` | Keeps the one-time invitation that `install` and `recover-administrator` end with out of public CI logs; its test runs in `installer.yml` `preflight`. A command that hangs is stopped after `FP_WITHHOLD_SECONDS` (default 3600), before the job's own limit, so that its output is still printed |
 | `tests/withhold-errors.mjs`, `tests/withhold-error-test.sh` | Loaded by `tests/browser.sh` before every browser script, also an older one of a pinned platform: removes typed values, invitations, cookies, credentials and passwords from what the script prints and from its uncaught error |
