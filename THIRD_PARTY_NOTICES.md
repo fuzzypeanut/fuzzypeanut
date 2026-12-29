@@ -2,7 +2,7 @@
 
 FuzzyPeanut is licensed under the [Apache License 2.0](LICENSE). It depends on third-party open-source software, each under its own license. Those licenses, copyright notices and attribution requirements are preserved and remain authoritative.
 
-No third-party source is vendored into this repository. Dependencies are fetched by package managers from the committed lock files (`Cargo.lock`, `package-lock.json`, `requirements.lock`) during containerized builds. Container base images are pinned by digest.
+One third-party crate is vendored into this repository, with two corrected functions: sqlx-core 0.8.6 (MIT OR Apache-2.0, copyright 2020 LaunchBadge, LLC), with its license files, in [third-party/](third-party/README.md). All other dependencies are fetched by package managers from the committed lock files (`Cargo.lock`, `package-lock.json`, `requirements.lock`) during containerized builds. Container base images are pinned by digest.
 
 ## Inventory
 
@@ -25,6 +25,6 @@ The complete inventory and compatibility review is in [docs/licenses/](docs/lice
 
 ## Before binary releases
 
-Each published image and frontend artifact must ship a notice bundle that contains the full license texts and copyright notices of the third-party code it contains. That bundle must include the MPL-2.0 source availability statement and the OFL font notices. Producing these bundles is part of release qualification. Source publication does not require them, because no third-party source is vendored.
+Each published image and frontend artifact must ship a notice bundle that contains the full license texts and copyright notices of the third-party code it contains. That bundle must include the MPL-2.0 source availability statement and the OFL font notices. Producing these bundles is part of release qualification. Source publication does not require them: the only vendored third-party source, sqlx-core, contains its own license files.
 
 `tools/distribution/notices.sh` generates these bundles from the locked dependency graph, and every distribution image carries its bundle in `/usr/share/licenses/fuzzypeanut/<image>/` ([docs/licenses](docs/licenses/README.md#notice-bundles-in-images)). The component notice records above are hand-maintained reviews; the generated bundles are authoritative for an artifact.
