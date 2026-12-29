@@ -350,7 +350,7 @@ bash tools/installer/suite.sh outside-access files-external-storage on        # 
 bash tools/installer/suite.sh outside-access calendar-subscriptions add HOST  # or remove HOST, or off for all
 ```
 
-Each command restarts only the application concerned, on Compose and Helm. The choice stays through restarts and updates and is part of the backup, so `restore` and `rollback` return to the choice of that backup. A disabled application stays disabled. On Compose this opens the application's own network, and the application itself connects only to the hosts it accepts. On Helm a network policy also limits the addresses and ports. Contacts has its own command, `contacts-migration-access`.
+Each command restarts only the application concerned, on Compose and Helm. The choice stays through restarts and updates and is part of the backup, so `restore` and `rollback` return to the choice of that backup. A disabled application stays disabled. On Compose this opens the application's own network, and the application itself connects only to the hosts it accepts. That network also reaches your local network, so an attacker who had taken over the application could too. On Helm a network policy also limits the addresses and ports. Contacts has its own command, `contacts-migration-access`.
 
 **Calendar servers.** `HOST` is a name such as `calendar.example.org`, or `calendar.example.org:8443` for another port than 443. `add` looks up its address, shows it and allows only that one.
 

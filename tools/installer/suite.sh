@@ -221,7 +221,7 @@ egress_network() {
     [[ ! -f "$state/workload-$app" ]] || host=$(sed -n 2p "$state/workload-$app")
     if docker network inspect "$name" >/dev/null 2>&1; then
         other=$(docker network inspect "$name" --format '{{range .Containers}}{{println .Name}}{{end}}' | grep -vx "$host" | grep . || true)
-        [[ -z "$other" ]] || fail "Another container uses the network $name: $other. Stop it first."
+        [[ -z "$other" ]] || fail "Another container uses the network $name: $other. Stop it, then run the same command again."
         stop_workload "$app"
     fi
     # Also after an interruption between the two: the container may still name the earlier network.
@@ -269,6 +269,8 @@ start_application() {
 apply_outside_access() {
     if [[ "$fp_target" == kubernetes ]]; then
         release true
+        # Also for a disabled application, which reads them when an administrator enables it.
+        sync_inputs
         # A new Pod, so that a connection opened before does not outlive the policy.
         stop_workload "$1"
     else
@@ -1735,7 +1737,8 @@ teardown() {
     local network
     for network in mail calendar files-external contacts-migration; do
         [[ "$(docker network inspect "${project}_$network" --format '{{.Internal}}' 2>/dev/null)" != false ]] ||
-            docker network rm "${project}_$network" >/dev/null 2>&1 || true
+            docker network rm "${project}_$network" >/dev/null 2>&1 ||
+            echo "Warning: the network ${project}_$network could not be removed and still reaches outside. An earlier release would use it as it is." >&2
     done
 }
 

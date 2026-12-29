@@ -91,3 +91,10 @@ if docker network inspect "${project}_mail" >/dev/null 2>&1 || docker network in
 fi
 [[ "$(network calendar Internal)" == true ]]
 echo 'PASS a restore or a rollback finds no open network of the state before it'
+(
+    take apply_outside_access
+    fp_target=kubernetes
+    for function in release sync_inputs stop_workload; do eval "$function() { echo $function; }"; done
+    [[ "$(apply_outside_access calendar | paste -sd ' ')" == 'release sync_inputs stop_workload' ]]
+)
+echo 'PASS on Helm the approved servers reach the cluster, also for a disabled application'
