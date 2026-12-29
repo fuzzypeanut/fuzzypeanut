@@ -2,13 +2,14 @@
 # Multi-replica recovery and revocation measurements (PRD 0061; PRD 0006 AR-4) on a disposable Restricted K3s node in
 # Docker. Installs the suite with FP_TARGET=helm, runs FP_TEST_REPLICAS (default 3) replicas of every platform service
 # that serves requests, and asks each replica directly, so one slow replica cannot hide behind the Service:
-#   1. policy withdraws one permission of a member: every replica denies the member's next request, and ends the open
-#      downloads and uploads that needed it;
+#   1. policy withdraws one permission of a member (Contacts, Calendar, Files): every replica denies the member's next
+#      request, and ends the open downloads and uploads that needed it;
 #   2. an administrator disables a plugin: every Gateway replica stops serving it;
 #   3. an operator recovers the administrator's account: every replica refuses the old sessions, device credential,
 #      delegated proofs, and open downloads and uploads;
-#   4. one replica of each service, and then PostgreSQL, is lost under load: clients keep or regain service, no
-#      failure is reported as a denial, and every acknowledged write exists exactly once;
+#   4. one replica of each service, then the only Pod of each application, of the object storage and of PostgreSQL, is
+#      lost while clients write to all seven applications: they keep or regain service, no failure is reported as a
+#      denial, and every acknowledged write exists exactly once;
 #   5. the node is killed and started again under load: everything returns without an operator, all seven applications
 #      run, and every write exists exactly once, also one that was in flight and is repeated with the same key.
 # Times are from the authority's own journal, whose clock the node, PostgreSQL and the observer share. The limit is
@@ -190,7 +191,8 @@ install_policy() {
     [[ "$phase" == Succeeded ]] || fail "the policy operator ended: $phase"
 }
 contacts='Contacts through the Gateway'
-sessions=('browser session' "$contacts" 'WebDAV device credential' 'new delegation for the session' 'last delegated proof issued')
+calendar='Calendar through the Gateway'
+sessions=('browser session' "$contacts" "$calendar" 'WebDAV device credential' 'new delegation for the session' 'last delegated proof issued')
 report() { observe report /state/samples.json "$@" | tee -a "$results"; }
 files=('WebDAV device credential' 'open WebDAV download' 'open WebDAV upload')
 # Identity records one refusal for each transfer a withdrawal ended: a download and an upload on each Gateway replica.
@@ -239,6 +241,18 @@ echo "MEASURE policy withdrawal of Contacts from one member" | tee -a "$results"
 report "$withdrawn" 0 "$contacts" 'last delegated proof issued'
 install_policy "$work/policy.json"
 pass 'every replica denied the withdrawn permission within five seconds of its commit and kept serving everything else'
+
+# The same for Calendar.
+jq --arg actor "$actor" '.members[$actor].scopes.deny += ["org.fuzzypeanut.calendar.personal"]' "$work/policy.json" >"$work/withdrawn.json"
+observe_start watch /state/samples.json
+install_policy "$work/withdrawn.json"
+sleep 8
+observe_stop
+withdrawn=$(sql fp_authorization "SELECT extract(epoch FROM max(occurred_at)) FROM policy_operator_journal WHERE actor='replica-test'")
+echo "MEASURE policy withdrawal of Calendar from one member" | tee -a "$results"
+report "$withdrawn" 0 "$calendar"
+install_policy "$work/policy.json"
+pass 'every Gateway replica denied Calendar within five seconds of the policy commit and kept serving everything else'
 
 # The same for Files, with one open download and upload on each Gateway replica. The device credential stays valid.
 cp "$work/with-download.json" "$work/observer/replicas.json"
@@ -293,8 +307,10 @@ browser recover
 browser verify
 pass 'the owner re-enrolled through the replicated services with the account and data intact'
 
-# 4. Loss of one replica of each service, then of PostgreSQL, under continuous reads and writes.
+# 4. Loss of one replica of each service, then of the only Pod of each application, of the object storage and of
+# PostgreSQL, under continuous reads and writes. Files is written over WebDAV, and the recovery ended the old device.
 browser signin
+browser webdav
 configure_observer
 observe absent
 pass 'no part of an interrupted upload became a file'
@@ -308,6 +324,20 @@ for service in "${services[@]}"; do
     platform rollout status "deployment/$service" --timeout=300s >/dev/null
     sleep 10
 done
+for application in contacts files mail calendar documents spreadsheets presentations; do
+    deployment=$(sed -n 2p "$FP_HOME/state/workload-$application") # as in registry-outage.sh
+    pod=$(kubectl -n fp-workloads get pods -l "fuzzypeanut.io/workload=${deployment:?}" -o jsonpath='{.items[0].metadata.name}')
+    events+=("loss of the $application Pod=$(now)")
+    kubectl -n fp-workloads delete pod "${pod:?}" --grace-period=0 --force >/dev/null 2>&1
+    sleep 2
+    kubectl -n fp-workloads rollout status "deployment/$deployment" --timeout=300s >/dev/null
+    sleep 10
+done
+events+=("loss of the object storage=$(now)")
+platform delete pod "$(platform get pods -l app.kubernetes.io/name=storage -o jsonpath='{.items[0].metadata.name}')" --grace-period=0 --force >/dev/null 2>&1
+sleep 2
+platform wait --for=condition=Ready pod -l app.kubernetes.io/name=storage --timeout=300s >/dev/null
+sleep 10
 database "with $replicas replicas of each service, under load"
 unplanned_restarts 'before its planned loss'
 events+=("loss of PostgreSQL=$(now)")
@@ -322,7 +352,7 @@ observe verify /state/load.json | tee -a "$results"
 forward
 browser verify
 unplanned_restarts 'after its planned loss'
-pass 'clients kept or regained service after the loss of one replica of each service and of PostgreSQL; no failure was reported as a denial, and no acknowledged write was lost or repeated'
+pass 'clients kept or regained service after the loss of one replica of each service, of each application, of the object storage and of PostgreSQL; writes went on in all seven applications, no failure was reported as a denial, and no acknowledged write was lost or repeated'
 
 # 5. The node dies and comes back, as after a power cut, except that the host's file cache survives. Nobody runs suite.sh.
 running() { # every Pod's containers are ready and started after $1, so a status from before the restart does not count
@@ -332,8 +362,9 @@ running() { # every Pod's containers are ready and started after $1, so a status
 }
 workloads() { kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o json | jq '[.items[] | select((.status.readyReplicas // 0) >= 1)] | length'; }
 [[ "$(workloads)" == 7 ]] || fail 'the seven applications do not run before the node restart'
-# Eight writers without a pause, so that the kill can meet a write anywhere, also between its commit and its answer. One
-# of them certainly waits: the test holds the lock that Contacts takes for its idempotency key, until the kill.
+# Eight writers of Contacts without a pause, and one of each other application, so that the kill can meet a write
+# anywhere, also between its commit and its answer. One write to Contacts certainly waits: the test holds the lock that
+# Contacts takes for its idempotency key, until the kill.
 contacts_database=
 for database in $(sql postgres "SELECT datname FROM pg_database WHERE datname ~ '^fp_a[0-9a-f]{16}$'"); do
     [[ "$(sql "$database" "SELECT to_regclass('contact_mutation') IS NOT NULL")" == f ]] || contacts_database=$database
@@ -382,7 +413,7 @@ if observe unanswered /state/during.json "$killed" >/dev/null 2>&1; then fail 'a
 observe outages /state/after.json "restart of the node=$killed" | tee -a "$results"
 jq -es '(.[0].unanswered | keys) - (.[1].writes | keys) == []' "$work/observer/before.json" "$work/observer/after.json" >/dev/null ||
     fail 'a write in flight at the kill was never answered on repetition'
-for part in before after; do observe verify "/state/$part.json" | tee -a "$results"; done
+observe verify /state/before.json /state/after.json | tee -a "$results"
 [[ "$(workloads)" == 7 ]] || fail "$(workloads) of seven applications run after the node restart"
 forward
 bash "$suite" health | tee -a "$results"
