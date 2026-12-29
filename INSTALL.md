@@ -533,7 +533,8 @@ It works for an application from the release whose repository contains `maintena
 5. In **Manage plugins**, find the application under the retained data, choose **Review purge**, compare the organization and the application, and confirm. The confirmation is valid for ten minutes.
 6. The data owner approves the same plan in the application's database and runs `components/deploy/data-owner/purge.sh`. It deletes all rows of the organization or none.
 
-   **Files** also has content outside the database. The first run deletes the rows, says how many contents still wait, and signs nothing. Then run the command `remove-content` of the Files image, as its guide says, and run `purge.sh` again when it reports `"left":0`. Files need not be running, so this also works for the last organization.7. Hand the signed receipt to the Registry with `catalog purge complete`. Only then is the removal recorded as done.
+   **Files** also has content outside the database. The first run deletes the rows, says how many contents still wait, and signs nothing. Then run the command `remove-content` of the Files image, as its guide says, and run `purge.sh` again when it reports `"left":0`. Files need not be running, so this also works for the last organization.
+7. Hand the signed receipt to the Registry with `catalog purge complete`. Only then is the removal recorded as done.
 
 `purge.sh` stops without deleting anything if a member of another organization is saving something at that moment. Run it again. Also run it again if it is interrupted or only its receipt is lost: it does not delete a second time. If the confirmation has expired, start again at step 5. A later installation of the application starts empty.
 
