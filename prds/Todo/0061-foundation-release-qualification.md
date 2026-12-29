@@ -102,6 +102,7 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Spreadsheets, content limit.** The limit for large workbooks applies when content is added, not to what was stored before it existed. Close to it, a small edit, a duplicate or a restore can be refused. Apply it evenly and measure more kinds of content.
 - **Documents, Spreadsheets and Presentations, storage.** Deleted files and removed content count towards the member's space until the organization is purged. A purge loses audit records that were not delivered yet. A copy that Spreadsheets makes at an interval can be dropped a little early when the space is full.
 - **OpenAPI files of Documents, Spreadsheets and Presentations.** They do not describe the new refusals for storage and size completely, nor the new fields of the history.
+- **`suite.sh start` with a disabled application.** It warns that the application did not start and advises to start it, although it is meant to stay off. Only the message is wrong. `missing_applications` already treats this case as normal; `start` should use the same check (seen on Helm, 2026-12-29).
 
 ### Observations without a known cause
 
