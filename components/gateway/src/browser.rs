@@ -47,10 +47,19 @@ pub async fn current(State(app): State<Arc<App>>, request: Request) -> Result<Re
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(current)).into_response())
 }
 
+/// Tells the Shell apart whether a server was full or a check failed.
+fn with_busy(answer: Result<Response>) -> Result<Response> {
+    if matches!(answer, Err(super::BUSY)) { Ok(super::busy()) } else { answer }
+}
+
 pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    with_busy(current_organizations(app, request).await)
+}
+
+async fn current_organizations(app: Arc<App>, request: Request) -> Result<Response> {
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let signer = app.membership_key.as_ref().ok_or(UNAVAILABLE)?;
-    let session = timeout(CHECK_TIMEOUT, lookup(&app, &handle, None)).await.map_err(|_| UNAVAILABLE)??
+    let session = timeout(CHECK_TIMEOUT, distinct_lookup(&app, &handle, None)).await.map_err(|_| UNAVAILABLE)??
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let actor = session["actorId"].as_str().filter(|actor| Uuid::parse_str(actor).is_ok()).ok_or(UNAVAILABLE)?;
     let authority = &app.authorization;
@@ -68,7 +77,7 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
         let actor = actor.clone();
         async move {
             if !super::identifier(&org) { return Err(UNAVAILABLE); }
-            let current = timeout(CHECK_TIMEOUT, lookup(&app, &handle, Some(&org)))
+            let current = timeout(CHECK_TIMEOUT, distinct_lookup(&app, &handle, Some(&org)))
                 .await.map_err(|_| UNAVAILABLE)??;
             Ok::<_, StatusCode>(current.filter(|session| session["actorId"] == actor).map(|_| org))
         }
@@ -79,7 +88,7 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
     let labels = allowed.iter().filter_map(|id| {
         memberships["organizationLabels"][id.as_str()].as_str().map(|label| (id,label))
     }).collect::<std::collections::BTreeMap<_,_>>();
-    let mut result = json!({"organizations":allowed,"organizationLabels":labels});
+    let mut result = json!({"organizations":allowed,"organizationLabels":labels,"actorId":actor});
     // Omit installation metadata on the member origin and when sign-in policy
     // has removed every membership. Older authorities may omit the hint.
     if app.administration_only && !allowed.is_empty() {
@@ -394,7 +403,7 @@ async fn authorized_actions(app: Arc<App>, handle: &str, organization: &str, vis
 /// The outcome of one catalog route check. Only a completed allow is visible. A denial excludes the
 /// route; a timeout or any other failure makes its application unavailable, never visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RouteCheck { Visible, Denied, Unavailable }
+enum RouteCheck { Visible, Denied, Unavailable, Busy }
 
 impl RouteCheck {
     /// `None` is a check that did not finish within its timeout.
@@ -402,6 +411,7 @@ impl RouteCheck {
         match checked {
             Some(Ok(())) => Self::Visible,
             Some(Err(DENIED)) => Self::Denied,
+            Some(Err(super::BUSY)) => Self::Busy,
             _ => Self::Unavailable,
         }
     }
@@ -414,20 +424,21 @@ impl RouteCheck {
 fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Option<&str>)
     -> Result<(Applications, std::collections::BTreeSet<String>)>
 {
+    let busy = checked.iter().any(|(_, check)| *check == RouteCheck::Busy);
     let degraded: std::collections::BTreeSet<String> = checked.iter()
-        .filter(|(_, check)| *check == RouteCheck::Unavailable)
+        .filter(|(_, check)| matches!(check, RouteCheck::Unavailable | RouteCheck::Busy))
         .map(|(route, _)| route.plugin_id.clone()).collect();
     let visible_applications: Applications = checked.into_iter()
         .filter(|(route, check)| *check == RouteCheck::Visible && !degraded.contains(&route.plugin_id))
         .map(|(route, _)| (route.plugin_id.clone(), route)).collect();
     if !degraded.is_empty() && (only_plugin.is_some() || visible_applications.is_empty()) {
-        return Err(UNAVAILABLE);
+        return Err(if busy { super::BUSY } else { UNAVAILABLE });
     }
     Ok((visible_applications, degraded))
 }
 
 /// Until when after its start a catalog check without an answer is asked again. An application that is really away must
-/// not hold up the catalog of the others: the Shell waits 1.8 seconds for it.
+/// not hold up the catalog of the others: the Shell asks a second time after one second.
 const REPEAT_UNTIL: std::time::Duration = std::time::Duration::from_millis(800);
 
 /// Asks CHECK once more when it got no answer, never after a refusal and never when Identity had no free place: more
@@ -442,7 +453,7 @@ async fn repeated<T, F: Future<Output = Result<T>>>(check: impl Fn() -> F) -> Re
             check().await
         }
         answer => answer,
-    }.map_err(super::plain)
+    }
 }
 
 async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(Vec<CandidateRoute>, serde_json::Value)> {
@@ -453,7 +464,7 @@ async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(
     let registry = &app.registry;
     let token = app.registry_key.proof("fp.registry", "registry:list-applications",
         json!({"org":organization,"request":"applications","fence":"v1"}))?;
-    let catalog = timeout(CHECK_TIMEOUT, super::json_reply(registry.client
+    let catalog = timeout(CHECK_TIMEOUT, super::registry_reply(registry.client
         .post(registry.url("/internal/v1/registry/applications", None)).bearer_auth(token)
         .json(&json!({"organization":organization})))).await.map_err(|_| UNAVAILABLE)??;
     let routes: Vec<CandidateRoute> = serde_json::from_value(catalog["routes"].clone()).map_err(|_| UNAVAILABLE)?;
@@ -485,14 +496,15 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
         }
     }));
     let checked: Vec<(CandidateRoute, RouteCheck)> = checks.buffered(8).collect().await;
+    let busy = checked.iter().any(|(_, check)| *check == RouteCheck::Busy);
     let (visible, degraded) = assemble_catalog(checked, only_plugin)?;
     if !degraded.is_empty() {
         // One unavailable application is left out instead of hiding every other one (architecture gap D-4).
         eprintln!("Gateway catalog for {organization} omits unavailable applications: {}",
-            degraded.into_iter().collect::<Vec<_>>().join(", "));
+            degraded.iter().cloned().collect::<Vec<_>>().join(", "));
     }
     if only_plugin.is_some() {
-        return Ok(Catalog { visible, optional: OptionalCapabilities::new(), actions: Vec::new(),
+        return Ok(Catalog { visible, unfinished: degraded, busy, optional: OptionalCapabilities::new(), actions: Vec::new(),
             points: serde_json::Map::new() });
     }
     let claims = serde_json::from_value::<Vec<OptionalRoute>>(catalog["optional"].clone()).unwrap_or_default();
@@ -506,11 +518,15 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                 authorized_optional(app.clone(), handle, organization, &visible, claims)).await.unwrap_or_default()
         },
         authorized_actions(app.clone(), handle, organization, &visible, offers));
-    Ok(Catalog { visible, optional, actions, points })
+    Ok(Catalog { visible, unfinished: degraded, busy, optional, actions, points })
 }
 
 struct Catalog {
     visible: Applications,
+    /// Applications that are left out because a check of theirs did not finish.
+    unfinished: std::collections::BTreeSet<String>,
+    /// Whether one of these checks found no free place at Identity.
+    busy: bool,
     optional: OptionalCapabilities,
     actions: Vec<ActionOffer>,
     points: serde_json::Map<String, serde_json::Value>,
@@ -533,12 +549,18 @@ fn browser_actions(actions: Vec<ActionOffer>, launchable: &std::collections::BTr
 }
 
 pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    with_busy(current_applications(app, request).await)
+}
+
+async fn current_applications(app: Arc<App>, request: Request) -> Result<Response> {
     if app.administration_only { return Err(StatusCode::NOT_FOUND); }
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
-    let Catalog { visible: applications, mut optional, actions, points } =
-        authorized_catalog(app, &handle, organization, None).await?;
+    let open = crate::opened::named(request.headers())?;
+    let Catalog { visible: applications, unfinished, busy, mut optional, actions, points } =
+        authorized_catalog(app.clone(), &handle, organization, None).await?;
+    let unchecked = app.opened.unchecked(&handle, organization, open, |plugin| applications.contains_key(plugin), &unfinished);
     let available = std::env::var_os("FP_FRONTEND_BLOBS").is_some();
     let launchable = |route: &CandidateRoute| available && route.entry_digest.as_deref()
         .and_then(|digest| digest.strip_prefix("sha256:")).is_some_and(super::hex_digest);
@@ -557,8 +579,13 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
         if let Some(parent) = parent { item["navigationParent"] = json!(parent); }
         item
     }).collect();
-    Ok(([(header::CACHE_CONTROL, "no-store")],
-        axum::Json(json!({"applications":summary,"actions":actions,"points":points}))).into_response())
+    let mut reply = json!({"applications":summary,"actions":actions,"points":points});
+    if !unchecked.is_empty() {
+        reply["unchecked"] = json!(unchecked);
+        // As the header of a refused catalog (`busy` in main.rs).
+        if busy { reply["retryAfter"] = json!(1); }
+    }
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(reply)).into_response())
 }
 
 async fn declarations(app: &App, organization: &str, route: &CandidateRoute) -> Result<Vec<serde_json::Value>> {
@@ -588,7 +615,7 @@ pub async fn application_settings(State(app): State<Arc<App>>,
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
-    let mut catalog = authorized_catalog(app.clone(), &handle, organization, Some(&plugin)).await?;
+    let mut catalog = authorized_catalog(app.clone(), &handle, organization, Some(&plugin)).await.map_err(super::plain)?;
     let route = catalog.visible.remove(&plugin).filter(|r| r.has_settings).ok_or(DENIED)?;
     let path = format!("{}/settings",route.path);
     // A nested effective route can have a different permission from the application root.
@@ -615,13 +642,13 @@ pub async fn module_asset(State(app): State<Arc<App>>,
         || request.uri().query().is_some() { return Err(INVALID); }
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let expected = format!("sha256:{hash}");
-    let visible = authorized_catalog(app.clone(), &handle, &org, Some(&plugin)).await?.visible;
+    let visible = authorized_catalog(app.clone(), &handle, &org, Some(&plugin)).await.map_err(super::plain)?.visible;
     if visible.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
     }
     let root = std::env::var("FP_FRONTEND_BLOBS").map_err(|_| StatusCode::NOT_FOUND)?;
     let bytes = app.modules.get(root.as_ref(), &hash).await?;
-    let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await?.visible;
+    let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await.map_err(super::plain)?.visible;
     if current.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -2299,6 +2326,14 @@ mod catalog_tests {
         assert_eq!(served, json!({"contacts.contact-actions":{"fields":{"email":{"maxLength":254,"format":"email"}}}}));
     }
 
+    #[test]
+    fn only_a_full_server_makes_the_shell_wait() {
+        let full = with_busy(Err(crate::BUSY)).unwrap();
+        assert_eq!((full.status(), &full.headers()[header::RETRY_AFTER]), (UNAVAILABLE, &"1".parse().unwrap()));
+        assert_eq!(with_busy(Err(UNAVAILABLE)).unwrap_err(), UNAVAILABLE);
+        assert_eq!(with_busy(Err(DENIED)).unwrap_err(), DENIED);
+    }
+
     #[tokio::test]
     async fn a_catalog_check_is_repeated_without_an_answer_and_never_after_a_refusal() {
         use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -2318,7 +2353,7 @@ mod catalog_tests {
         let started = tokio::time::Instant::now();
         assert_eq!(ask(&[Err(UNAVAILABLE)]).await, Err(UNAVAILABLE));
         assert_eq!(asked.load(Relaxed), 2, "once more only");
-        assert_eq!(ask(&[Err(crate::BUSY), Ok(())]).await, Err(UNAVAILABLE));
+        assert_eq!(ask(&[Err(crate::BUSY), Ok(())]).await, Err(crate::BUSY));
         assert_eq!(asked.load(Relaxed), 1, "Identity had no free place");
         assert!(started.elapsed() < std::time::Duration::from_millis(1000));
         // A check that failed late is not asked again.
@@ -2339,6 +2374,7 @@ mod catalog_tests {
         assert_eq!(RouteCheck::of(Some(Err(UNAVAILABLE))), RouteCheck::Unavailable);
         assert_eq!(RouteCheck::of(Some(Err(INVALID))), RouteCheck::Unavailable);
         assert_eq!(RouteCheck::of(None), RouteCheck::Unavailable);
+        assert_eq!(RouteCheck::of(Some(Err(crate::BUSY))), RouteCheck::Busy);
     }
 
     #[test]
@@ -2395,6 +2431,10 @@ mod catalog_tests {
 
     #[test]
     fn a_requested_application_that_cannot_be_checked_is_unavailable() {
+        assert_eq!(assemble_catalog(vec![(route("mail", false), RouteCheck::Busy)], None).err(), Some(crate::BUSY));
+        let (visible, degraded) = assemble_catalog(vec![(route("mail", false), RouteCheck::Busy),
+            (route("calendar", false), RouteCheck::Visible)], None).unwrap();
+        assert_eq!((plugins(&visible), degraded.contains("mail")), (vec!["calendar"], true));
         assert_eq!(assemble_catalog(vec![(route("mail", false), RouteCheck::Unavailable)], Some("mail")).err(),
             Some(UNAVAILABLE));
         let (visible, _) = assemble_catalog(vec![(route("mail", false), RouteCheck::Visible)], Some("mail")).unwrap();

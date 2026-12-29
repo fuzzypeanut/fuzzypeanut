@@ -1,0 +1,12 @@
+/* For away.ts. content-visibility also hides shadow roots, frames, open dialogs and elements whose own style makes them
+   visible. */
+html[data-fp-away] body > *:not(.fp-away) { content-visibility: hidden !important; }
+html[data-fp-away] body *:not(.fp-away, .fp-away *) { visibility: hidden !important; }
+.fp-away[open] { position: fixed; inset: 0; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 1.5rem; border: 0; border-radius: 0; display: grid; place-content: center;
+  background: var(--canvas, Canvas); color: var(--text, CanvasText); font-size: 1.375rem; line-height: 1.5; text-align: center; }
+.fp-away:focus { outline: none; }
+.fp-away::backdrop { background: var(--canvas, Canvas); }
+.fp-away p { max-width: 32rem; margin: 0; }
+/* The message of the next page, when no answer came. */
+.fp-reloaded { margin: .55rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem; }

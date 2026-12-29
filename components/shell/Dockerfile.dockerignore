@@ -17,6 +17,7 @@ components/shell/tests
 !components/shell/tests/application-module.mjs
 !components/shell/tests/reload.mjs
 !components/shell/tests/catalog-refresh.mjs
+!components/shell/tests/confirmation.mjs
 !components/shell/tests/confirmed-write.mjs
 !components/shell/tests/settings-list.mjs
 !components/shell/tests/contextual-actions.mjs

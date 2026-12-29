@@ -231,7 +231,7 @@ pub(crate) async fn bounded(request: Request, next: Next) -> Response {
     if request.headers().len() > FIELDS { return StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE.into_response(); }
     let Some(Turn { _permit, running }) = connection.turn().await else {
         crate::places::refused();
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        return crate::busy();
     };
     next.run(request).await.map(|body| Body::new(Answer { body, _running: running, _begun: begun }))
 }
