@@ -20,6 +20,8 @@ registry_outage() {
         docker exec "$(service_container controller)" /usr/local/bin/fp-deployment-controller reconcile-connected \
             compose household "$request" "$fence" >"$work/outage" 2>&1 || status=$?
         docker unpause "$registry" >/dev/null
+        # The controller waits 3 seconds for Docker's answer. On a busy host the removal it ordered ends later.
+        for _ in $(seq 1 60); do docker inspect "$host" >/dev/null 2>&1 || break; sleep 1; done
         ! docker inspect "$host" >/dev/null 2>&1 || { echo 'Contacts still has a container' >&2; exit 1; }
     fi
     [[ $status != 0 ]] && grep -q HANDOFF_UNAVAILABLE "$work/outage" || { cat "$work/outage" >&2; exit 1; }
