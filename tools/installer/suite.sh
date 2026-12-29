@@ -1715,8 +1715,9 @@ restore() {
     restore_cluster "$source"
     database_up
     # A full-cluster dump always re-creates the connected superuser, which fails harmlessly; any other error stops.
+    # The last grep reads everything: with -q it ends at the first match, and pipefail would hide a long list of errors.
     gunzip -c "$source/postgres.sql.gz" | load_database >/dev/null 2>"$home/.restore-errors"
-    if grep -v -e 'role "postgres" already exists' -e 'current user cannot be dropped' "$home/.restore-errors" | grep -q 'ERROR'; then
+    if grep -v -e 'role "postgres" already exists' -e 'current user cannot be dropped' "$home/.restore-errors" | grep 'ERROR' >/dev/null; then
         cat "$home/.restore-errors" >&2
         fail 'The database restore reported errors. The installation is stopped; rerun restore after fixing the cause.'
     fi

@@ -96,11 +96,11 @@ rebaseline=
 if [[ "$base" == providers ]]; then
     rebaseline='PRD 0043: from this checkout to Contacts and Files release bumps, not from an earlier revision'
     printf 'REBASELINED upgrading from this checkout to Contacts and Files release bumps on top of it (PRD 0043)\n' | tee -a "$results"
-elif ! git show "$base:$suite" | grep -q '^source_applications()'; then
+elif ! git show "$base:$suite" | grep '^source_applications()' >/dev/null; then
     rebaseline='decision Q8: from this checkout, not from the base revision'
     printf 'REBASELINED %s predates installing the applications from the local source (PRD 0031, decision Q8); upgrading from this checkout to Contacts and Files release bumps on top of it instead\n' \
         "$(git rev-parse --short=12 "$base")" | tee -a "$results"
-elif git show "$base:$suite" | grep -q 'plugin="org\.example\.\$1"'; then
+elif git show "$base:$suite" | grep 'plugin="org\.example\.\$1"' >/dev/null; then
     # PRD 0040 R-12: install the base revision's org.example applications and prove that update refuses them.
     old=$(git rev-parse --short=12 "$base")
     git worktree add --detach "$earlier" "$base" >/dev/null

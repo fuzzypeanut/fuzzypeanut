@@ -543,7 +543,7 @@ prepare_image() {
             .repository + "@" + .index.digest' "$entry")
         if [[ -n "$signed_image" ]]; then
             signed_tag=$(docker image inspect "$signed_image" --format '{{range .RepoTags}}{{println .}}{{end}}' 2>/dev/null |
-                awk -F: -v name="fuzzypeanut-$app" '$1 == name && NF == 2 {print $2; exit}') || signed_tag=
+                awk -F: -v name="fuzzypeanut-$app" '$1 == name && NF == 2 && !found++ {print $2}') || signed_tag=
             if [[ -n "$signed_tag" ]]; then tag=$signed_tag; fi
         fi
     fi
