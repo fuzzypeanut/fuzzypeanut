@@ -103,7 +103,9 @@ requests share 32 slots of their own and wait up to two seconds for one. Open
 answers, such as downloads, have 128 slots, at most 32 for each account and 96 for
 each organization. A request waits up to a second for one before it gets `503`.
 
-CardDAV and CalDAV answers take the same slots and go to the device as it reads them.
+CardDAV and CalDAV answers take the same slots and go to the device as it reads them,
+whatever their size. One ends when the device takes nothing for 30 seconds, when its
+password or access is withdrawn, and after ten minutes.
 
 The gateway reads the files of the Shell, together at most 4 MiB, when it starts. All
 clients get the same copy, and so do all that load the same application module. An update

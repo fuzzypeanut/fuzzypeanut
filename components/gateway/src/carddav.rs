@@ -270,12 +270,15 @@ fn authenticate(dav: Dav) -> Response {
 pub(crate) struct Admission {
     access: Access,
     command: Value,
+    /// When the answer must have ended. None for Files, whose downloads may be large.
+    until: Option<Instant>,
 }
 
 impl Admission {
     /// The credential, the member's policy and the provider's exact route again, for a transfer that is still open.
     pub(crate) async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
+        if self.until.is_some_and(|until| started >= until) { return Err(StatusCode::REQUEST_TIMEOUT); }
         let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
         Ok((proof, Confirmation::new(started)))
     }
@@ -375,7 +378,7 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     let namespace = provider.dav();
     // From here on Identity records only a refusal, not another use of the credential.
     command["recheck"] = json!(true);
-    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command }, binding }))
+    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command, until: None }, binding }))
 }
 
 /// The request to the provider with the protocol's forwarded headers. A repeated header is refused.
@@ -453,7 +456,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
             buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE);
     }
     let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
-    let Some(Admitted { mut proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+    let Some(Admitted { mut proof, workload, namespace, mut admission, binding }) = admitted else { return Ok(authenticate(dav)) };
     let mut slots = place;
     let mut upload = Upload::new(body, app.pace, BODY_LIMIT);
     let small = upload.small().await?;
@@ -474,6 +477,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     let (upstream, confirmed) = timeout(CHECK_TIMEOUT, dispatch(outbound, None, confirmed, || admission.check(&binding))).await
         .map_err(|_| UNAVAILABLE)??;
     let mut response = reply(&upstream, dav)?;
+    admission.until = Some(Instant::now() + app.pace.held);
     if let Some(size) = upstream.content_length().filter(|size| *size > 0) { response = response.header(header::CONTENT_LENGTH, size); }
     response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
         buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE)

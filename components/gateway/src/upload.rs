@@ -174,8 +174,9 @@ mod tests {
                 let proof = unique_header(request.headers(), "authorization").unwrap().rsplit('.').nth(1).unwrap().to_owned();
                 let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof).unwrap()).unwrap();
                 serving.served.fetch_add(1, Ordering::AcqRel);
+                if request.uri().path().ends_with("/large") { return vec![b'x'; EXPORT].into_response(); }
                 let body = to_bytes(request.into_body(), REQUEST_LIMIT).await.unwrap();
-                Json(json!({"size":body.len(),"proof":claims["number"]}))
+                Json(json!({"size":body.len(),"proof":claims["number"]})).into_response()
             })
             .layer(axum::extract::DefaultBodyLimit::disable());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -521,6 +522,31 @@ mod tests {
         assert!((2..5).contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
         tokio::time::sleep(TICK).await;
         assert_eq!(app.exports.all.available_permits(), EXPORTS.all);
+    }
+
+    #[tokio::test]
+    async fn an_answer_for_a_device_ends_after_its_total_time_or_a_withdrawal() {
+        use crate::carddav::{Dav, serve};
+        use futures_util::StreamExt;
+        for withdrawn in [false, true] {
+            let (world, _) = members(1).await;
+            let mut app = app(world.clone()).await;
+            if !withdrawn { app.pace.held = Duration::from_secs(3); }
+            let app = Arc::new(app);
+            let login = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", Uuid::new_v4(), handle(0)));
+            let start = Instant::now();
+            let response = serve(app.clone(), Dav::Contacts, Request::builder().method("REPORT").uri("/dav/carddav/books/large")
+                .header("authorization", format!("Basic {login}")).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(app.answers.all.available_permits(), ANSWERS.all - 1);
+            world.withdrawn.store(withdrawn, Ordering::Release);
+            let mut body = response.into_body().into_data_stream();
+            while body.next().await.unwrap().is_ok() { tokio::time::sleep(TICK).await; }
+            let limit = if withdrawn { 0..3 } else { 2..5 };
+            assert!(limit.contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
+            tokio::time::sleep(TICK).await;
+            assert_eq!(app.answers.all.available_permits(), ANSWERS.all);
+        }
     }
 
     /// The whole answer that a transfer holds, and whether anything still refers to it.
