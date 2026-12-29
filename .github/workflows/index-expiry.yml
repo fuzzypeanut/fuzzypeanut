@@ -1,0 +1,20 @@
+# Reports a signed index that ages, because its weekly signing failed or still waits for an approval (PRD 0095 R-5). It
+# reads only the public site. It is not part of the release workflows: a waiting run there would hold it up as well.
+name: Index expiry
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  expiry:
+    if: github.ref == 'refs/heads/main' && vars.FP_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/distribution/check-served.sh expiry

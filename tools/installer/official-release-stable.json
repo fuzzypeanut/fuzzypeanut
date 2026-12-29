@@ -11,12 +11,12 @@
     ],
     "expiresDays": 30,
     "indexKeyId": "org.fuzzypeanut.stable-index-1",
-    "indexKeyFingerprint": "UNSET-owner-actions-2-and-3"
+    "indexKeyFingerprint": "UNSET-stable-setup-in-owner-checklist"
   },
   "publisher": {
     "keyId": "org.fuzzypeanut.stable-release-1",
-    "publicKey": "UNSET-owner-actions-2-and-3",
-    "fingerprint": "UNSET-owner-actions-2-and-3"
+    "publicKey": "UNSET-stable-setup-in-owner-checklist",
+    "fingerprint": "UNSET-stable-setup-in-owner-checklist"
   },
   "overlapPublishers": [],
   "revokedPublishers": []

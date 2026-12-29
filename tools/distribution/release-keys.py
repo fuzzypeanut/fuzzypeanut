@@ -17,6 +17,9 @@ Registry keeps every key it ever trusted under its ID and can only mark it revok
   revoke-publisher OFFICIAL KEY_ID           the same for a compromised key, which is also named in
                                              `revokedPublishers`: a rollback does not trust it again (PRD 0095 R-19)
   index-key OFFICIAL INDEX_KEY KEY_ID        commit a new index key: its fingerprint and key ID replace the old ones
+  previous OFFICIAL SUITE_JSON INDEX_JSON    name the published release made before a change of the signing or index
+                                             key, and its index: only these are still read with the release's own
+                                             keys (PRD 0095 R-10)
   select OFFICIAL KEY KEY                    print which of the two publisher secrets (FP_RELEASE_PUBLISHER_KEY and
                                              FP_RELEASE_PUBLISHER_KEY_NEXT; empty when unset) is the signing key
 
@@ -107,6 +110,10 @@ def validate(document):
     if not all(isinstance(key_id, str) and KEY_ID.fullmatch(key_id) for key_id in revoked) \
             or len(set(revoked)) != len(revoked) or seen & set(revoked):
         raise SystemExit("official-release.json: revokedPublishers holds a repeated, invalid or still committed key ID")
+    # The index too: an old index key that was stolen could otherwise sign one without the revocations.
+    named = [document.get(field) for field in ("previousSuite", "previousIndex") if field in document]
+    if named and (len(named) != 2 or not all(isinstance(value, str) and re.fullmatch(r"sha256:[a-f0-9]{64}", value) for value in named)):
+        raise SystemExit("official-release.json: previousSuite and previousIndex must be the digests of one release's suite.json and index.json")
     if not re.fullmatch(r"[a-f0-9]{64}", document["source"]["indexKeyFingerprint"]):
         raise SystemExit("official-release.json has no index key fingerprint yet (PRD 0040 owner actions 2 and 3: generate the keys, then `fill`)")
     return document
@@ -212,6 +219,17 @@ def index_key(official, key, key_id):
     save(official, document)
 
 
+def previous(official, suite, index):
+    document, _ = committed(official)
+    suite, index = Path(suite).read_bytes(), Path(index).read_bytes()
+    if json.loads(suite).get("channel") != document["channel"]:
+        raise SystemExit("That suite.json is not a release of this channel")
+    if json.loads(index).get("source", {}).get("name") != document["source"]["name"]:
+        raise SystemExit("That index.json is not an index of this channel")
+    document["previousSuite"], document["previousIndex"] = ("sha256:" + sha256(data).hexdigest() for data in (suite, index))
+    save(official, document)
+
+
 def select(official, first, second):
     """Prints which of the two publisher secret files holds the committed signing key; an empty file is an unset
     secret. During a rotation the new key waits in the second secret until the commit makes it the signing key."""
@@ -225,7 +243,7 @@ def select(official, first, second):
 COMMANDS = {"fill": (fill, 3), "check": (check, 3), "check-index": (check_index, 2), "pem": (pem, 1), "trust": (trust, 1),
             "fingerprint": (fingerprint, 1), "add-publisher": (add_publisher, 3), "sign-with": (sign_with, 2),
             "remove-publisher": (remove_publisher, 2), "revoke-publisher": (revoke_publisher, 2),
-            "index-key": (index_key, 3), "select": (select, 3)}
+            "index-key": (index_key, 3), "select": (select, 3), "previous": (previous, 3)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])

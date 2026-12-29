@@ -226,11 +226,40 @@ class Address(unittest.TestCase):
         official = json.loads(OFFICIAL.read_text())
         self.assertEqual(official["channel"], "development")
         self.assertEqual(official["source"]["url"], "https://fuzzypeanut.github.io/fuzzypeanut/dev/")
-        workflow = (REPOSITORY / ".github/workflows/release.yml").read_text()
-        # The pages job checks each served tree below the root of the site; publish and resign compare their own /dev/.
+        workflow = (REPOSITORY / ".github/workflows/pages.yml").read_text()
+        # The shared Pages job assembles both trees and checks each served one below the root of the site.
         self.assertIn(f"URL: {official['source']['url'].removesuffix('dev/')}\n", workflow)
         self.assertIn("for tree in dev stable; do\n", workflow)
-        self.assertEqual(workflow.count('"$RUNNER_TEMP/site/pages/dev"'), 2)
+        self.assertIn("release.sh pages ghcr.io/fuzzypeanut tools/installer/official-release.json", workflow)
+
+    def test_each_workflow_reaches_only_its_own_keys(self):
+        """R-10, A-7: a job with a stable key names a stable environment, and none of them can write packages with it."""
+        workflows = REPOSITORY / ".github/workflows"
+        for path in workflows.glob("*.yml"):
+            text = path.read_text()
+            self.assertEqual("secrets.FP_STABLE_" in text, path.name == "stable.yml", path.name)
+            self.assertNotIn("secrets: inherit", text, path.name)
+        stable = (workflows / "stable.yml").read_text()
+        self.assertNotIn("secrets.FP_RELEASE_", stable)
+        self.assertNotIn("pull_request", stable)
+        jobs = {block.split(":", 1)[0].strip(): block for block in stable.split("\njobs:\n")[1].split("\n\n  ")
+                if not block.lstrip().startswith("#")}
+        jobs |= {block.split("\n  ")[1].split(":")[0]: block for block in stable.split("\njobs:\n")[1].split("\n\n  ")
+                 if block.startswith("#")}
+        self.assertEqual(set(jobs), {"check", "sign", "smoke", "publish", "resign", "revoke", "pages"})
+        for name, block in jobs.items():
+            environment = {"sign": "stable", "resign": "stable-index", "revoke": "stable"}.get(name)
+            self.assertEqual("environment:" in block, environment is not None, name)
+            self.assertEqual("secrets.FP_STABLE_INDEX_KEY" in block, environment is not None, name)
+            self.assertEqual("secrets.FP_STABLE_PUBLISHER_KEY" in block, name == "sign", name)
+            if environment:
+                self.assertIn(f"    environment: {environment}\n", block)
+        self.assertNotIn("packages: write", jobs["sign"])
+        # R-13: a revocation is final. Only a run by hand on main that gives a reason makes one, and it promotes nothing.
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.revoke != '' && github.ref == 'refs/heads/main' &&",
+                      jobs["revoke"])
+        self.assertIn("inputs.revoke == ''", jobs["check"])
+        self.assertIn("write-keys.sh --index-only", jobs["revoke"])
 
 
 if __name__ == "__main__":

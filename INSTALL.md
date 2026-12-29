@@ -110,6 +110,20 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
+**Stable releases.** None has been published yet; `/stable/` will hold them from 1.0.0 on ([PRD 0095](prds/Todo/0095-stable-releases.md)). They are installed, updated and verified in the same way, with `https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh` and the keys in `tools/installer/official-release-stable.json`. A stable installation only updates to stable releases. An installation moves from development to stable with its data, once, by an `update` with the stable address:
+
+```bash
+curl -fsS https://fuzzypeanut.github.io/fuzzypeanut/stable/suite.json | jq -r .candidate.version        # made from this development release
+cat "${FP_HOME:-$HOME/.local/share/fuzzypeanut}/tag"                                                    # what this installation runs
+FP_RELEASE_URL=https://fuzzypeanut.github.io/fuzzypeanut/stable/ \
+  bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
+```
+
+- **A stable release holds the code of the development release it was made from.** An installation of a newer development release is refused, because older code would run on newer data. Do not update it to the newest development release for this step. If you want to move to 1.0.0, stay on its candidate, whose version the project announces, until 1.0.0 is out. An installation that is newer already waits for the next stable release made from its version or a later one. It goes on running until then.
+- The development release must trust the stable publisher key. Releases made shortly before 1.0.0 do, the candidate among them. An older installation is refused; it can only move by way of a development release that is not newer than the candidate.
+
+A refused installation stays as it is. After the step it follows stable releases, and its installer refuses development releases. Only `rollback` returns to the development release, from the backup made before the update; whatever was written since is lost.
+
 **On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
 
 ### From source
