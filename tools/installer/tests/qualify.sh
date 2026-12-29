@@ -207,7 +207,7 @@ bash "$suite" health
 browser verify
 pass 'after a Docker daemon restart, start recovered every application with its data'
 
-bash "$suite" backup "$work/backup"
+expired_backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the backup directory is 0700 and every backup file is 0600'
@@ -218,6 +218,7 @@ bash "$suite" remove --delete-data
 pass 'remove --delete-data deleted the installation and its volumes'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
+renewed_by_restore
 bash "$suite" health
 workloads_running 'after restore'
 browser signin

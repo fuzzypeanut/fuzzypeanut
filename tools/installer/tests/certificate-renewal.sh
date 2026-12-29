@@ -92,6 +92,18 @@ running_since() {
             xargs docker inspect --format '{{.Name}} {{.State.StartedAt}}' | sort
     fi
 }
+# expired_backup DIRECTORY: a backup whose certificates have all expired, as one is after 90 days. The services keep the
+# certificates that they read when they started.
+expired_backup() {
+    age_certificates all -1
+    bash "$suite" backup "$1"
+    certificate_tool /certificates.py reissue 91 >/dev/null
+}
+# After its restore.
+renewed_by_restore() {
+    certificate_tool /certificates.py check 80 >/dev/null || { echo 'The restore did not renew every certificate.' >&2; exit 1; }
+    pass 'the restore of a backup whose certificates had expired renewed all of them'
+}
 certificate_renewal() {
     local name end document status started
     # A start would renew them, so on Compose the services are restarted without the installer. On Helm they go on with
