@@ -236,7 +236,7 @@ pub(crate) async fn discover(State(app): State<Arc<App>>, request: Request) -> R
         .map_err(|_| UNAVAILABLE)
 }
 
-fn reader(headers: &HeaderMap) -> Option<(Uuid, String)> {
+pub(crate) fn reader(headers: &HeaderMap) -> Option<(Uuid, String)> {
     let raw = unique_header(headers, "authorization")?;
     let (scheme, value) = raw.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("basic") || value.len() > 128 {
@@ -444,6 +444,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
         let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
         let slots = app.streams.open(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
         drop(place);
+        app.places.recognize(&secret, parts.extensions.get());
         let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
         let body = (parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING))
             .then_some(body);

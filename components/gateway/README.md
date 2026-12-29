@@ -80,7 +80,7 @@ sends nothing for 30 seconds. A body that is larger than 256 KiB or takes longer
 than 20 ms first needs a session with access to the route. It then leaves
 the shared request slots for one of 24 upload slots, at most 6 for each account
 and 16 for each organization; more get `503`. These uploads are held in memory,
-so do not lower the container's memory limit of 256 MiB. Settings writes and
+so do not lower the container's memory limit of 512 MiB. Settings writes and
 package admission on the administration origin follow the same rules, and so do
 CardDAV and CalDAV requests, with at most 256 KiB, once the device's password has
 been checked. Contacts takes 200 KB for one contact with its photo.
@@ -91,6 +91,13 @@ access is still checked for every request. All other requests share 32 slots of
 their own and wait up to two seconds for one. Open answers, such as downloads,
 have 128 slots, at most 32 for each account and 96 for each organization. A
 request waits up to a second for one before it gets `503`.
+
+The gateway keeps up to 1,024 connections of members, at most 32 for each account,
+and 256 others. When there are more others, the address with the most of them loses
+its oldest one. An IPv6 address counts as its /64 network. Clients behind one
+address, such as a proxy or NAT, share its part until they have signed in. HTTP/1
+gives the head of a request 30 seconds and 32 KiB. HTTP/2 allows 16 KiB for it,
+64 requests at once and 512 KiB that no request has read yet.
 
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for

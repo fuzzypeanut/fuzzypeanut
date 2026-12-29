@@ -22,7 +22,11 @@ fn key(secret: &str) -> Digest {
     digest(&SHA256, secret.as_bytes()).as_ref().try_into().expect("SHA-256 has 32 bytes")
 }
 
-/// What identifies a connected device.
+/// What a request identifies its member with: a session, or a device's ID and password.
+pub(crate) fn secret(headers: &HeaderMap) -> Option<String> {
+    session(headers).or_else(|| carddav::reader(headers).map(|(id, password)| device(id, &password)))
+}
+
 pub(crate) fn device(id: Uuid, password: &str) -> String { format!("{id}:{password}") }
 
 impl Places {
@@ -53,8 +57,23 @@ impl Places {
         Ok(vec![place.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?])
     }
 
+    /// Keeps the connection of a known member when there are too many others.
+    pub(crate) fn recognize(&self, secret: &str, connection: Option<&connection::Refusal>) {
+        if let (Some(connection), Some(account)) = (connection, self.account(secret)) { connection.member(account); }
+    }
+
     #[cfg(test)]
     pub(crate) fn free(&self) -> (usize, usize) {
         (self.members.all.available_permits(), self.strangers.available_permits())
     }
+}
+
+/// Around every request, because the first one of a connection is what tells who its client is.
+pub(crate) async fn recognize(State(app): State<Arc<App>>, request: Request, next: axum::middleware::Next) -> Response {
+    let (secret, connection) = (secret(request.headers()), request.extensions().get().cloned());
+    let recognize = || if let Some(secret) = &secret { app.places.recognize(secret, connection.as_ref()); };
+    recognize();
+    let response = next.run(request).await;
+    recognize();
+    response
 }

@@ -933,6 +933,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         // is not used for the request.
         let (proof, _) = access.check(&binding).await?;
         slots = access.app.uploads.open(None, account(&proof).ok_or(UNAVAILABLE)?, org)?;
+        access.app.places.recognize(&access.handle, parts.extensions.get());
         upload.rest().await?;
     }
     // The access that counts is that after the last byte.
@@ -1108,9 +1109,9 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/finish", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
-        .fallback(proxy).with_state(app);
-    let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections));
-    connection::limit(server.http_builder());
+        .fallback(proxy).layer(axum::middleware::from_fn_with_state(app.clone(), places::recognize)).with_state(app);
+    let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::default()));
+    connection::limit(server.http_builder(), connection::HEAD_TIME);
     server.serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
 }
 
@@ -1268,7 +1269,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections).serve(router.into_make_service()));
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections::default()).serve(router.into_make_service()));
         let withdraw = move || {
             // The check that is in flight at the withdrawal has read the old authority, and answers late.
             delay.store(1800, Ordering::Release);
@@ -1345,7 +1346,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections).serve(router.into_make_service()));
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections::default()).serve(router.into_make_service()));
         let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
         let mut received = Vec::new();
         for (path, end) in [("/first", "0\r\n\r\n"), ("/second", "answered")] {
