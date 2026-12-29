@@ -522,7 +522,7 @@ revoke_version() {
     [[ -n "$signed" ]] ||
         fail "source:$target is not signed with a publisher key that is still trusted: $(cat "$out/revoked.err"). The first release after a publisher key is withdrawn marks that key's versions revoked"
     registry_tool -v "$out/revoked/site/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint" --local >/dev/null ||
-        fail "source:$target has an index of an earlier index key, so $version cannot be revoked by itself. Withdraw the publisher key that signed it (docs/release-keys.md)"
+        fail "source:$target has an index of an earlier index key, so $version cannot be marked revoked by itself. It is no longer offered, so usually nothing needs to be done. Withdraw the publisher key only if it was stolen: that revokes every release signed with it, also the current one (docs/release-keys.md)"
     py tools/distribution/release-image.py revoke "$out/index-unsigned.json" "$out/pulled/site" "$out/revoked/site" "$version" "$reason" \
         >"$out/index-revoked.json"
     mv "$out/index-revoked.json" "$out/index-unsigned.json"
