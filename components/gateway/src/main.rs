@@ -640,8 +640,13 @@ impl Access {
     }
 
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
+        self.distinct_check(binding).await.map_err(plain)
+    }
+
+    /// Like `check`, but BUSY when Identity had no free place. For `recheck`.
+    async fn distinct_check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
-        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?.map_err(plain);
+        let checked = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)?;
         match &checked {
             Ok((proof, _)) => self.app.places.note(&self.handle, account(proof)),
             Err(DENIED) => self.app.places.note(&self.handle, None),
@@ -686,15 +691,22 @@ impl Confirmation {
     }
 }
 
-/// Check again. A refusal ends at once; a check without an answer is repeated until CONFIRMATION_LIMIT.
+/// How long an open transfer leaves Identity alone after it had no free place.
+const BUSY_PAUSE: Duration = Duration::from_secs(1);
+
+/// Check again. A refusal ends at once; a check without an answer is repeated until CONFIRMATION_LIMIT, and one for
+/// which Identity was BUSY after a longer pause. This never returns BUSY.
 async fn recheck<F: Future<Output = Result<(String, Confirmation)>>>(last: Confirmation, check: impl Fn() -> F) -> Result<Confirmation> {
     let limit = last.since + CONFIRMATION_LIMIT;
     loop {
-        match timeout_at(limit, check()).await.map_err(|_| UNAVAILABLE)? {
+        let pause = match timeout_at(limit, check()).await.map_err(|_| UNAVAILABLE)? {
             Ok((_, next)) => return Ok(next),
-            Err(UNAVAILABLE) if Instant::now() < limit => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(BUSY) => BUSY_PAUSE,
+            Err(UNAVAILABLE) => Duration::from_millis(100),
             Err(refused) => return Err(refused),
-        }
+        };
+        tokio::time::sleep_until((Instant::now() + pause).min(limit)).await;
+        if Instant::now() >= limit { return Err(UNAVAILABLE); }
     }
 }
 
@@ -796,10 +808,11 @@ enum Authority {
 }
 
 impl Authority {
+    /// May be BUSY, so it is for `recheck` only.
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         match self {
-            Self::Session(access) => access.check(binding).await,
-            Self::Device(admission) => admission.check(binding).await,
+            Self::Session(access) => access.distinct_check(binding).await,
+            Self::Device(admission) => admission.distinct_check(binding).await,
             Self::Audit(reader) => reader.check().await,
             Self::Held { until, .. } => {
                 let now = Instant::now();
@@ -1104,7 +1117,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
             biased;
             _ = tokio::time::sleep_until(late) => return Err(ForwardFailure::after_dispatch(StatusCode::GATEWAY_TIMEOUT)),
             _ = tokio::time::sleep_until(confirmed.due) => {
-                confirmed = recheck(confirmed, || access.check(&binding)).await.map_err(ForwardFailure::after_dispatch)?;
+                confirmed = recheck(confirmed, || access.distinct_check(&binding)).await.map_err(ForwardFailure::after_dispatch)?;
             }
             result = &mut in_flight => break result.map_err(|_| ForwardFailure::after_dispatch(StatusCode::BAD_GATEWAY))?,
         }
@@ -1437,6 +1450,21 @@ mod tests {
         // A check that never answers ends there too.
         let last = Confirmation::new(Instant::now() - (CONFIRMATION_LIMIT - Duration::from_millis(100)));
         assert_eq!(recheck(last, std::future::pending).await.err(), Some(UNAVAILABLE));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_busy_identity_is_left_alone_for_a_second_and_never_longer_than_the_limit() {
+        for (error, attempts) in [(BUSY, 5), (UNAVAILABLE, 45)] {
+            let (asked, start) = (std::sync::atomic::AtomicUsize::new(0), Instant::now());
+            let check = || { asked.fetch_add(1, Ordering::Relaxed); async move { Err(error) } };
+            assert_eq!(recheck(Confirmation::new(start), check).await.err(), Some(UNAVAILABLE));
+            assert_eq!((asked.load(Ordering::Relaxed), start.elapsed().as_millis() / 10), (attempts, 450));
+        }
+        // It answers again before the limit.
+        let start = Instant::now();
+        let check = || async move { if start.elapsed() < BUSY_PAUSE { Err(BUSY) } else { Ok((String::new(), Confirmation::new(Instant::now()))) } };
+        assert!(recheck(Confirmation::new(start), check).await.is_ok());
+        assert_eq!(start.elapsed().as_secs(), 1);
     }
 
     /// Serves one endless download on real sockets, to a client that takes 16 MiB at full speed, so that every queue

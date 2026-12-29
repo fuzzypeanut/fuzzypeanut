@@ -4,8 +4,9 @@ use tokio::{sync::{Semaphore, SemaphorePermit, TryAcquireError}, time::{sleep, t
 /// How many requests Identity works on at once, and how many may wait for a place.
 ///
 /// Pages that open or reload together ask for many checks in one moment, and a refused check can close an application.
-/// So the checks behind an open page (session, delegation, workload readiness) wait briefly for a place. All others,
-/// the anonymous ones among them, are refused at once as before. A check reads keys, sessions and the clock only after
+/// So the checks behind an open page (session, delegation, workload readiness), and those that repeat for an open
+/// transfer of a device, wait briefly for a place. All others, the anonymous ones among them, are refused at once as
+/// before. A check reads keys, sessions and the clock only after
 /// its wait, so a withdrawal takes effect as soon as without one.
 ///
 /// The checks can take only a part of the places, and they queue for that part alone. Tokio gives a freed place to the

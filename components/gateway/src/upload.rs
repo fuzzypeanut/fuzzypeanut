@@ -157,8 +157,10 @@ pub(crate) mod tests {
                     "candidate":binding["destination"]["candidate"]}))
             }))
             // A device's password is the handle of its member here. Each check is one of the proofs.
-            .route("/internal/v1/identity/devices/access", post(move |Json(input): Json<Value>| async move {
+            .route("/internal/v1/identity/devices/access", post(move |headers: HeaderMap, Json(input): Json<Value>| async move {
                 if admitting.silent.load(Ordering::Acquire) { std::future::pending::<()>().await; }
+                // Only a repeated check may say that it is one.
+                if headers.contains_key("x-fp-recheck") != (input["recheck"] == true) { return Err(StatusCode::BAD_REQUEST); }
                 let account = admitting.accounts.lock().unwrap().get(input["password"].as_str().unwrap()).copied();
                 let account = account.ok_or(StatusCode::UNAUTHORIZED)?;
                 if input["route"].is_null() { return Ok(Json(json!({"organization":"one"}))); }
