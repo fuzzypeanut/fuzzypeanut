@@ -20,6 +20,8 @@ const REFRESH: Duration = Duration::from_secs(2);
 /// The longest wait between two questions while the platform does not answer.
 pub const RETRY_MAX: Duration = Duration::from_secs(15);
 const RETRY_MIN: Duration = Duration::from_millis(500);
+/// How often `lost` looks. The answers are shared, so this is not the number of questions.
+const WATCH: Duration = Duration::from_secs(1);
 const MEMBERS_PER_CHECK: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,9 +49,8 @@ pub struct Health {
 
 /// What is known about one organization.
 #[derive(Default)]
-struct State {
+struct Known {
     answers: HashMap<String, (Instant, bool)>,
-    retry_at: Option<Instant>,
     health: Health,
 }
 
@@ -60,54 +61,85 @@ pub struct ApplicationAccess {
     route: Route,
     sign: Sign,
     random: SystemRandom,
-    organizations: Mutex<HashMap<String, State>>,
+    /// Held while a question is open, so that there is one at a time. It has the time before which nobody asks about an organization again.
+    asking: Mutex<HashMap<String, Instant>>,
+    /// Never locked during a question: health and the end of an answer must be readable just then.
+    known: std::sync::Mutex<HashMap<String, Known>>,
 }
 
 impl ApplicationAccess {
     /// `principal` is the workload's own name and `sign` its Ed25519 signature over the bytes.
     pub fn new(principal: impl Into<String>, route: Route, sign: impl Fn(&[u8]) -> Vec<u8> + Send + Sync + 'static) -> Self {
-        Self { principal: principal.into(), route, sign: Box::new(sign), random: SystemRandom::new(), organizations: Mutex::default() }
+        Self { principal: principal.into(), route, sign: Box::new(sign), random: SystemRandom::new(), asking: Mutex::default(), known: Default::default() }
     }
 
-    /// The organization with the most failures. Most applications serve one.
+    /// The organization with the most failures. Most applications serve one. This never waits for an open question.
     pub async fn health(&self) -> Health {
-        self.organizations.lock().await.values().map(|state| state.health).max_by_key(|health| health.failures).unwrap_or_default()
+        self.known().values().map(|known| known.health).max_by_key(|health| health.failures).unwrap_or_default()
+    }
+
+    fn known(&self) -> std::sync::MutexGuard<'_, HashMap<String, Known>> {
+        self.known.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Returns when the member's access has ended or can't be known any more, for dropping long work such as a download.
+    /// That is at the latest when the last "yes" expires, even while the next question is still open. Without a "yes" that
+    /// holds now it returns at once, so call [`check`](Self::check) first. It records nothing: ask again to learn the reason.
+    pub async fn lost(&self, client: &Client, organization: &str, member: &str) {
+        while let Some(left) = self.allowed_for(organization, member) {
+            if tokio::time::timeout(left, self.check(client, organization, &[member])).await.is_err() { return }
+            let Some(left) = self.allowed_for(organization, member) else { return };
+            tokio::time::sleep(left.min(WATCH)).await;
+        }
+    }
+
+    /// How much longer the last "yes" about this member may be used.
+    fn allowed_for(&self, organization: &str, member: &str) -> Option<Duration> {
+        let known = self.known();
+        let (sent, allowed) = known.get(organization)?.answers.get(&canonical(member)?)?;
+        ANSWER_VALID.checked_sub(sent.elapsed()).filter(|left| *allowed && !left.is_zero())
     }
 
     /// The access of every member asked for. Callers share the answers and wait for each other, so that many workers
-    /// ask once. The result has the caller's spelling of each ID; one that is not a UUID is `Unknown`. After a failure nobody asks again before a growing, random wait has passed.
+    /// ask once. The result has the caller's spelling of each ID; one that is not a UUID is `Unknown`.
+    /// After a failure nobody asks again before a growing, random wait has passed.
     pub async fn check(&self, client: &Client, organization: &str, members: &[&str]) -> HashMap<String, Access> {
-        let mut organizations = self.organizations.lock().await;
-        let state = organizations.entry(organization.to_owned()).or_default();
-        let now = Instant::now();
-        state.answers.retain(|_, (sent, _)| now.duration_since(*sent) < ANSWER_VALID);
+        let mut asking = self.asking.lock().await;
         // One spelling per member. What is not a member ID is not asked for: it would spoil the question for the others.
         let asked: Vec<Option<String>> = members.iter().map(|id| canonical(id)).collect();
-        let mut missing: Vec<String> = asked.iter().flatten()
-            .filter(|id| state.answers.get(*id).is_none_or(|(sent, _)| now.duration_since(*sent) >= REFRESH))
-            .cloned().collect();
+        let mut missing: Vec<String> = {
+            let mut known = self.known();
+            let answers = &mut known.entry(organization.to_owned()).or_default().answers;
+            answers.retain(|_, (sent, _)| sent.elapsed() < ANSWER_VALID);
+            asked.iter().flatten().filter(|id| answers.get(*id).is_none_or(|(sent, _)| sent.elapsed() >= REFRESH)).cloned().collect()
+        };
         missing.sort_unstable();
         missing.dedup();
         for batch in missing.chunks(MEMBERS_PER_CHECK) {
-            if state.retry_at.is_some_and(|at| Instant::now() < at) { break }
+            if asking.get(organization).is_some_and(|at| Instant::now() < *at) { break }
             let sent = Instant::now();
-            match self.ask(client, organization, batch).await {
+            let answer = self.ask(client, organization, batch).await;
+            let mut known = self.known();
+            let known = known.entry(organization.to_owned()).or_default();
+            match answer {
                 Ok(allowed) => {
-                    state.health = Health::default();
-                    state.retry_at = None;
-                    for id in batch { state.answers.insert(id.clone(), (sent, allowed.contains(id))); }
+                    known.health = Health::default();
+                    asking.remove(organization);
+                    for id in batch { known.answers.insert(id.clone(), (sent, allowed.contains(id))); }
                 }
                 Err(error) => {
-                    let failures = state.health.failures.saturating_add(1);
-                    state.health = Health { failures, status: match error { Error::Api { status, .. } => Some(status), _ => None } };
-                    state.retry_at = Some(Instant::now() + self.pause(failures));
+                    let status = match error { Error::Api { status, .. } => Some(status), _ => None };
+                    let failures = known.health.failures.saturating_add(1);
+                    known.health = Health { failures, status };
+                    asking.insert(organization.to_owned(), Instant::now() + self.pause(failures));
                 }
             }
         }
         // An answer that took too long, or that waited for the batches after it, is no longer one.
-        let now = Instant::now();
-        members.iter().zip(&asked).map(|(id, asked)| ((*id).to_owned(), match asked.as_ref().and_then(|asked| state.answers.get(asked)) {
-            Some((sent, allowed)) if now.duration_since(*sent) < ANSWER_VALID => if *allowed { Access::Allowed } else { Access::Denied },
+        let known = self.known();
+        let answers = known.get(organization).map(|known| &known.answers);
+        members.iter().zip(&asked).map(|(id, asked)| ((*id).to_owned(), match asked.as_ref().and_then(|asked| answers?.get(asked)) {
+            Some((sent, allowed)) if sent.elapsed() < ANSWER_VALID => if *allowed { Access::Allowed } else { Access::Denied },
             _ => Access::Unknown,
         })).collect()
     }

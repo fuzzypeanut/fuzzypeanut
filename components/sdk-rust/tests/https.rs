@@ -43,6 +43,21 @@ fn application_access_is_shared_bounded_and_never_guessed() {
         assert_eq!(access.check(&client, "failing", &ids[..1]).await[ids[0]], Access::Unknown);
         assert!((2..=6).contains(&asked("failing").await));
 
+        // Long work ends when the last "yes" does, not when the open question ends. Without a "yes" it ends at once.
+        let started = std::time::Instant::now();
+        access.lost(&client, "hang", ids[0]).await;
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(access.check(&client, "hang", &ids[..1]).await[ids[0]], Access::Allowed);
+        access.lost(&client, "hang", ids[0]).await;
+        let elapsed = started.elapsed();
+        assert!(elapsed > Duration::from_millis(3500) && elapsed < Duration::from_millis(4500), "{elapsed:?}");
+
+        // Health is readable while a question is open.
+        let mut open = std::pin::pin!(access.check(&client, "slow", &ids[..1]));
+        assert!(tokio::time::timeout(Duration::from_millis(500), &mut open).await.is_err(), "the question is still open");
+        assert!(tokio::time::timeout(Duration::from_millis(500), access.health()).await.is_ok(), "health waited for an open question");
+        assert_eq!(open.await[ids[0]], Access::Allowed);
+
         // One capital letter or one ID that is none must not spoil the answer for the others.
         let mixed = ["AD15E5CE-660E-46D2-904B-2CC520ACBDE3", "alice", ids[0]];
         let answers = access.check(&client, "mixed", &mixed).await;

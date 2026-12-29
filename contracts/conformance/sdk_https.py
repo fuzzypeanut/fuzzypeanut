@@ -1,6 +1,7 @@
 """Disposable HTTPS interoperability fixture. All proofs and responses are synthetic."""
 import json
 import ssl
+import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,6 +19,7 @@ REPLAY = FIXTURE["idempotencyCases"]["replayConflict"]
 ERRORS = {case["name"]: case for case in FIXTURE["errorCases"]}
 replays = {}
 questions = {}
+answered = set()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -54,6 +56,13 @@ class Handler(BaseHTTPRequestHandler):
             assert (claims["aud"], claims["scope"]) == ("fp.authorization", "authorization:application-access")
             assert claims["command_digest"] == digest, "the proof binds other bytes"
         assert 1 <= len(body["memberIds"]) <= 100
+        if organization == "slow":
+            time.sleep(2)
+        if organization == "hang":
+            # Only the first question is answered in time.
+            if organization in answered:
+                time.sleep(6)
+            answered.add(organization)
         if organization == "down" or organization == "failing" and questions[organization] > 1:
             self.emit(503, {"code": "POLICY_UNAVAILABLE", "requestId": "fixture-request"})
         elif organization == "foreign":
