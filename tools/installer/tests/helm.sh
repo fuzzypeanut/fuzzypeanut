@@ -25,7 +25,7 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
-        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
+        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -e FP_TEST_CALENDAR_ORIGIN -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$@" | tee -a "$results"
 }
@@ -76,7 +76,9 @@ registry_sql() {
 }
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
-    docker rm -f fp-ci-mailserver >/dev/null 2>&1 || true
+    docker rm -f fp-ci-mailserver fp-ci-calendar-server >/dev/null 2>&1 || true
+    docker network disconnect -f fp-ci-calendar "$node" >/dev/null 2>&1 || true
+    docker network rm fp-ci-calendar >/dev/null 2>&1 || true
     if declare -F migration_cleanup >/dev/null; then migration_cleanup; fi
     [[ ! -d "$work/newer" ]] || git worktree remove --force "$work/newer" >/dev/null 2>&1 || true
 }
@@ -209,6 +211,12 @@ browser carddav
 browser webdav
 bash tools/installer/tests/webdav-sync.sh "$work" | tee -a "$results"
 browser webdav_revoke
+# The calendar server is on a network of the node, without a way out.
+python_image=$(sed -n "s/^python_image=//p" "$suite")
+source tools/installer/tests/outside-access-installed.sh
+docker network create --internal --subnet 192.88.99.0/27 fp-ci-calendar >/dev/null
+docker network connect fp-ci-calendar "$node"
+outside_access fp-ci-calendar
 browser seed
 browser verify
 # PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
@@ -258,7 +266,9 @@ workloads_running 'after stop and start'
 forward
 bash "$suite" health
 browser verify
-pass 'stop and start on Kubernetes preserved the account, session and data'
+outside_opened 'after stop and start'
+browser subscriptions on
+pass 'stop and start on Kubernetes preserved the account, session, data and outside access'
 certificate_renewal
 
 # Objects of something else in the shared workload namespace, shaped to pass the controller's admission policy.
@@ -369,6 +379,8 @@ bash "$work/newer/$suite" status >/dev/null
 check_provider_update "$work/update.out" "$consumer_digests"
 browser replaced calendar
 browser verify
+outside_opened 'after update' "$work/newer/$suite"
+browser subscriptions on
 pass "update to $new applied its chart and kept the account and data, and every application opens"
 started=$(date +%s)
 bash "$work/newer/$suite" rollback | tee "$work/rollback.out"
@@ -379,6 +391,7 @@ bash "$suite" health
 browser signin
 browser verify
 foreign_intact
+outside_opened 'after rollback'
 pass "rollback restored $old with that revision's own chart and the account and data from before the update"
 
 # PRD 0055: newly declared inputs and Contacts' access to import sources, on the chart.
@@ -461,6 +474,9 @@ browser signin
 browser apps
 browser verify
 foreign_intact
+outside_opened 'after restore'
+browser subscriptions on
+outside_stop_server
 pass 'restore from the backup recovered the account and data on a cluster without the installation'
 
 # Operator recovery of the first administrator after losing every browser-held factor (AR-3), on Helm. Audit, Identity

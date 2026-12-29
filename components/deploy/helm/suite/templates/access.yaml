@@ -136,7 +136,7 @@ spec:
       ports: [{protocol: TCP, port: 5432}]
 {{- if or .Values.mailPublicHosts .Values.mailPrivateServers }}
 ---
-# Mail reaches public IMAP and SMTP servers only when the operator allowed it at installation, and each private
+# Mail reaches public IMAP and SMTP servers only when the operator allowed it, and each private
 # server the operator approved with suite.sh mail-servers only on that server's address block and ports. Mail itself
 # connects only to the endpoints in its operator-written destination document.
 apiVersion: networking.k8s.io/v1
@@ -163,7 +163,7 @@ spec:
 {{- if .Values.filesExternalStorage.enabled }}
 ---
 # Files reaches the S3-compatible external storage an operator approved (suite.sh files-external-storage) only when
-# the operator allowed it at installation: public HTTPS, and privatePorts on the operator's privateCidrs (a NAS on the
+# the operator allowed it (suite.sh outside-access): public HTTPS, and privatePorts on the operator's privateCidrs (a NAS on the
 # local network). Files connects only to the endpoints in its operator-written destination document.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -183,6 +183,27 @@ spec:
         {{- end }}
       ports:
         {{- range $.Values.filesExternalStorage.privatePorts }}
+        - {protocol: TCP, port: {{ int . }}}
+        {{- end }}
+    {{- end }}
+{{- end }}
+{{- if .Values.calendarSubscriptions }}
+---
+# Calendar reads subscriptions only from the servers an operator approved (suite.sh outside-access), each on its address
+# and port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fp-egress-profile-calendar-subscriptions
+  namespace: {{ $workloads }}
+spec:
+  podSelector: {matchLabels: {egress.fuzzypeanut.io/calendar-subscriptions: approved}}
+  policyTypes: [Egress]
+  egress:
+    {{- range .Values.calendarSubscriptions }}
+    - to: [{ipBlock: {cidr: {{ .cidr | quote }}}}]
+      ports:
+        {{- range .ports }}
         - {protocol: TCP, port: {{ int . }}}
         {{- end }}
     {{- end }}

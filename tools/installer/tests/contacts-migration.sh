@@ -49,12 +49,12 @@ if value FP_CONTACTS_MIGRATION=1 >"$work/out" 2>&1; then echo 'the environment c
 grep -q 'contacts-migration-access on|off' "$work/out"
 take() { source <(sed -n "/^$1() {\$/,/^}\$/p" "${2:-$suite}"); declare -F "$1" >/dev/null; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-for function in save_contacts_migration contacts_migration_network parse_update inputs_of refuse_inputs unapproved_notice \
+for function in save_setting egress_network parse_update inputs_of refuse_inputs unapproved_notice \
     refuse_selections stage_application replace_applications; do take "$function"; done
 saved=$(cat "$settings")
-save_contacts_migration 1
+save_setting FP_CONTACTS_MIGRATION 1
 [[ "$FP_CONTACTS_MIGRATION" == 1 && "$(value)" == 1 && "$(stat -c %a "$settings")" == 600 ]]
-save_contacts_migration 1
+save_setting FP_CONTACTS_MIGRATION 1
 [[ "$(grep -c FP_CONTACTS_MIGRATION "$settings")" == 1 && "$(grep -v FP_CONTACTS_MIGRATION "$settings")" == "$saved" ]]
 if value FP_CONTACTS_MIGRATION=0 >/dev/null 2>&1; then exit 1; fi
 echo 'PASS the network setting is saved once, keeps the other settings, and the environment cannot change it afterwards'
@@ -66,7 +66,8 @@ stop_workload() { docker stop -t 0 "$project-$1" >/dev/null 2>&1 || true; }
 network() { docker network inspect "$name" --format "{{.$1}}"; }
 workload() { docker run -d --name "$project-$1" --network "$name" --entrypoint sleep "$python_image" 600 >/dev/null; }
 present() { docker inspect "$project-contacts" >/dev/null 2>&1; }
-FP_CONTACTS_MIGRATION=0 FP_CONTACTS_MIGRATION_SUBNET=
+FP_CONTACTS_MIGRATION=0
+contacts_migration_network() { egress_network contacts contacts-migration "$FP_CONTACTS_MIGRATION" ""; }
 contacts_migration_network
 [[ "$(network Internal)" == true && "$(docker network inspect "$name" --format '{{index .Labels "com.fuzzypeanut.installation"}}')" == "$project" ]]
 workload contacts

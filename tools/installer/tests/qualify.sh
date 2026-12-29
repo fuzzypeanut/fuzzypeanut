@@ -28,7 +28,7 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
-        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -e FP_SECOND_ORGANIZATION -v "$work:/state" -v "$evidence:/evidence" \
+        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -e FP_TEST_CALENDAR_ORIGIN -e FP_SECOND_ORGANIZATION -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" \
         -v "$PWD/tools/installer/tests/accessibility.mjs:/fixture-test/accessibility.mjs:ro" \
         -v "$PWD/tools/installer/tests/accessibility-known.json:/fixture-test/accessibility-known.json:ro" -- \
@@ -82,6 +82,8 @@ database_work() {
     [[ -n $running ]] && grep -qvxF "${postgres:-none}" <<<"$running"
 }
 source tools/installer/tests/interrupt-install.sh
+source tools/installer/tests/outside-access-installed.sh
+export FP_CALENDAR_SUBNET=192.88.99.0/27
 started=$(date +%s)
 for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
 run_withheld "$work/install.out" bash "$suite" install
@@ -181,6 +183,7 @@ browser external
     { echo 'Nothing reached the external bucket.' >&2; exit 1; }
 pass 'the external folder content is in the approved bucket under its prefix'
 docker rm -f "$external_server" >/dev/null
+outside_access "${FP_PROJECT:-fuzzypeanut}_calendar"
 browser seed
 browser verify
 # PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
@@ -198,7 +201,9 @@ bash "$suite" stop
 bash "$suite" start
 workloads_running 'after stop and start'
 browser verify
-pass 'stop and start preserved the account, session and data'
+outside_opened 'after stop and start'
+browser subscriptions on
+pass 'stop and start preserved the account, session, data and outside access'
 certificate_renewal
 
 sudo systemctl restart docker
@@ -212,6 +217,7 @@ expired_backup "$work/backup"
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the backup directory is 0700 and every backup file is 0600'
 postgres_evidence "before remove"
+outside_stop_server
 bash "$suite" remove --delete-data
 [[ ! -e "$FP_HOME" ]]
 [[ -z $(docker volume ls -q --filter label=com.docker.compose.project=fuzzypeanut) ]]
@@ -224,7 +230,11 @@ workloads_running 'after restore'
 browser signin
 browser apps
 browser verify
-pass 'restore from the backup recovered the account and data on an empty installation'
+outside_opened 'after restore'
+outside_start_server "${FP_PROJECT:-fuzzypeanut}_calendar"
+browser subscriptions on
+outside_stop_server
+pass 'restore from the backup recovered the account, data and outside access on an empty installation'
 
 # Operator recovery of the first administrator after losing every browser-held factor (AR-3).
 run_withheld "$work/recover.out" bash "$suite" recover-administrator
