@@ -48,6 +48,24 @@ const STREAMS: u32 = 16;
 const ACCOUNT: usize = 32;
 const MEMBERS: usize = 1024;
 
+/// Files that the limits above and the requests to the services need, with room to spare.
+const FILES: u64 = 4096;
+
+/// Each connection is an open file. Containers often start with a limit of 1,024, which a process may raise itself.
+pub(crate) fn raise_open_files() {
+    let mut files = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only access this struct, for as long as they run.
+    let raised = unsafe {
+        libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) == 0 && {
+            files.rlim_cur = files.rlim_max;
+            libc::setrlimit(libc::RLIMIT_NOFILE, &files) == 0
+        }
+    };
+    if !raised || files.rlim_max < FILES {
+        eprintln!("Gateway may run out of open files (limit {}). Allow it at least {FILES}.", files.rlim_max);
+    }
+}
+
 /// What one connection can hold.
 pub(crate) fn limit(builder: &mut Builder<TokioExecutor>, head_time: Duration) {
     builder.http1().timer(TokioTimer::new()).header_read_timeout(head_time).max_buf_size(32 * 1024).max_headers(FIELDS);
@@ -418,7 +436,11 @@ mod tests {
         let elsewhere = tokio::net::TcpSocket::new_v4().unwrap();
         elsewhere.bind("127.0.0.2:0".parse().unwrap()).unwrap();
         let mut elsewhere = elsewhere.connect(address).await.unwrap();
-        for _ in 0..STRANGERS { strangers.push(connect().await); }
+        for _ in 0..STRANGERS {
+            strangers.push(connect().await);
+            // One that has lost its place by now.
+            strangers.remove(1);
+        }
         sleep(Duration::from_millis(300)).await;
         assert!(get_on(&mut elsewhere, "/").await);
         // The members are served too, except on the one connection above their limit.
@@ -431,6 +453,14 @@ mod tests {
     }
 
     fn from(connections: &Connections, address: u32) -> Refusal { Refusal(connections.add(Ipv4Addr::from_bits(address).into())) }
+
+    #[test]
+    fn the_limit_of_open_files_is_raised() {
+        raise_open_files();
+        let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
+        let files: Vec<_> = limits.lines().find(|line| line.starts_with("Max open files")).unwrap().split_whitespace().collect();
+        assert_eq!(files[3], files[4], "{limits}");
+    }
 
     #[tokio::test]
     async fn a_connection_in_use_stays_while_others_are_idle() {

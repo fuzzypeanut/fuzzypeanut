@@ -388,7 +388,9 @@ mod tests {
         open.pop();
         // The application gets a proof that was made after the wait.
         let (status, reply) = waiting.await.unwrap();
-        assert_eq!((status, reply["proof"].as_u64()), (StatusCode::OK, Some(before as u64 + 1)));
+        assert_eq!(status, StatusCode::OK);
+        // The checks of the open answers make proofs too, so it need not be the very next one.
+        assert!(reply["proof"].as_u64().unwrap() > before as u64, "{reply} after {before}");
         open.clear();
         tokio::time::sleep(TICK).await;
         assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
