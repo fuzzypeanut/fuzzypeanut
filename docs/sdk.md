@@ -18,12 +18,15 @@ Every contract below is at version 1.0.0. The coverage column shows generated op
 |---|---|---|---|---|---|---|
 | Rust 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope |
 | Rust 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope |
-| Rust 0.1.2 | Models | 3 of 3 | 11 of 11 | Models | Not in scope | Not in scope |
+| Rust 0.1.2 | Models | 5 of 5 | 11 of 11 | Models | Not in scope | Not in scope |
 | Python 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope |
 | Python 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope |
-| Python 0.1.2 | Models | 3 of 3 | 11 of 11 | Models | Not in scope | Not in scope |
+| Python 0.1.2 | Models | 5 of 5 | 11 of 11 | Models | Not in scope | Not in scope |
 | TypeScript 0.1.0 | Models | `checkAuthorization` | Not in scope | Not in scope | Hand-written subset | None |
-| TypeScript 0.1.1 | Models | `checkAuthorization` | Not in scope | Not in scope | 67 of 67 | 5 of 5 |
+| TypeScript 0.1.1 | Models | `checkAuthorization` | Not in scope | Not in scope | 64 of 64 | 5 of 5 |
+| TypeScript 0.1.2 | Models | `checkAuthorization`, `checkSettingsPermission` and `checkDiagnosisGroupAccess` | Not in scope | Not in scope | 91 of 91 | 9 of 9 |
+
+TypeScript 0.1.1 also covered application configuration v1 (2 of 2). TypeScript 0.1.2 covers [Settings v1](../contracts/settings/README.md) (9 of 9) instead. Counts for 0.1.1 are those of the commit that introduced it (`903b3cd8`); the contracts then grew without a new version until 0.1.2.
 
 Plugin manifests declare SDK ranges such as `>=0.1.0 <0.2.0`. These ranges admit every 0.1.x version. The Registry compares each range with the package versions it embeds at build time (`components/registry/sdk-releases.py`). An application that asks which members may use it needs `>=0.1.2 <0.2.0` for Rust, so that a platform without that call refuses it.
 
@@ -49,11 +52,13 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 
 ### Rust 0.1.1 to 0.1.2
 
-- New: `authorization::check_application_access` and its models, and the helper `ApplicationAccess` for work that no member's request starts ([PRD 0098](../prds/Todo/0098-background-access.md)). It signs the question with the workload's key, shares answers for at most 4 seconds and pauses between failed questions. `lost` ends long work when the last "yes" expires, even while a question is open. An ID that is not a UUID is `Unknown` in the helper; the generated call gets 400 for the whole question. Nothing else changes.
+- New: `authorization::check_application_access` and its models, and the helper `ApplicationAccess` for work that no member's request starts ([PRD 0098](../prds/Todo/0098-background-access.md)). It signs the question with the workload's key, shares answers for at most 4 seconds and pauses between failed questions. `lost` ends long work when the last "yes" expires, even while a question is open. An ID that is not a UUID is `Unknown` in the helper; the generated call gets 400 for the whole question.
+- Also new since the commit that introduced 0.1.1: `check_settings_permission` and `check_diagnosis_group_access`, `capability_path`, `capability_availability`, and the module `settings` with the combining rules for overrides and limits.
 
 ### Python 0.1.1 to 0.1.2
 
 - New: `Client.check_application_access` and its models. The caller signs the proof. One invalid member ID makes the platform refuse the whole question with 400.
+- Also new since the commit that introduced 0.1.1: `check_settings_permission` and `check_diagnosis_group_access`, `capability_path`, `capability_availability`, and the module `settings` with the combining rules for overrides and limits.
 
 ### Python 0.1.0 to 0.1.1
 
@@ -66,7 +71,7 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 ### TypeScript 0.1.0 to 0.1.1
 
 - The transport moved from `index.ts` to `transport.ts`. `index.ts` re-exports `ApiError`, `isCanonicalApiPath` and `request`, so existing imports are unchanged.
-- The generated operations are exported as the namespaces `shell`, `appearance` and `pluginSettings`. Each namespace has an `OPERATIONS` list. Browser-loaded URLs are builders: `shell.completeFederationUrl` and `shell.getApprovedModuleUrl`.
+- The generated operations are exported as the namespaces `shell`, `appearance` and `pluginConfigurationContract`. Each namespace has an `OPERATIONS` list. Browser-loaded URLs are builders: `shell.completeFederationUrl` and `shell.getApprovedModuleUrl`.
 - `localSession`, `discovery`, `administration`, `auditAccess` and `readAudit` remain as facades over the generated operations, and their wire requests are unchanged. Some facade return types now come from the contract:
   - `administration.installPlugin` accepts `architecture` only as `'amd64' | 'arm64'`.
   - `administration.confirmRetainedPurge` resolves to `shell.ChangeRetainedPurgeResponse`.
@@ -74,13 +79,36 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 - Every generated operation that requires `Idempotency-Key` throws `TypeError` before sending if the key is missing or empty.
 - New helpers: `pages`, `pageLimit` and the type `OperationOptions`, which supplies `signal` and extra headers, such as `X-FP-Organization` for plugin routes.
 
-### Contract changes in this release
+### TypeScript 0.1.1 to 0.1.2
 
-- Shell v1 (PRD 0095, unreleased): a package that `readPluginReenableCatalog` returns can have `newInputs`, the network access and secrets that a release brought by an update declares for the first time. `requestPluginReenable` then needs exactly these in `approvedInputs`, each as `KIND:NAME`; otherwise it answers 409 `INPUTS_UNAPPROVED`. `administration.installPlugin` takes `approvedInputs`.
+Compared with the commit that introduced 0.1.1 (`903b3cd8`). No version was published in between.
+
+These changes break existing callers:
+
 - Application configuration v1 is removed before 1.0 (PRD 0066 S-3). [Settings v1](../contracts/settings/README.md) replaces it, also for infrastructure providers. `pluginConfiguration`, `pluginConfigurationContract`, their types and `ApplicationSummary.configurationPath` are gone from the TypeScript SDK. Use `pluginSettings` with the path from the settings declaration.
+- Shell v1 (PRD 0019): provider administration is a collection. `listConfiguredProviderProfiles` replaces `readConfiguredProviderProfile`, and staging, activation, the sign-in test and the discovery test take a `providerId` path parameter under `/api/v1/admin/authentication-providers`. `beginFederation`, `beginFederatedAccountLink` and `beginFederatedAccountUnlink` take a required `{providerId}` body, and `beginFederatedAccountMigration` is new. The facades follow: `administration.configuredProviders` returns the list, `changeConfiguredProvider`, `beginProviderSignInTest` and `testProviderDiscovery` take a provider ID, the `localSession` begin functions take one, and `localSession.beginBindingMigration` is new.
+- The types `AuthenticationPolicy` and `PluginAdministrationCatalog` now come from the contract, and `InstallablePackage` always has `audit`.
+
+These are new:
+
+- Shell v1 (PRD 0095): a package that `readPluginReenableCatalog` returns can have `newInputs`, the network access and secrets that a release brought by an update declares for the first time. `requestPluginReenable` then needs exactly these in `approvedInputs`, each as `KIND:NAME`; otherwise it answers 409 `INPUTS_UNAPPROVED`. `administration.installPlugin` takes `approvedInputs`.
+- Shell v1 has 28 more operations and one less. Beside the provider administration above they cover:
+  - sources, trusted publishers and available plugins;
+  - capability providers (`readCapabilityProviders`, `changeCapabilityProvider`) and application actions;
+  - settings and diagnosis: `readSettingsAccess`, `listManagedApplications`, `readManagedSettings`, `writeManagedSettings`, `readApplicationSettings`, `listDiagnosticApplications`, `readApplicationDiagnosis` and `runApplicationTest`;
+  - the sign-in policy of the server, invitations that a provider sign-in accepts, the confirmation of an administrator change at the provider, and the reset of an authenticator;
+  - the export of the audit log. `readOrganizationAudit` also takes filters.
+- Appearance v1 has four more operations: `readPersonalAppearance`, `writePersonalAppearance`, `readServerAppearance` and `updateServerAppearance`. `readOrganizationAppearance` takes an optional `view`.
+- Settings v1 is new, as the namespace `pluginSettings`. The namespace `settings` holds the combining rules for overrides and limits.
+- Authorization v1, in `@fuzzypeanut/sdk/authorization`: `checkSettingsPermission` and `checkDiagnosisGroupAccess`. `checkApplicationAccess` is only in the Rust and Python SDKs.
+- `MountContext` has `actions` and `action` for [contextual actions](../contracts/contextual-actions-v1.md). `discovery.applications` also returns the actions and their points.
+- `ApiError` has `limitConfirmation`, `limitRange` and `deletionConfirmation` for the 409 answers of Settings v1.
+- New helpers: `capabilityPath`, `capabilityAvailability`, `exportAudit`, and `registerWorkWithAI` with `aiCapabilities`. `readAudit` takes an optional filter and `administration.inviteAccount` an optional organization.
+
+### Contract changes in 0.1.1
+
 - Appearance v1: the five operations gained the operationIds `readAccountAppearance`, `writeAccountAppearance`, `readOrganizationAppearance`, `readAdministrativeOrganizationAppearance` and `updateAdministrativeOrganizationAppearance`. The wire is unchanged.
 - Shell v1: the 200 response of `localLogout` now documents the `{"status": "signed_out"}` body that the Gateway and fp_auth already return.
-- Shell v1 (PRD 0019, unreleased): provider administration is a collection. `listConfiguredProviderProfiles` replaces `readConfiguredProviderProfile`, and staging, activation, the sign-in test and the discovery test take a `providerId` path parameter under `/api/v1/admin/authentication-providers`. `beginFederation`, `beginFederatedAccountLink` and `beginFederatedAccountUnlink` take a required `{providerId}` body, and `beginFederatedAccountMigration` is new. The facades follow: `administration.configuredProviders` returns the list, `changeConfiguredProvider`, `beginProviderSignInTest` and `testProviderDiscovery` take a provider ID, the `localSession` begin functions take one, and `localSession.beginBindingMigration` is new.
 
 ## Generated-client check
 
