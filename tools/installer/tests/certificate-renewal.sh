@@ -97,6 +97,8 @@ running_since() {
 expired_backup() {
     age_certificates all -1
     bash "$suite" backup "$1"
+    # Otherwise the restore would have nothing to renew.
+    ! certificate_tool /certificates.py check 0 >/dev/null || { echo 'the certificates had not expired in the backup' >&2; exit 1; }
     certificate_tool /certificates.py reissue 91 >/dev/null
 }
 # After its restore.
