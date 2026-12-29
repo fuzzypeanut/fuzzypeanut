@@ -682,7 +682,10 @@ forward() {
         service/app "$FP_APP_PORT:$FP_APP_PORT" >/dev/null & pids+=($!)
     env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address "$FP_BIND" \
         service/admin "$FP_ADMIN_PORT:$FP_ADMIN_PORT" >/dev/null & pids+=($!)
-    trap 'kill "${pids[@]}" 2>/dev/null' EXIT INT TERM
+    # When one ends, the other must end too and free its port. The local list is gone by then, so the trap names them.
+    trap "kill ${pids[*]} 2>/dev/null || true" EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     echo "Forwarding https://$FP_APP_HOST:$FP_APP_PORT and https://$FP_ADMIN_HOST:$FP_ADMIN_PORT on $FP_BIND; Ctrl-C stops."
     wait -n "${pids[@]}"
 }
