@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onDestroy} from 'svelte'
   import {administration,ApiError} from '../../sdk-typescript/src/index'
+  import {settingsRefusals} from './dependency-error'
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
@@ -32,7 +33,9 @@
       }
     } catch (failure) {
       if (scope.signal.aborted) return
+      const code = failure instanceof ApiError ? failure.code : undefined
       if (failure instanceof ApiError && failure.status===403) error = 'You do not have permission to admit plugins.'
+      else if (code==='CONFIGURATION_CONTRACT_WITHDRAWN' || code==='PROVIDER_PERSONAL_SETTING') error = settingsRefusals[code]
       else if (failure instanceof TypeError || failure instanceof ApiError && [400,409].includes(failure.status))
         error = 'Registry could not verify the signed manifest and staged artifacts.'
       else error = 'Plugin admission could not be confirmed.'

@@ -29,6 +29,7 @@ bash tools/installer/suite.sh install
 4. [Trust the development certificate](#4-trust-the-development-certificate)
 5. [Enroll the first administrator](#5-enroll-the-first-administrator)
 6. [The two Shells and remote access](#6-the-two-shells-and-remote-access)
+    - [Clients that share one address](#clients-that-share-one-address)
 7. [Accounts, organizations and permissions](#7-accounts-organizations-and-permissions)
 8. [Storage and Mail](#8-storage-and-mail)
 9. [Start, stop, status and health](#9-start-stop-status-and-health)
@@ -109,6 +110,20 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 ```bash
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
+
+**Stable releases.** None has been published yet; `/stable/` will hold them from 1.0.0 on ([PRD 0095](prds/Todo/0095-stable-releases.md)). They are installed, updated and verified in the same way, with `https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh` and the keys in `tools/installer/official-release-stable.json`. A stable installation only updates to stable releases. An installation moves from development to stable with its data, once, by an `update` with the stable address:
+
+```bash
+curl -fsS https://fuzzypeanut.github.io/fuzzypeanut/stable/suite.json | jq -r .candidate.version        # made from this development release
+cat "${FP_HOME:-$HOME/.local/share/fuzzypeanut}/tag"                                                    # what this installation runs
+FP_RELEASE_URL=https://fuzzypeanut.github.io/fuzzypeanut/stable/ \
+  bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
+```
+
+- **A stable release holds the code of the development release it was made from.** An installation of a newer development release is refused, because older code would run on newer data. Do not update it to the newest development release for this step. If you want to move to 1.0.0, stay on its candidate, whose version the project announces, until 1.0.0 is out. An installation that is newer already waits for the next stable release made from its version or a later one. It goes on running until then.
+- The development release must trust the stable publisher key. Releases made shortly before 1.0.0 do, the candidate among them. An older installation is refused; it can only move by way of a development release that is not newer than the candidate.
+
+A refused installation stays as it is. After the step it follows stable releases, and its installer refuses development releases. Only `rollback` returns to the development release, from the backup made before the update; whatever was written since is lost.
 
 **On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
 
@@ -233,6 +248,17 @@ Copy only `development-ca.crt` to the workstation and trust it there. The invita
 
 To serve a trusted private network directly, install with `FP_BIND` set to the server's private address and `FP_APP_HOST`/`FP_ADMIN_HOST` set to names that resolve to it on your network, for example through your router's local DNS. The host names are written into the certificates at install, so choose them before installing. Do not expose the ports to the internet.
 
+### Clients that share one address
+
+FuzzyPeanut allows 60 failed sign-ins in a minute from one client address, and 8 for one account. Successful sign-ins do not count. Of everything that needs the sign-in service, one address can have 4 requests worked on at once and 124 more waiting; what comes on top is refused with `503`. This takes effect with the next version of fp-auth, which must be pinned before 1.0.0. Until then, all clients together have 60 attempts in a minute, and successful ones count too. The client's address is that of the connection to the Shell. FuzzyPeanut 1.0 has no setting for a trusted proxy and does not read `X-Forwarded-For`, so in these cases all clients share one address and its limit:
+
+- **A reverse proxy or load balancer** in front of the Shells. Let the proxy itself limit the requests of each client to `/api/v1/auth/`. Without that, one client can use up the limit, and nobody can sign in through the proxy until the minute ends.
+- **The loopback binding**, also over SSH forwarding, and `suite.sh forward`. These are for a few people who trust each other.
+- **Kubernetes**, when its load balancer replaces the client's address. Whether it does depends on the load balancer, so check yours.
+- **An office or home** behind one IPv4 address. The limit is meant to be wide enough for that.
+
+People who are already signed in keep working. Only what they do with their own credentials, such as a password change or the list of their passkeys, counts for the address too. When its limit is used up, they are asked to wait a minute (`429`). A password sign-in on a browser where the member has signed in during the last 90 days has a limit of its own for failed attempts, but it shares the waiting line of its address.
+
 ## 7. Accounts, organizations and permissions
 
 Use the Administrative Shell:
@@ -313,12 +339,34 @@ bash tools/installer/suite.sh backup [DIRECTORY]          # default: FP_HOME/bac
 bash tools/installer/suite.sh restore DIRECTORY --replace-data
 ```
 
-A backup is a consistent set taken while the installation runs:
+A backup is a consistent set, taken without stopping the installation. Files content is copied first, while everything runs. Then every service and application is paused for a moment. During the pause PostgreSQL keeps the state of every database for the backup, and the keys and what changed in the storage meanwhile are copied. The databases, in that state, and the packages are copied after the pause, while everybody works on.
+
+**What users notice.** During the pause pages do not answer. Afterwards everybody is still signed in. What was open at that moment can fail:
+
+- A new page or request waits and is answered after the pause. One that was already being handled can fail with an error; repeat it.
+- An upload in the browser stops with an error if the pause lasts more than a few seconds. **Retry** continues it where it left off; what was uploaded is kept.
+- A download, or a transfer over WebDAV, ends with an error if the pause lasts more than about four seconds. Start it again; a file is never stored half.
+- Mail that was being sent is sent after the pause. If the mail server's answer was lost, Mail says that the outcome is unknown and does not send the message twice. New mail waits at your mail provider.
+
+The size of the databases and of the content does not matter for the length of the pause. The number of files does, because each one is checked for a change: about five seconds for each 100,000 files on a busy test machine. `backup` prints how long the pause was. For a small household expect some seconds, on a busy or slow machine more, and make backups of a large installation when few people work.
+
+**The longest pause is 60 seconds.** If the copies are not complete by then, the services continue, and the backup is refused and removed. The same happens when a long transaction locks a table for more than ten seconds; run `backup` again when it has ended. If it is always too slow, make the backup while FuzzyPeanut is stopped, which has no limit: `suite.sh stop`, `suite.sh backup`, `suite.sh start`. `FP_BACKUP_PAUSE_LIMIT` sets another limit in seconds. Above 60, Mail can lose its claim on a message that it is sending, and more messages end with an unknown outcome.
+
+**While the databases are copied**, which can take minutes with several gigabytes, everything works except that no application is installed, updated or removed. The Administrative Shell accepts such a request and shows **Waiting for deployment and readiness**; it continues by itself when the databases are copied. A backup that starts while an application is being installed or updated is refused before the pause. PostgreSQL also cannot reclaim the space of deleted records during that time.
+
+`backup` says what it waits for. On Helm it copies the storage through a Pod that must start first, before the pause. While that Pod does not start, for example because the node is full or an image is still being pulled, the reason is printed every ten seconds, and after ten minutes the backup is given up. Nobody notices this wait.
+
+One command at a time works on an installation. A second backup, or a backup during an update, a restore or a start, is refused, and the reverse too.
+
+If a backup fails, is interrupted or runs out of disk space, the services continue and the partial backup is removed. If the command itself is killed (`kill -9`), the services still continue, and you remove the directory ending in `.partial` yourself. The pause also ends when the command is suspended (Ctrl-Z); the backup is then refused when you resume it. A second process of `backup` sees to this. If it ends together with the command, for example in a power cut, or on Kubernetes when the machine on which you run `backup` is lost, services can stay paused: run `suite.sh start`, which starts everything again. While it runs, a backup needs free space for the uncompressed databases and packages in addition to its final size.
+
+**What is outside this installation is not in the backup.** Of folders on [external storage](#8-storage-and-mail) it holds only the records, not the content. Back up that storage with its provider's own means, for example versioning, and keep deleted content at least as long as your backups: after a restore, a file whose content was deleted there since the backup cannot be read. The installer always runs its own PostgreSQL. If you run the components yourself with another database server, this command does not back it up.
 
 | File | Contents |
 | --- | --- |
 | `postgres.sql.gz` | Every database |
-| `storage.tar.gz` | Files content in object storage |
+| `storage.tar.gz`, `storage-changes.tar.gz` | Files content in object storage, and what changed while it was copied |
+| `generated-secrets.json`, `packages.tar.gz` | On Helm only: the generated secrets and the packages kept in the cluster |
 | `installation.tar.gz` | `FP_HOME`: CA, keys, credentials, signed packages, settings and installer state |
 | `SHA256SUMS` | Checksums, verified before restore |
 
@@ -424,6 +472,7 @@ If the invitation expires, or the command is interrupted, run it again: it leave
 | `these applications could not be set up` (exit status 75) | `DATABASE_PROVISIONING_FAILED` or `MIGRATION_FAILED`: the controller tries again by itself, and its log has the reason. Uninstall the plugin in the Administrative Shell if it keeps failing. |
 | Browser certificate warning | Confirm `development-ca.crt` is trusted in this browser profile and run `health` for expiry. |
 | Authenticator code rejected | Wait for the next code; each is accepted once across both Shells. Check the machine clock. |
+| Too many attempts at sign-in | Wait a minute. If it comes back without mistyped passwords, see [Clients that share one address](#clients-that-share-one-address). |
 | Invitation rejected | It expires after one hour. Run `renew-enrollment`, or `recover-administrator` for a recovery invitation. |
 | An application is missing from navigation | Run `status`. A stopped workload or an unreconciled restart removes its route until `start`. |
 

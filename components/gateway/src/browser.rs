@@ -1,11 +1,13 @@
 pub(crate) mod settings;
-use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
+use crate::{connection::Refusal, upload::Upload};
+use super::{App, Authority, CHECK_TIMEOUT, Confirmation, DENIED, INVALID, REQUEST_LIMIT, Result, Transfer, UNAVAILABLE, session,
+    unique_header};
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
 use serde_json::json;
 use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
 use std::sync::Arc;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<Option<serde_json::Value>> {
@@ -15,8 +17,14 @@ async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<O
     let upstream = authority.client.post(authority.url("/internal/v1/identity/sessions/lookup", None))
         .bearer_auth(proof).json(&json!({"handle":handle,"organization":organization}));
     match super::json_reply(upstream).await {
-        Ok(session) => Ok(Some(session)),
-        Err(DENIED) => Ok(None),
+        Ok(session) => {
+            app.places.note(handle, session["actorId"].as_str().and_then(|id| Uuid::parse_str(id).ok()));
+            Ok(Some(session))
+        }
+        Err(DENIED) => {
+            app.places.note(handle, None);
+            Ok(None)
+        }
         Err(error) => Err(error),
     }
 }
@@ -77,6 +85,23 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(result)).into_response())
 }
 
+/// The provider reads and writes its database, hashes the password and creates the session at Identity. That can take
+/// longer than an access check on a busy host, and a sign-in that is given up may have spent a single-use code.
+const SIGN_IN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Requests that sign in at the credential provider. Identity checks the provider's policy again for each session.
+fn signs_in(path: &str) -> bool {
+    matches!(path, "/api/v1/auth/local/login" | "/api/v1/auth/local/recover"
+        | "/api/v1/auth/local/passkeys/begin" | "/api/v1/auth/local/passkeys/finish")
+}
+
+fn known_browser(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';')).filter_map(|value| value.trim().strip_prefix("__Host-fp_browser="));
+    let (Some(value), None) = (values.next(), values.next()) else { return None };
+    (value.len() == 43 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))).then_some(value)
+}
+
 pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     // PRD 0041: without a native provider every native-credential route is absent.
     if app.local_auth.is_none() { return Err(StatusCode::NOT_FOUND); }
@@ -102,8 +127,7 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
     // Do not send a password or consume a recovery code at a disabled provider.
     // Identity independently checks the current policy before issuing a session.
     if let Some(id) = &app.local_provider_id
-        && matches!(parts.uri.path(), "/api/v1/auth/local/login" | "/api/v1/auth/local/recover"
-            | "/api/v1/auth/local/passkeys/begin" | "/api/v1/auth/local/passkeys/finish")
+        && signs_in(parts.uri.path())
         && !enabled_providers(&app).await.contains(id) {
         return Err(DENIED);
     }
@@ -112,6 +136,15 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
         .await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let mut outbound = local.client.post(local.url(parts.uri.path(), None))
         .header(header::ORIGIN, &app.public_origin).header(header::CONTENT_TYPE, "application/json").body(body);
+    // Without it the provider would count the failed attempts of all clients together.
+    if let Some(address) = parts.extensions.get::<Refusal>().and_then(Refusal::address) && let Some(signer) = &app.session_key {
+        outbound = outbound.header("x-fp-client-address", signer.client_address(address)?);
+    }
+    // Tells the provider that the account has signed in on this browser before. It decides nothing but a limit, so a
+    // value that cannot be right is left out and refuses nobody.
+    if let Some(browser) = known_browser(&parts.headers) {
+        outbound = outbound.header(header::COOKIE, format!("__Host-fp_browser={browser}"));
+    }
     if administrator_role {
         let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
         let revision = unique_header(&parts.headers,"if-match").ok_or(StatusCode::PRECONDITION_REQUIRED)?;
@@ -145,7 +178,14 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
             outbound = outbound.header(header::COOKIE, format!("__Host-fp_passkey={cookie}"));
         }
     }
-    timeout(CHECK_TIMEOUT, async {
+    let limit = if signs_in(parts.uri.path()) { SIGN_IN_TIMEOUT } else { CHECK_TIMEOUT };
+    let reply = provider_reply(outbound, limit).await?;
+    if parts.uri.path().ends_with("/logout") && let Some(handle) = session(&parts.headers) { app.places.note(&handle, None); }
+    Ok(reply)
+}
+
+async fn provider_reply(outbound: reqwest::RequestBuilder, limit: std::time::Duration) -> Result<Response> {
+    timeout(limit, async {
         let mut upstream = outbound.send().await.map_err(|_| UNAVAILABLE)?;
         if upstream.status().is_redirection() { return Err(UNAVAILABLE); }
         let mut response = Response::builder().status(upstream.status())
@@ -165,13 +205,13 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
-pub async fn workspace(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+pub async fn workspace(State(app): State<Arc<App>>) -> Result<Response> {
     if app.administration_only { return Err(StatusCode::NOT_FOUND); }
-    static_shell(request.uri().path(), true).await
+    page(&app.pages, "/index.html")
 }
 
-pub async fn shell(request: Request) -> Result<Response> {
-    static_shell(request.uri().path(), false).await
+pub async fn shell(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    page(&app.pages, match request.uri().path() { "/" => "/index.html", path => path })
 }
 
 /// The Shell's Content Security Policy. `media-src 'self' blob:` lets application modules play audio and video they
@@ -179,33 +219,14 @@ pub async fn shell(request: Request) -> Result<Response> {
 pub(crate) const SHELL_CSP: &str =
     "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
-async fn static_shell(path: &str, workspace: bool) -> Result<Response> {
-    let root = std::env::var("FP_SHELL_DIST").map_err(|_| StatusCode::NOT_FOUND)?;
-    serve_shell(&root, path, workspace).await
-}
-
-async fn serve_shell(root: &str, path: &str, workspace: bool) -> Result<Response> {
-    let (relative, mime) = if workspace || path == "/" {
-        ("index.html", "text/html; charset=utf-8")
-    } else {
-        let asset = path.strip_prefix("/assets/").ok_or(StatusCode::NOT_FOUND)?;
-        if asset.is_empty() || asset.len() > 128 || !asset.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
-            return Err(StatusCode::NOT_FOUND);
-        }
-        let mime = match asset.rsplit_once('.').map(|(_, ext)| ext) {
-            Some("js") => "text/javascript; charset=utf-8",
-            Some("css") => "text/css; charset=utf-8",
-            Some("png") => "image/png",
-            _ => return Err(StatusCode::NOT_FOUND),
-        };
-        (&path[1..], mime)
-    };
-    let bytes = tokio::fs::read(std::path::Path::new(root).join(relative)).await.map_err(|_| StatusCode::NOT_FOUND)?;
+fn page(pages: &super::held::Pages, path: &str) -> Result<Response> {
+    let (mime, bytes) = pages.get(path).ok_or(StatusCode::NOT_FOUND)?;
     Response::builder().header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
         .header("referrer-policy", "no-referrer")
         .header("content-security-policy", SHELL_CSP)
+        .extension(super::held::Shared)
         .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
@@ -219,11 +240,7 @@ struct CandidateRoute {
     entry_digest: Option<String>,
     navigation: Option<Navigation>,
     #[serde(default)]
-    configuration: bool,
-    #[serde(default)]
     has_settings: bool,
-    #[serde(skip)]
-    configuration_path: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -392,20 +409,9 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
     let degraded: std::collections::BTreeSet<String> = checked.iter()
         .filter(|(_, check)| *check == RouteCheck::Unavailable)
         .map(|(route, _)| route.plugin_id.clone()).collect();
-    let mut visible_applications = Applications::new();
-    let mut configurations = std::collections::BTreeMap::new();
-    for (route, check) in checked {
-        if check != RouteCheck::Visible || degraded.contains(&route.plugin_id) { continue; }
-        if route.configuration {
-            configurations.entry(route.plugin_id.clone()).or_insert(route);
-        } else {
-            visible_applications.insert(route.plugin_id.clone(), route);
-        }
-    }
-    for (plugin, route) in configurations {
-        let path = route.path.clone();
-        visible_applications.entry(plugin).or_insert(route).configuration_path = Some(path);
-    }
+    let visible_applications: Applications = checked.into_iter()
+        .filter(|(route, check)| *check == RouteCheck::Visible && !degraded.contains(&route.plugin_id))
+        .map(|(route, _)| (route.plugin_id.clone(), route)).collect();
     if !degraded.is_empty() && (only_plugin.is_some() || visible_applications.is_empty()) {
         return Err(UNAVAILABLE);
     }
@@ -446,14 +452,6 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                     return Err(DENIED);
                 }
                 access.authorize(&binding).await?;
-                if route.configuration {
-                    let write = super::Access { app:access.app.clone(),org:access.org.clone(),
-                        handle:access.handle.clone(),path:access.path.clone(),method:axum::http::Method::PUT,capability:None };
-                    let binding = write.route().await?;
-                    if binding["route"]["pluginId"] != route.plugin_id ||
-                        binding["destination"]["candidate"] != route.candidate { return Err(DENIED); }
-                    write.authorize(&binding).await?;
-                }
                 Ok(())
             }).await.ok();
             (route, RouteCheck::of(checked))
@@ -527,8 +525,8 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
         let capabilities = optional.remove(&route.plugin_id).unwrap_or_default();
         let parent = parents.remove(&route.plugin_id);
         let mut item = json!({"pluginId":route.plugin_id,"label":route.label,"entryDigest":entry,
-            "optionalCapabilities":capabilities,"configurationPath":route.configuration_path});
-        if route.has_settings && !route.configuration { item["hasSettings"] = json!(true); }
+            "optionalCapabilities":capabilities});
+        if route.has_settings { item["hasSettings"] = json!(true); }
         if let Some(parent) = parent { item["navigationParent"] = json!(parent); }
         item
     }).collect();
@@ -564,7 +562,7 @@ pub async fn application_settings(State(app): State<Arc<App>>,
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let mut catalog = authorized_catalog(app.clone(), &handle, organization, Some(&plugin)).await?;
-    let route = catalog.visible.remove(&plugin).filter(|r| r.has_settings && !r.configuration).ok_or(DENIED)?;
+    let route = catalog.visible.remove(&plugin).filter(|r| r.has_settings).ok_or(DENIED)?;
     let path = format!("{}/settings",route.path);
     // A nested effective route can have a different permission from the application root.
     let access = super::Access { app:app.clone(), org:organization.to_owned(), handle,
@@ -595,16 +593,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
         return Err(StatusCode::NOT_FOUND);
     }
     let root = std::env::var("FP_FRONTEND_BLOBS").map_err(|_| StatusCode::NOT_FOUND)?;
-    let path = std::path::Path::new(&root).join(&hash);
-    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 { return Err(StatusCode::NOT_FOUND); }
-    use tokio::io::AsyncReadExt;
-    let file = tokio::fs::File::open(path).await.map_err(|_| StatusCode::NOT_FOUND)?;
-    let mut bytes = Vec::new();
-    file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes).await.map_err(|_| UNAVAILABLE)?;
-    let observed: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
-        .as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
-    if observed != hash { return Err(UNAVAILABLE); }
+    let bytes = app.modules.get(root.as_ref(), &hash).await?;
     let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await?.visible;
     if current.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
@@ -612,7 +601,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
     Response::builder().header(header::CONTENT_TYPE, "text/javascript; charset=utf-8")
         .header("cross-origin-resource-policy", "same-origin")
         .header(header::CACHE_CONTROL, "no-store").header("x-content-type-options", "nosniff")
-        .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+        .extension(super::held::Shared).body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
 /// Enabled provider IDs from Identity. The sign-in page offers only configured adapters whose provider is enabled;
@@ -928,6 +917,7 @@ pub async fn logout(State(app): State<Arc<App>>, request: Request) -> Result<Res
             .post(authority.url("/internal/v1/identity/sessions/revoke", None)).bearer_auth(proof)
             .json(&json!({"handle":handle})).send()).await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
         if response.status() != StatusCode::NO_CONTENT { return Err(UNAVAILABLE); }
+        app.places.note(&handle, None);
     } else if request.headers().get_all(header::COOKIE).iter().any(|value| {
         value.to_str().is_ok_and(|value| value.split(';').any(|cookie|
             cookie.trim_start().starts_with("__Host-fp_session=")))
@@ -1107,21 +1097,44 @@ impl AuditPage {
     }
 }
 
-/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors.
-async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::header::HeaderMap, Vec<u8>)> {
+/// The session behind an open export. Its permission is checked until the browser has the whole export.
+pub(super) struct AuditReader { app: Arc<App>, handle: String, organization: String, actor: String, until: Instant }
+
+impl AuditReader {
+    pub(super) async fn check(&self) -> Result<(String, Confirmation)> {
+        let started = Instant::now();
+        // A browser that takes a little now and then would keep the place for hours.
+        if started >= self.until { return Err(StatusCode::REQUEST_TIMEOUT); }
+        let actor = timeout(CHECK_TIMEOUT, audit_actor(&self.app, &self.handle, &self.organization)).await.map_err(|_| UNAVAILABLE)??;
+        if actor != self.actor { return Err(DENIED); }
+        Ok((String::new(), Confirmation::new(started)))
+    }
+}
+
+/// Too many exports are open. The page tells this apart from a failure.
+fn export_limit() -> Response {
+    (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store")], axum::Json(json!({"code":"EXPORT_LIMIT"}))).into_response()
+}
+
+/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors, and so does its limit
+/// on exports.
+async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::Response, Vec<u8>)> {
     let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
     match response.status().as_u16() {
         200 => {}
         400 => return Err(INVALID),
         401 | 403 | 404 | 409 => return Err(DENIED),
+        429 => return Err(StatusCode::TOO_MANY_REQUESTS),
         _ => return Err(UNAVAILABLE),
     }
-    let mut body = Vec::new();
+    let size = response.content_length().unwrap_or(0);
+    if size > limit as u64 { return Err(UNAVAILABLE); }
+    let mut body = Vec::with_capacity(size as usize);
     while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
         if body.len() + chunk.len() > limit { return Err(UNAVAILABLE); }
         body.extend_from_slice(&chunk);
     }
-    Ok((response.headers().clone(), body))
+    Ok((response, body))
 }
 
 pub async fn audit_access(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -1156,7 +1169,9 @@ pub async fn read_audit(State(app): State<Arc<App>>, axum::extract::Query(page):
 }
 
 /// Scoped JSON Lines download on the administrative origin only. Authorization is checked before and after
-/// the upstream read, and the record cursor to resume from is relayed when Audit capped the export.
+/// the upstream read and until the browser has everything, and the record cursor to resume from is relayed when Audit
+/// capped the export. An export keeps its place until then. It ends when the browser takes nothing for IDLE_LIMIT, or
+/// after the total time for an export.
 pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page): axum::extract::Query<AuditPage>,
     request: Request) -> Result<Response>
 {
@@ -1173,23 +1188,32 @@ pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page
     let query = page.query(organization)?;
     timeout(AUDIT_EXPORT_TIMEOUT, async {
         let actor = audit_actor(&app, &handle, organization).await?;
+        let account = Uuid::parse_str(&actor).map_err(|_| UNAVAILABLE)?;
+        let Ok(slots) = app.exports.open(None, account, organization) else { return Ok(export_limit()) };
         let proof = signer.proof("fp.audit", "audit:read",
             json!({"jti":Uuid::new_v4().to_string(),"sub":actor,"organization_id":organization}))?;
         let upstream = peer.client.get(peer.url("/api/v1/audit/records/export", None)).bearer_auth(proof).query(&query);
-        let (headers, body) = audit_reply(upstream, AUDIT_EXPORT_LIMIT).await?;
-        let next = match headers.get("fp-audit-next-sequence") {
+        let (upstream, body) = match audit_reply(upstream, AUDIT_EXPORT_LIMIT).await {
+            Err(StatusCode::TOO_MANY_REQUESTS) => return Ok(export_limit()),
+            reply => reply?,
+        };
+        let next = match upstream.headers().get("fp-audit-next-sequence") {
             None => None,
             Some(value) => Some(value.to_str().ok().and_then(|text| text.parse::<u64>().ok())
                 .filter(|sequence| *sequence <= 9_007_199_254_740_991).ok_or(UNAVAILABLE)?),
         };
-        if audit_actor(&app, &handle, organization).await? != actor { return Err(DENIED); }
+        let until = Instant::now() + app.pace.held;
+        let reader = AuditReader { app: app.clone(), handle, organization: organization.to_owned(), actor, until };
+        let (_, confirmed) = reader.check().await?;
         let mut reply = Response::builder()
             .header(header::CONTENT_TYPE, "application/x-ndjson")
             .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"audit-{organization}.jsonl\""))
             .header(header::CACHE_CONTROL, "no-store")
             .header("x-content-type-options", "nosniff");
         if let Some(sequence) = next { reply = reply.header("fp-audit-next-sequence", sequence); }
-        reply.body(Body::from(body)).map_err(|_| UNAVAILABLE)
+        // The upstream reply has ended; what is left of the export is in BODY.
+        reply.body(super::stream_body(Transfer { authority: Authority::Audit(reader), binding: serde_json::Value::Null, upstream,
+            confirmed, buffered: body.into(), refusal: super::refusal(&parts), slots })).map_err(|_| UNAVAILABLE)
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
@@ -1382,6 +1406,30 @@ fn provider_route<'a, T>(federation: &std::collections::BTreeMap<String, T>, pat
     Ok((route, Some(id)))
 }
 
+/// Reads the body of an administrator's request. One that is large or slow needs a current session of a member of the
+/// organization, and has a slot for uploads until the request ends. What the member may do is checked after that.
+pub(crate) async fn member_body(app: &App, handle: &str, organization: &str, body: Body, limit: usize)
+    -> Result<(Vec<u8>, Vec<tokio::sync::OwnedSemaphorePermit>)>
+{
+    let mut upload = Upload::new(body, app.pace, limit).uncounted();
+    let mut slots = Vec::new();
+    let read = async {
+        if !upload.small().await? {
+            let member = timeout(CHECK_TIMEOUT, lookup(app, handle, Some(organization))).await.map_err(|_| UNAVAILABLE)??
+                .ok_or(DENIED)?;
+            let account = member["actorId"].as_str().and_then(|id| Uuid::parse_str(id).ok()).ok_or(UNAVAILABLE)?;
+            slots = app.uploads.open(None, account, organization)?;
+            upload.rest().await?;
+        }
+        Ok(())
+    }.await;
+    match read {
+        Err(StatusCode::PAYLOAD_TOO_LARGE) => Err(INVALID),
+        Err(error) => Err(error),
+        Ok(()) => Ok((upload.into_data(), slots)),
+    }
+}
+
 pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
     let (parts, body) = request.into_parts();
@@ -1487,13 +1535,12 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
     let release = if available || route == APPLICATION_ACTIONS { None } else { release_operation(action) };
     let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() || available { std::time::Duration::from_secs(30) }
         else if discovery || test_sign_in || matches!(route, PROVIDERS | CAPABILITY_PROVIDERS) { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
+    let limit = if discovery || test_sign_in { 0 } else if action==ADMIT_PLUGIN { 256*1024 } else if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
+    let (input, _slots) = if writing { member_body(&app, &handle, organization, body, limit).await? } else { Default::default() };
     timeout(peer_timeout, async {
         let mutation = if discovery || test_sign_in {
-            if !to_bytes(body, 0).await.map_err(|_| INVALID)?.is_empty() { return Err(INVALID); }
             None
         } else if action==ADMIT_PLUGIN {
-            let input = timeout(CHECK_TIMEOUT,to_bytes(body,256*1024)).await.map_err(|_| INVALID)?
-                .map_err(|_| INVALID)?;
             Some(json!(std::str::from_utf8(&input).map_err(|_| INVALID)?))
         } else if writing {
             let revision = unique_header(&parts.headers, "if-match")
@@ -1502,8 +1549,6 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 .and_then(|value| value.parse::<i64>().ok()).ok_or(INVALID)?;
             let request_id = unique_header(&parts.headers, "idempotency-key")
                 .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
-            let limit = if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
-            let input = timeout(CHECK_TIMEOUT,to_bytes(body,limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
             if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
                 if !input.is_empty() { return Err(INVALID); }
                 let operation = if action==STAGE_PROVIDER { "stage-oidc-provider" } else { "activate-oidc-provider" };
@@ -1987,13 +2032,105 @@ mod available_tests {
 }
 
 #[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+
+    #[test]
+    fn only_sign_in_requests_get_the_longer_limit() {
+        for path in ["login", "recover", "passkeys/begin", "passkeys/finish"] {
+            assert!(signs_in(&format!("/api/v1/auth/local/{path}")), "{path}");
+        }
+        for path in ["logout", "devices", "password/change", "recovery-codes/rotate", "authenticator/replace",
+            "authenticator/replace/confirm", "passkeys/list", "passkeys/remove", "passkeys/enroll", "login/", "enrollment/finish"] {
+            assert!(!signs_in(&format!("/api/v1/auth/local/{path}")), "{path}");
+        }
+        assert!(!signs_in("/api/v1/admin/accounts/administrators"));
+    }
+
+    /// The credential provider limits failed attempts for each client, so it needs the client's address and not that of
+    /// the Gateway. What the client itself says does not count.
+    #[tokio::test]
+    async fn the_credential_provider_learns_the_address_of_the_connection() {
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = received.clone();
+        let provider = axum::Router::new().fallback(move |request: Request| async move {
+            recorded.lock().unwrap().extend(request.headers().get_all("x-fp-client-address").iter()
+                .map(|proof| proof.to_str().unwrap().to_owned()));
+            "{}"
+        });
+        let app = Arc::new(crate::upload::tests::with_provider(provider).await);
+        let gateway = axum::Router::new().fallback(local_auth).with_state(app.clone());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/api/v1/auth/local/login", listener.local_addr().unwrap());
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(crate::connection::Connections::default())
+            .serve(gateway.into_make_service()));
+        let reply = reqwest::Client::builder().no_proxy().build().unwrap().post(url).header("origin", &app.public_origin)
+            .header("x-fp-client-address", "192.0.2.1").header("x-forwarded-for", "192.0.2.1").body("{}").send().await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let received = received.lock().unwrap();
+        let [proof] = received.as_slice() else { panic!("{received:?}") };
+        let part = |number: usize| -> serde_json::Value {
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof.split('.').nth(number).unwrap()).unwrap()).unwrap()
+        };
+        assert_eq!(part(0)["typ"], "fp-client-address+jwt");
+        assert_eq!((&part(1)["aud"], &part(1)["scope"]), (&json!("fp.auth"), &json!("auth:client-address")));
+        assert_eq!(part(1)["address"], "127.0.0.1");
+    }
+
+    /// fp_auth keeps a limit of its own for a browser that an account has signed in on.
+    #[tokio::test]
+    async fn the_credential_provider_recognizes_the_browser() {
+        let token = "b".repeat(43);
+        let set = [format!("__Host-fp_session={}", "s".repeat(43)), format!("__Host-fp_browser={token}")];
+        let answered = set.clone();
+        let provider = axum::Router::new().fallback(move |request: Request| async move {
+            let received: Vec<_> = request.headers().get_all(header::COOKIE).iter().map(|value| value.to_str().unwrap().to_owned()).collect();
+            (axum::response::AppendHeaders(answered.map(|cookie| (header::SET_COOKIE, cookie))), axum::Json(json!(received)))
+        });
+        let app = Arc::new(crate::upload::tests::with_provider(provider).await);
+        for (cookies, expected) in [
+            (format!("other=1; __Host-fp_browser={token}"), vec![format!("__Host-fp_browser={token}")]),
+            // Never a reason to refuse a sign-in.
+            (format!("__Host-fp_browser={token}; __Host-fp_browser={token}"), vec![]),
+            ("__Host-fp_browser=short".into(), vec![]),
+        ] {
+            let request = Request::post("/api/v1/auth/local/login").header("origin", &app.public_origin)
+                .header(header::COOKIE, cookies).body(Body::from("{}")).unwrap();
+            let reply = local_auth(State(app.clone()), request).await.unwrap();
+            assert!(reply.headers().get_all(header::SET_COOKIE).iter().eq(&set));
+            let received: Vec<String> = serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(received, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_slower_than_a_check_still_gets_its_session() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let router = axum::Router::new().fallback(|| async {
+            tokio::time::sleep(CHECK_TIMEOUT + std::time::Duration::from_millis(500)).await;
+            ([(header::SET_COOKIE, "__Host-fp_session=fixture")], "{}")
+        });
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (slow, given_up) = tokio::join!(provider_reply(client.post(&url), SIGN_IN_TIMEOUT),
+            provider_reply(client.post(&url), CHECK_TIMEOUT));
+        let slow = slow.unwrap();
+        assert_eq!(slow.status(), StatusCode::OK);
+        assert_eq!(slow.headers()[header::SET_COOKIE], "__Host-fp_session=fixture");
+        assert_eq!(given_up.err(), Some(UNAVAILABLE));
+    }
+}
+
+#[cfg(test)]
 mod catalog_tests {
     use super::*;
 
-    fn route(plugin: &str, configuration: bool) -> CandidateRoute {
-        let path = if configuration { format!("/api/v1/plugins/{plugin}/configuration") } else { format!("/apps/{plugin}/") };
+    fn route(plugin: &str, second: bool) -> CandidateRoute {
+        let path = format!("/api/v1/plugins/{plugin}/{}", if second { "other" } else { "main" });
         CandidateRoute { plugin_id: plugin.into(), label: plugin.into(), path, candidate: format!("sha256:{plugin}"),
-            entry_digest: None, navigation: None, configuration, has_settings: false, configuration_path: None }
+            entry_digest: None, navigation: None, has_settings: false }
     }
 
     fn plugins(applications: &Applications) -> Vec<&str> { applications.keys().map(String::as_str).collect() }
@@ -2075,7 +2212,6 @@ mod catalog_tests {
             (route("files", true), RouteCheck::Visible),
         ], None).unwrap();
         assert_eq!(plugins(&visible), ["calendar", "files"]);
-        assert_eq!(visible["files"].configuration_path.as_deref(), Some("/api/v1/plugins/files/configuration"));
         assert_eq!(degraded.into_iter().collect::<Vec<_>>(), ["mail"]);
     }
 
@@ -2102,7 +2238,7 @@ mod catalog_tests {
             (route("contacts", false), RouteCheck::Unavailable),
         ], None).unwrap();
         assert_eq!(plugins(&visible), ["calendar", "files"]);
-        assert_eq!(visible["files"].configuration_path, None);
+        assert_eq!(visible["files"].path, "/api/v1/plugins/files/main");
         assert_eq!(degraded.into_iter().collect::<Vec<_>>(), ["contacts"]);
         let (visible, degraded) = assemble_catalog(vec![(route("mail", false), RouteCheck::Denied)], None).unwrap();
         assert!(visible.is_empty() && degraded.is_empty());
@@ -2134,15 +2270,17 @@ mod catalog_tests {
 mod shell_csp_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn the_shell_and_its_assets_carry_the_exact_policy() {
+    #[test]
+    fn the_shell_and_its_assets_carry_the_exact_policy() {
         let root = std::env::temp_dir().join(format!("fp-shell-csp-{}", std::process::id()));
         std::fs::create_dir_all(root.join("assets")).unwrap();
         std::fs::write(root.join("index.html"), "<!doctype html>").unwrap();
         std::fs::write(root.join("assets/app.js"), "export {}").unwrap();
-        let root = root.to_str().unwrap();
-        for (path, workspace) in [("/", false), ("/w/files", true), ("/assets/app.js", false)] {
-            let response = serve_shell(root, path, workspace).await.unwrap();
+        std::fs::write(root.join("assets/notes.txt"), "not a file of the Shell").unwrap();
+        let pages = crate::held::Pages::load(&root).unwrap();
+        assert_eq!(page(&pages, "/assets/notes.txt").unwrap_err(), StatusCode::NOT_FOUND);
+        for path in ["/index.html", "/assets/app.js"] {
+            let response = page(&pages, path).unwrap();
             assert_eq!(response.headers()["content-security-policy"],
                 "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
                 "{path}");

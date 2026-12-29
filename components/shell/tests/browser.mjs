@@ -123,6 +123,18 @@ try {
   }
   assert.equal(await signIn('incorrect-password'), 401)
   await page.getByRole('alert').filter({hasText:'Check your sign-in'}).waitFor()
+  // The provider can have spent the code before it stopped answering.
+  await page.route(/\/api\/v1\/auth\/local\/(login|recover)$/, route => route.fulfill({status:503}))
+  assert.equal(await signIn(credentials.password), 503)
+  await page.getByRole('alert').getByText('Sign-in is temporarily unavailable. Wait for a new verification code, then try again.', {exact:true}).waitFor()
+  await page.getByRole('button', {name:'Use a recovery code'}).click()
+  await page.getByLabel('Password', {exact:true}).fill(credentials.password)
+  await page.getByLabel('Recovery code').fill('A'.repeat(43))
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  await page.getByRole('alert').getByText('Sign-in is temporarily unavailable. This recovery code may be used up. Try another one.', {exact:true}).waitFor()
+  await page.unrouteAll({behavior:'wait'})
+  await page.getByRole('button', {name:'Use a verification code'}).click()
+  console.log('PASS a sign-in without an answer says to use another code')
   const protectedRoles = process.env.FP_TEST_PROTECTED_ROLES === '1'
   if (Date.now() % 30_000 > 28_000) await new Promise(resolve => setTimeout(resolve, 2100))
   const signInStep = Math.floor(Date.now() / 30_000)
@@ -1309,7 +1321,7 @@ try {
       return Math.floor(Date.now()/30_000)
     }
     const sessionActor = async client => {
-      const current = await client.request.get(origin+'/api/v1/session')
+      const current = await client.request.get(origin+'/api/v1/session',{maxRetries:1})
       return current.status()===200 ? (await current.json()).actorId : current.status()
     }
     const opened = []
@@ -2690,6 +2702,9 @@ try {
     assert.ok(lines.length >= 1 && lines.every(line => line.organizationId === 'org-household' && line.action === 'fixture.verified'))
     await page.getByText('Export complete.').waitFor()
     assert.equal(await page.getByRole('button',{name:'Continue export'}).count(), 0)
+    await page.route('**/api/v1/admin/audit/export*', route => route.fulfill({status:503, json:{code:'EXPORT_LIMIT'}}), {times:1})
+    await page.getByRole('button',{name:'Export records'}).click()
+    await page.getByText('Too many exports are running. Wait until one has finished, then try again.').waitFor()
     const exported = await page.evaluate(async () => {
       const response = await fetch('/api/v1/admin/audit/export?action=fixture.verified', {headers:{'X-FP-Organization':'org-household'}})
       return {status:response.status, type:response.headers.get('content-type'), disposition:response.headers.get('content-disposition'),
@@ -2897,40 +2912,11 @@ try {
   await showNavigation(page)
   await organization.selectOption('org-household')
   await writeFile('/fixture-ready/enable','1')
-  if (process.env.FP_TEST_PLUGIN_CONFIGURATION === '1') {
+  if (process.env.FP_TEST_SETTINGS_DECLARATIONS === '1') {
     const management = origin + '/api/v1/admin/application-settings/server'
     for (const path of [management,management + '/org.fuzzypeanut.calendar']) {
       assert.equal((await context.request.get(path,{headers:{'X-FP-Organization':'org-household'}})).status(),404)
     }
-    const configure = page.getByRole('button',{name:'Configure Calendar',exact:true})
-    await configure.click()
-    const dialog = page.getByRole('dialog',{name:'Configure Calendar'})
-    await dialog.getByRole('spinbutton',{name:'Event limit',exact:true}).fill('21')
-    const submitted = page.waitForRequest(req => req.url().endsWith('/settings') && req.method()==='PUT')
-    await dialog.getByRole('button',{name:'Save settings'}).click()
-    const command = (await submitted).postDataJSON()
-    await page.getByText('Application settings saved.',{exact:true}).waitFor()
-    await configure.click()
-    assert.equal(await dialog.getByRole('spinbutton',{name:'Event limit',exact:true}).inputValue(),'21')
-    await page.keyboard.press('Escape')
-    const rejection = await page.evaluate(async command => {
-      const path = '/api/v1/plugins/org.fuzzypeanut.calendar/settings'
-      async function put(org,change) {
-        return (await fetch(path,{method:'PUT',headers:{'Content-Type':'application/json','X-FP-Organization':org},
-          body:JSON.stringify(change)})).status
-      }
-      return [
-        await put('org-household',command),
-        await put('org-household',{...command,requestId:crypto.randomUUID()}),
-        await put('org-household',{...command,revision:1,requestId:crypto.randomUUID(),values:{...command.values,limit:51}}),
-        await put('org-household',{...command,revision:1,requestId:crypto.randomUUID(),values:{...command.values,credential:'literal-secret'}}),
-        await put('org-work',{...command,revision:1,requestId:crypto.randomUUID()})
-      ]
-    },command)
-    assert.deepEqual(rejection.slice(0,4),[200,409,400,400])
-    assert.ok([403,404].includes(rejection[4]))
-    await writeFile('/fixture-ready/settings-saved',command.requestId)
-    console.log('PASS native schema-driven settings saved and reloaded with application validation, replay, and tenant denial')
   }
   await page.evaluate(() => sessionStorage.setItem('fixture.fail-mount', 'yes'))
   const calendar = nav.getByRole('link',{name:'Calendar',exact:true})
@@ -3015,7 +3001,7 @@ try {
   const app = (await catalogReply.json()).applications.find(a=>a.pluginId===plugin)
   assert.ok(app)
   assert.equal((await catalogReply.text()).includes('Public declaration'),false)
-  if (process.env.FP_TEST_PLUGIN_CONFIGURATION === '1') {
+  if (process.env.FP_TEST_SETTINGS_DECLARATIONS === '1') {
     assert.equal(app.hasSettings,true)
     const response = await declarations('org-household')
     assert.equal(response.status(),200)
@@ -3033,7 +3019,7 @@ try {
     assert.equal((await declarations('org-household',declarationPath+'.absent')).status(),403)
     assert.equal((await declarations('org-household',declarationPath+'?actor=other')).status(),400)
     assert.equal((await context.request.get(declarationPath)).status(),400)
-    console.log('PASS signed settings declarations load separately, retain private markers, coexist with configuration and reject foreign or unknown applications')
+    console.log('PASS signed settings declarations load separately, retain private markers and reject foreign or unknown applications')
     await showNavigation(page)
     await page.getByRole('button',{name:'Account',exact:true}).first().click()
     const launch = page.getByRole('region',{name:'Application settings'}).getByRole('button',{name:'Calendar settings'})

@@ -206,7 +206,8 @@
     </section>
   {/if}
   {#if current.groups.length}
-    <Table caption="Organization groups" columns={current.canRemove ? ['Group','Actions'] : ['Group']} rows={current.groups}>
+    <Table caption="Organization groups" columns={current.canRemove ? ['Group','Actions'] : ['Group']} rows={current.groups}
+      key={group => group}>
       {#snippet row(group)}
         <th scope="row" title={group}>{group}</th>
         {#if current?.canRemove}

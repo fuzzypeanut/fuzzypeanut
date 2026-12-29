@@ -108,7 +108,8 @@
   <Status kind="error">Disabled plugins could not be loaded.</Status>
   <Button disabled={busy} onclick={() => load(organization)}>Reload disabled plugins</Button>
 {:else if catalog?.plugins.length}
-  <Table caption="Disabled and uninstalled plugins" columns={['Plugin','Status','Actions']} rows={catalog.plugins}>
+  <Table caption="Disabled and uninstalled plugins" columns={['Plugin','Status','Actions']} rows={catalog.plugins}
+    key={plugin => plugin.pluginId}>
     {#snippet row(plugin)}
       <th scope="row">{plugin.pluginId}</th>
       <td>{plugin.state==='disabled' ? 'Disabled' : plugin.state==='cleanupPending' ? 'Cleanup pending' : 'Uninstalled, data retained'}</td>

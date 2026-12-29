@@ -111,7 +111,8 @@
 {#if error && !open}<Status kind="error">{error}</Status>{/if}
 {#if message}<Status kind="success">{message}</Status>{/if}
 {#if catalog?.plugins.length}
-  <Table caption="Approved plugins" columns={['Plugin','Publisher','Technical information','Actions']} rows={catalog.plugins}>
+  <Table caption="Approved plugins" columns={['Plugin','Publisher','Technical information','Actions']} rows={catalog.plugins}
+    key={plugin => JSON.stringify([plugin.pluginId,plugin.architecture])}>
     {#snippet row(plugin)}
       <th scope="row">{plugin.name ?? plugin.pluginId}</th><td>{plugin.publisher ?? '—'}</td>
       <td><details><summary>Details</summary>

@@ -37,7 +37,7 @@ registry() {
         # Once, with every package that has an approval, before anything is retired.
         [[ ! -s "$work/log" && "$1 $2" == 'amd64 1' ]] || { echo 'checked late or with other arguments' >&2; return 1; }
         printf '%s\n' "${*:3}" >>"$work/requirements"
-        [[ -z "${unsuitable:-}" ]] || { echo DEPENDENCY_MISSING >&2; return 1; } ;;
+        [[ -z "${unsuitable:-}" ]] || { echo "$unsuitable" >&2; return 1; } ;;
       check-replacement)
         printf '%s\n' ${requires[$app]:-} | jq -Rnc --arg running "$(paste -sd' ' "$work/running")" '
             [inputs | select(. != "") | "org.fuzzypeanut." + .] as $requires |
@@ -102,8 +102,11 @@ requires=([calendar]=contacts)
 run 'calendar files' contacts ''
 [[ "$(cat "$work/requirements")" == 'org.fuzzypeanut.files=new-files org.fuzzypeanut.calendar=' ]] ||
     { echo "FAIL requirements check got: $(cat "$work/requirements")" >&2; exit 1; }
-if (unsuitable=1; run 'calendar files' contacts '') 2>"$work/err"; then echo 'FAIL an unsuitable package was installed' >&2; exit 1; fi
-[[ ! -s "$work/log" ]] && grep -qx DEPENDENCY_MISSING "$work/err" && grep -q 'No applications have been retired' "$work/err" ||
+if (unsuitable=DEPENDENCY_MISSING; run 'calendar files' contacts '') 2>"$work/err"; then echo 'FAIL an unsuitable package was installed' >&2; exit 1; fi
+[[ ! -s "$work/log" ]] && grep -qx DEPENDENCY_MISSING "$work/err" && grep -q 'requires another one that does not run.*No applications have been retired' "$work/err" ||
+    { cat "$work/log" "$work/err" >&2; exit 1; }
+if (unsuitable=STALE_GENERATION; run 'calendar files' contacts '') 2>"$work/err"; then echo 'FAIL a changed installation did not stop the update' >&2; exit 1; fi
+[[ ! -s "$work/log" ]] && grep -q 'changed during the update. Run update again. No applications have been retired' "$work/err" ||
     { cat "$work/log" "$work/err" >&2; exit 1; }
 echo 'PASS the packages are checked together in installation order; a missing requirement is refused before anything is retired'
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte'
-  import {dependencyError} from './dependency-error'
+  import {dependencyError, settingsRefusals} from './dependency-error'
   import {administration, ApiError, type ApplicationActions, type AvailablePlugin, type AvailablePlugins,
     type InstallReview} from '../../sdk-typescript/src/index'
   import ProviderReview from './ProviderReview.svelte'
@@ -46,6 +46,7 @@
     VERSION_UNKNOWN: 'The source no longer lists this version. Refresh the list.',
     VERSION_REVOKED: 'The source revoked this version.',
     WORKLOAD_POLICY: 'This version cannot run on this installation.',
+    ...settingsRefusals,
     SIGNATURE_INVALID: 'The package signature does not match a trusted publisher key.',
     PUBLISHER_UNTRUSTED: 'No trusted publisher key covers this plugin. Trust its publisher under Publishers first.',
     ARTIFACT_MISMATCH: 'The downloaded package does not match its index entry.',
@@ -204,7 +205,8 @@
       {/if}
     {/each}
     {#if rows.length}
-      <Table caption="Available plugins" columns={['Plugin', 'Publisher', 'Version', 'Installed', 'Actions']} {rows}>
+      <Table caption="Available plugins" columns={['Plugin', 'Publisher', 'Version', 'Installed', 'Actions']} {rows}
+        key={plugin => JSON.stringify([plugin.source, plugin.pluginId, plugin.operation, plugin.version])}>
         {#snippet row(plugin)}
           <th scope="row">{plugin.name ?? plugin.pluginId}<br><small><code>{plugin.pluginId}</code> · {plugin.source}</small></th>
           <td>{plugin.publisher}{#if !plugin.trusted}<br><small>Publisher not trusted</small>{/if}</td>

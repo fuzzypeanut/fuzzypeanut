@@ -42,6 +42,12 @@ expose:
   appPort: 8443
   adminPort: 8444
 
+# The Gateway and Shell of each origin (Deployments app and admin). It keeps uploads and open answers in memory, up to
+# fixed numbers (components/gateway/README.md). 512Mi is enough for them, as on Compose. Raise it if you like, but do
+# not lower it: above the limit the kernel ends the Gateway.
+gateway:
+  memoryLimit: 512Mi
+
 persistence:
   storageClass: ""
   postgres: 10Gi

@@ -1,0 +1,83 @@
+# Deploys the whole Pages site: development releases below /dev/ and stable ones below /stable/ (PRD 0095 R-4). A
+# deployment replaces the site, so each one assembles both published trees anew and verifies them (R-6). release.yml and
+# stable.yml share it; one deployment runs at a time, so that none can put back a tree the other has just replaced.
+name: Pages
+on:
+  workflow_call:
+    inputs:
+      dev_tag:
+        description: >-
+          The development release to serve, dev.N, which the calling run has tested or re-signed. Without it the site keeps
+          the one it serves now, because the newest published one may not have passed release-smoke.
+        type: string
+        default: ''
+permissions: {}
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: pages-deployment
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # deploy-pages authenticates to Pages with an OIDC token, so this job needs id-token as well as pages.
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    env:
+      FP_RELEASE_ARCHITECTURES: amd64  # #246
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # Without a credential: whatever the site serves, everyone can fetch.
+      - name: Assemble the Pages site from the published trees
+        env:
+          DEV_TAG: ${{ inputs.dev_tag }}
+        run: |
+          FP_DEV_TAG=$(bash tools/distribution/check-served.sh dev-tag "$DEV_TAG")
+          export FP_DEV_TAG
+          # The site never goes back to an older stable index either: that could undo a revocation.
+          FP_STABLE_SERIAL=$(bash tools/distribution/check-served.sh serial stable)
+          export FP_STABLE_SERIAL
+          bash tools/distribution/release.sh pages ghcr.io/fuzzypeanut tools/installer/official-release.json \
+            tools/installer/official-release-stable.json "$RUNNER_TEMP/site"
+      # The attempt is in the name, because a re-run may not find two artifacts of one name.
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site/pages
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      # The served tree must be the verified one, byte for byte, with status 200 and no redirect (A-5).
+      - name: Verify the served source tree
+        env:
+          URL: https://fuzzypeanut.github.io/fuzzypeanut/
+          SITE: ${{ runner.temp }}/site/pages
+        run: |
+          files=()
+          for tree in dev stable; do
+            [[ $tree == dev || -d "$SITE/$tree" ]] || continue
+            mkdir -p "$RUNNER_TEMP/served/$tree"
+            for file in index.json suite.json suite.sig install.sh install.sh.sig fuzzypeanut-installer.tar.gz fuzzypeanut-installer.tar.gz.sig; do
+              files+=("$tree/$file")
+            done
+          done
+          for attempt in $(seq 1 20); do
+            pending=0
+            for file in "${files[@]}"; do
+              status=$(curl --proto '=https' --max-redirs 0 -sS -o "$RUNNER_TEMP/served/$file" -w '%{http_code}' "$URL$file?attempt=$attempt" || true)
+              [[ "$status" == 200 ]] && cmp -s "$RUNNER_TEMP/served/$file" "$SITE/$file" || pending=1
+            done
+            [[ $pending == 0 ]] && break
+            sleep 30
+          done
+          [[ $pending == 0 ]] || { echo 'Pages does not serve the verified release' >&2; exit 1; }
+          for index in "$SITE"/*/index.json; do
+            jq -r '"Serving \(.source.name), serial \(.source.serial), expires \(.source.expiresAt)"' "$index" | tee -a "$GITHUB_STEP_SUMMARY"
+          done

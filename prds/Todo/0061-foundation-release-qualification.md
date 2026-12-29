@@ -73,6 +73,10 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Applications without a container health check.** The Contacts container has none, so on Compose `suite.sh health` counts it as running as soon as it has started, even if it exits a moment later.
 - **Small targets in the week view of Calendar.** With four appointments at the same time in a 1440 pixel wide window, an appointment is about 13 pixels wide and its resize handle about 21, below the 24 pixels of WCAG 2.5.8 (seen on 2026-12-29). The accessibility check has only two at the same time, and those pass.
 
+### Observations without a known cause
+
+- **One 503 for the settings list during an installation (2026-12-28).** In the install job of [Files #33](https://github.com/fuzzypeanut/files/pull/33) the Gateway answered one `GET /api/v1/admin/application-settings/organization` with an empty 503, while the server's list succeeded on the same page. Only two places give that answer for the whole list: every request place was taken, or the route catalog could not be read. A single application that fails is reported inside a 200 instead. That job's Gateway did not log which it was. The Gateway now logs a refused place and names the service that failed, and the page repeats the read (PRD 0066), so a recurrence no longer hides the application and leaves a trace. A slow first plan of the Registry's catalog views, which is repaired in the same change, is a possible cause but is not proved: that installation was a few minutes old. Look at the log if it occurs again.
+
 ## Gates moved here from closed PRDs (2026-12-13)
 
 These were left open when their PRDs moved to Done. Each is a release gate, not implementation of the original PRD.

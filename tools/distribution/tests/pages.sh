@@ -10,7 +10,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 image=${1:?Usage: pages.sh REGISTRY_IMAGE}
 repo=$PWD
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-oras_image=ghcr.io/oras-project/oras@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+oras_image=ghcr.io/oras-project/oras@sha256:c5ae490bc6a3a095a6400107134433414bce6bf7f95610eaff1b82d8c935d4d4
 distribution=registry@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 work=$(mktemp -d)
 chmod 0755 "$work"
@@ -135,6 +135,18 @@ pass 'after it, every deployment holds /dev/ and /stable/, byte for byte as publ
 last_stable || { cat "$work/log" >&2; exit 1; }
 cmp "$work/stable/site/suite.json" "$work/last$n/suite.json"
 pass 'last-stable finds no suite before the first stable release, and its verified suite.json after it'
+
+# A stable deployment keeps the development release that the site serves, although a newer one is published.
+(cd "$work/development" && oras push --plain-http --artifact-type application/vnd.fuzzypeanut.source.v1 "$destination/source:dev.1000" site >/dev/null)
+cp -r "$work/development/site" "$work/served"
+index development "$(date -u -d '+21 days' +%Y-%m-%dT%H:%M:%SZ)"
+publish development
+FP_DEV_TAG=dev.1000 expect 'the served development release'
+diff -r "$work/served" "$work/out$n/pages/dev"
+expect 'the newest development release'
+diff -r "$work/development/site" "$work/out$n/pages/dev"
+if diff -rq "$work/served" "$work/out$n/pages/dev" >/dev/null; then echo 'FAIL the two development trees are equal' >&2; exit 1; fi
+pass 'a stable deployment can keep the served development release'
 
 # GHCR answers DENIED for a package that does not exist and for one that it hides. That is no first publication.
 denying=$server-denying

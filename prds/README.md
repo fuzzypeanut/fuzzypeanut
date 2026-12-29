@@ -100,6 +100,8 @@ All extracted application changes and application-specific regression tests land
 
 [0095](Todo/0095-stable-releases.md) Stable releases brings version 1.0 and the stable channel. The owner confirmed its decisions S-1 to S-9 on 2026-12-28. Before 1.0.0, sections A and B and the settings PRDs 0069 and 0071 of section C must be finished (S-7). Its first piece belongs before the first publication under 0040. The 1.0.0 release itself waits for the 0061 gates and the owner's production approval.
 
+[0098](Todo/0098-background-access.md) Background work follows a member's current access closes a security gap in Mail and Calendar. It must be finished before 1.0.0.
+
 ### E. Mail hosting (optional)
 
 [0058](Todo/0058-integrated-mail-hosting.md) Self-hosted mail is the charter. Inventory and planning may proceed; native hosting implementation starts after Mail's 0052 R-7 and applicable 0062–0067 prerequisites, exclusively in the Mail repository, and [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) must be complete, including its open owner questions, before 0073. The [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) are confirmed.
@@ -139,6 +141,10 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 3. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
 4. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
 5. [0053](Todo/0053-ecosystem-follow-ons.md) The other developer, installation and distribution scopes, INST-01 first (needs 0043). They wait until after 1.0.0 (0095 S-7).
+6. [0102](Todo/0102-plugin-permissions.md) Permissions come from the installed plugins. Proposed. It depends on nothing, and proposes one small repair before 1.0.0.
+7. [0100](Todo/0100-application-services.md) Plugins provide to other plugins through one registry. Proposed, for after 1.0.0. Three small points in it concern 1.0.0. Needs 0098.
+8. [0099](Todo/0099-mail-plugin-routing.md) Mail as the application messaging gateway: an administrator routes an address to an installed application, and applications send through Mail. Proposed, for after 1.0.0. The first use of 0100, which it needs, with 0098. Its Engine B part is on hold.
+9. [0101](Todo/0101-insert-content.md) Insert content from another application, first Spreadsheets into Documents, Presentations and Mail. Proposed, for after 1.0.0. Its clipboard step needs nothing; the rest needs 0100.
 
 ## Renumbering (2026-12-13)
 

@@ -64,7 +64,7 @@ Before you start:
 - **Generate the keys once.** A second run replaces both secrets, and the public halves must then be committed again.
 - **Do not merge anything else** between the start of the first publish and its Pages deployment. Every merge starts a further release that waits for its own review.
 - **Approve within 7 days**; after that the build artifacts are gone and a new run is needed.
-- **While you stay a required reviewer, the weekly re-signing (Monday 05:23 UTC) waits for your review too.** The index expires 30 days after it was signed, and new installations are then refused.
+- **While you stay a required reviewer, the weekly re-signing (Monday 05:23 UTC) waits for your review too.** The index expires 30 days after it was signed, and new installations are then refused. The daily workflow **Index expiry** fails once fewer than 20 days are left: then look for a signing that failed or waits for you.
 - **A re-signing cannot serve an untested release.** `publish` moves `source:dev` before the smoke test, so the re-signing compares it with the release that Pages serves, and fails if they differ. Then repair or re-run the `release-smoke` jobs of the latest published release; the index that Pages serves stays valid until its 30 days are over.
 - **Reject unwanted runs promptly.** A release run that waits for your review blocks every other release run on `main`, the weekly re-signing included, because they share the concurrency group `release`. They must: signed out of order, an index could go back to an older serial, which installations refuse. A later merge can replace a waiting re-signing. That is harmless once you approve its release, which signs a new index.
 - **Find the run you started** with `gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 1 --repo fuzzypeanut/fuzzypeanut --json databaseId,number,status,createdAt`, and check its creation time: straight after the start, the list can still show an older run.
@@ -119,10 +119,71 @@ Before you start:
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
-- [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within a day, before the run's Pages artifact expires: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
+- [ ] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Once Pages serves a release, the option is refused. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
+- [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within seven days of the publish job, while the signed release that they install is still kept: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
 - [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
+
+## One-time GitHub setup for stable releases (PRD 0095)
+
+Only after a development release has been published with the steps above. Run them in `bash` as `trollboy`; an agent must not. The notes above about the account, one directory and one run of the key step apply here too.
+
+- [ ] Create the two environments, both restricted to `main`. `stable` signs releases and needs your review. `stable-index` signs only the weekly index and has no reviewer.
+
+  ```bash
+  id=$(gh api users/trollboy --jq .id)
+  for name in stable stable-index; do
+    jq -n --argjson id "$id" --arg name "$name" '{can_admins_bypass:false,
+      reviewers:(if $name == "stable" then [{type:"User",id:$id}] else [] end),
+      deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' \
+      | gh api -X PUT "repos/fuzzypeanut/fuzzypeanut/environments/$name" --input -
+    gh api -X POST "repos/fuzzypeanut/fuzzypeanut/environments/$name/deployment-branch-policies" -f name=main -f type=branch
+  done
+  ```
+
+- [ ] Generate two new keys, never the development ones, in a new worktree. The index key goes into both environments, so it is held in a shell variable for a moment; it never reaches the disk.
+
+  ```bash
+  git fetch origin && git worktree add -b stable-keys ../stable-keys origin/main && cd ../stable-keys
+  store() { gh secret set "$1" --env "$2" --repo fuzzypeanut/fuzzypeanut || echo "$1 was NOT stored in $2. Fix the cause, then run this whole step again." >&2; }
+  key=$(openssl genpkey -algorithm ED25519)
+  openssl pkey -pubout -out stable-publisher.pub <<<"$key"
+  store FP_STABLE_PUBLISHER_KEY stable <<<"$key"
+  key=$(openssl genpkey -algorithm ED25519)
+  openssl pkey -pubout -out stable-index.pub <<<"$key"
+  store FP_STABLE_INDEX_KEY stable <<<"$key"
+  store FP_STABLE_INDEX_KEY stable-index <<<"$key"
+  unset key
+  for name in publisher index; do
+    printf '%s ' "$name"; openssl pkey -pubin -in "stable-$name.pub" -outform DER | tail -c 32 | sha256sum
+  done
+  ```
+
+- [ ] Commit the public halves, in one pull request. The second command makes the next development release trust the stable key, so that its installations can move to stable (R-11). An agent may do this step.
+
+  ```bash
+  keys() {
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+      python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 python -B tools/distribution/release-keys.py "$@"
+  }
+  keys fill tools/installer/official-release-stable.json stable-publisher.pub stable-index.pub
+  keys add-publisher tools/installer/official-release.json stable-publisher.pub org.fuzzypeanut.stable-release-1
+  ```
+
+- [ ] Turn the stable workflow on:
+
+  ```bash
+  gh variable set FP_STABLE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
+  ```
+
+## Every stable release (PRD 0095)
+
+- [ ] Choose the candidate: a published development release, at most 30 days old. For 1.0.0 it must be one made after the stable public key was committed. An installation that should move to 1.0.0 must stay on this candidate until 1.0.0 is out: a newer development release is refused and waits for the next stable release ([INSTALL.md](../INSTALL.md)).
+- [ ] Merge `docs/releases/X.Y.Z.json` ([format](releases/README.md)) with every gate passed on that candidate. You enter G-9 yourself: it is your approval for production.
+- [ ] Start the workflow: `gh workflow run stable.yml --ref main -f version=X.Y.Z --repo fuzzypeanut/fuzzypeanut`. It first checks everything without a key. Then open the run in Actions, choose **Review deployments** and approve `stable`. No package is public until the signed release has been installed on fresh hosts.
+- [ ] If a job fails after `sign`, use **Re-run failed jobs** within 7 days. The same signed files are used again. If `source:X.Y.Z` is already published, do not start a new run for that version.
+- [ ] To withdraw a bad stable release, mark it revoked, raise the versions of the applications, and promote a new candidate under a higher version ([how](release-keys.md#withdrawing-a-stable-release)). This cannot be taken back.
+- [ ] Before the next development release, raise the base versions and ranges ([how](../tools/distribution/README.md)). Until then its publication is refused.
 
 ## External identity provider (PRD 0041)
 

@@ -6,7 +6,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     pids_limit: 64
-    mem_limit: 64m
+    # For 24 uploads of 4 MiB and 192 slow downloads at once, 1 MiB each with their sockets.
+    mem_limit: 512m
     cpus: 1
     restart: unless-stopped
     environment:

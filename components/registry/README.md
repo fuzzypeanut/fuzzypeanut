@@ -2,7 +2,7 @@
 
 The initial Rust implementation provides an offline manifest and dependency validator. It embeds the canonical Manifest 1.0.0 schema and disables external schema retrieval. It verifies strict JSON, local references, namespaces, method-aware routes and the selected package dependency graph. Use the CLI from a container with read-only manifest mounts.
 
-- `validate-local MANIFEST` validates structural constraints and cross-references within one manifest.
+- `validate-local MANIFEST` validates structural constraints and cross-references within one manifest, and refuses the withdrawn configuration contract and personal settings of a provider, as admission does.
 - `version-matches RANGE VERSION` applies the manifest comparator grammar.
 - `resolve-dependencies MANIFEST...` accepts a bounded set of locally validated manifests and emits deterministic provider-before-consumer order for declared package dependencies, with unavailable optional dependencies.
 - `verify-signature MANIFEST TRUST_STORE` verifies canonical detached Ed25519 and prints the SHA-256 candidate identity. The operator trust store maps key IDs to publisher, namespace, status and raw base64url public key. Mount it from an independently controlled source.
@@ -16,7 +16,7 @@ Build with `docker build -f components/registry/Dockerfile -t fuzzypeanut-regist
 
 ## Durable operator catalog
 
-Provision `fp_registry` with the existing deployment database provisioner. Set `FP_DATABASE_URL_FILE` to the service-owned PostgreSQL operator URL with its trusted CA, and run `fp-registry catalog migrate`. Use the protected operator credential for these commands. The registry runtime role has no table privileges in this slice.
+Provision `fp_registry` with the existing deployment database provisioner. Set `FP_DATABASE_URL_FILE` to the service-owned PostgreSQL operator URL with its trusted CA, and run `fp-registry catalog migrate`. Use the protected operator credential for these commands. The registry runtime role has no table privileges in this slice. `migrate` applies every migration that the database lacks, also one with a lower number than the last applied.
 
 | Command after `fp-registry catalog` | Behavior |
 |---|---|

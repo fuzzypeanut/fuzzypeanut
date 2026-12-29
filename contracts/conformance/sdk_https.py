@@ -1,6 +1,9 @@
 """Disposable HTTPS interoperability fixture. All proofs and responses are synthetic."""
 import json
 import ssl
+import time
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -15,6 +18,8 @@ IDEMPOTENT = {f"{OFFICE}/resources": (201, FIXTURE["officeResource"]),
 REPLAY = FIXTURE["idempotencyCases"]["replayConflict"]
 ERRORS = {case["name"]: case for case in FIXTURE["errorCases"]}
 replays = {}
+questions = {}
+answered = set()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -36,7 +41,34 @@ class Handler(BaseHTTPRequestHandler):
 
     def body(self):
         size = int(self.headers.get("Content-Length", "0"))
-        return json.loads(self.rfile.read(size)) if 0 < size <= 16384 else None
+        self.received = self.rfile.read(size) if 0 < size <= 16384 else b""
+        return json.loads(self.received) if self.received else None
+
+    def application_access(self, body):
+        """The organization's name chooses the behaviour; members whose ID ends in 0 have no access."""
+        organization = body["organizationId"]
+        questions[organization] = questions.get(organization, 0) + 1
+        proof = self.headers["Authorization"].removeprefix("Bearer ")
+        if proof != "fixture-proof":
+            claims = json.loads(urlsafe_b64decode(proof.split(".")[1] + "=="))
+            digest = urlsafe_b64encode(sha256(self.received).digest()).rstrip(b"=").decode()
+            assert claims["iss"] == claims["sub"] == "fp.workload.fixture" and claims["exp"] - claims["iat"] == 5
+            assert (claims["aud"], claims["scope"]) == ("fp.authorization", "authorization:application-access")
+            assert claims["command_digest"] == digest, "the proof binds other bytes"
+        assert 1 <= len(body["memberIds"]) <= 100
+        if organization == "slow":
+            time.sleep(2)
+        if organization == "hang":
+            # Only the first question is answered in time.
+            if organization in answered:
+                time.sleep(6)
+            answered.add(organization)
+        if organization == "down" or organization == "failing" and questions[organization] > 1:
+            self.emit(503, {"code": "POLICY_UNAVAILABLE", "requestId": "fixture-request"})
+        elif organization == "foreign":
+            self.emit(200, {"allowedMemberIds": ["00000000-0000-4000-8000-00000000ffff"], "policyRevision": 1})
+        else:
+            self.emit(200, {"allowedMemberIds": [item.lower() for item in body["memberIds"] if item[-1] != "0"], "policyRevision": 3})
 
     def idempotent(self, path, body):
         """Exact retries replay the stored outcome; a reused key with another request conflicts."""
@@ -72,6 +104,8 @@ class Handler(BaseHTTPRequestHandler):
             self.emit(200, PAGED[query.get("after", [""])[0]])
         elif target.path == "/api/v1/fixture/page" and parse_qs(target.query) == {"cursor": ["opaque+page=/"]}:
             self.emit(200, {"items": [FIXTURE["resource"]], "nextCursor": "successor"})
+        elif target.path == "/api/v1/fixture/questions":
+            self.emit(200, questions)
         elif target.path == "/api/v1/fixture/deny":
             self.emit(403, ERROR)
         elif target.path == "/api/v1/fixture/redirect":
@@ -117,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.emit(200, {"decision": "allow", "policyRevision": 8, "validUntil": "2026-01-01T00:00:00Z"})
             else:
                 self.emit(403, ERROR)
+        elif self.path == "/api/v1/authorization/application-access/check":
+            self.application_access(body)
         elif self.path == "/api/v1/authorization/group-membership/check":
             if (self.headers.get("Authorization") == "Bearer fixture-proof"
                     and body == {"check": FIXTURE["request"], "groupIds": ["family", "guests"]}):

@@ -334,6 +334,9 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "hpke",
+ "http-body",
+ "hyper-util",
+ "libc",
  "reqwest",
  "ring",
  "rustls",
@@ -341,6 +344,7 @@ dependencies = [
  "serde_json",
  "socket2",
  "tokio",
+ "tower",
  "tower-layer",
  "uuid",
 ]

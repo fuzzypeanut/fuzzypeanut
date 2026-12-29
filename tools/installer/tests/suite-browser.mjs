@@ -111,6 +111,39 @@ function watchReleaseChanges(page, plugin) {
   }
 }
 
+// What a page did, for a failure that a call log alone does not explain: its loads, its refused and failed API requests,
+// and at the end its open dialogs and a picture. Paths without queries, states and visible names only.
+function watchPage(page) {
+  const start = Date.now()
+  const events = []
+  const note = text => events.push(`${Date.now() - start} ms ${text}`)
+  const path = url => { try { return new URL(url).pathname } catch { return 'an address without a path' } }
+  const loaded = frame => { if (frame === page.mainFrame()) note('page loaded ' + path(frame.url())) }
+  const failed = request => note(`failed ${request.method()} ${path(request.url())} ${request.failure()?.errorText ?? ''}`)
+  const answered = response => {
+    if (response.status() >= 400) note(`${response.status()} ${response.request().method()} ${path(response.url())}`)
+  }
+  page.on('framenavigated', loaded)
+  page.on('requestfailed', failed)
+  page.on('response', answered)
+  return {
+    stop() {
+      page.off('framenavigated', loaded)
+      page.off('requestfailed', failed)
+      page.off('response', answered)
+    },
+    async explain(label) {
+      const texts = locator => locator.evaluateAll(all => all.map(item => (item.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 600)))
+        .catch(failure => [String(failure).slice(0, 200)])
+      const dialogs = await texts(page.locator('dialog[open]'))
+      const messages = await texts(page.locator('#content .fp-status'))
+      await page.screenshot({path: `/evidence/${label}-failure.png`}).catch(() => {})
+      return `${label}: page ${path(page.url())}\nopen dialogs: ${JSON.stringify(dialogs)}\nmessages: ${JSON.stringify(messages)}\n`
+        + events.slice(-40).join('\n')
+    },
+  }
+}
+
 // Open an application in the workspace Shell and return the first response its page receives that `accepts` (a
 // plugin API response through the Gateway). Any other outcome fails within 60 s with the page's API responses, failed
 // requests and console. The browser runs off the host network (browser.sh), so a workload's link appearing on the
@@ -156,6 +189,8 @@ function totp(input) {
   return String((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
 }
 // Each authenticator code is accepted once across both Shells; wait for the next interval.
+// A connection that was kept for that long can end just as the next request leaves. A browser then repeats a GET by
+// itself. Playwright's own requests need maxRetries, and only a GET can be repeated safely.
 async function freshCode(key) {
   await new Promise(resolve => setTimeout(resolve, 30_000 - Date.now() % 30_000 + 500))
   return totp(key)
@@ -175,7 +210,8 @@ try {
     const headers = {'X-FP-Organization': organization, Origin: origin}
     if (method !== 'GET') headers['Idempotency-Key'] = randomUUID()
     Object.assign(headers, extra)
-    const response = await client.request.fetch(`${origin}/api/v1/plugins/${plugin}${path}`, {method, data, headers})
+    const response = await client.request.fetch(`${origin}/api/v1/plugins/${plugin}${path}`, {method, data, headers,
+      maxRetries: method === 'GET' ? 1 : 0})
     assert.ok(expected.includes(response.status()), `${method} ${plugin}${path}: ${response.status()} ${await response.text()}`)
     return response.status() === 204 || response.status() >= 400 ? null : response.json()
   }
@@ -318,7 +354,7 @@ try {
       events = []
       for (let after = 0; ;) {
         const page = await client.request.get(`${admin}/api/v1/admin/audit?after=${after}`,
-          {headers: {Origin: admin, 'X-FP-Organization': organization}})
+          {maxRetries: 1, headers: {Origin: admin, 'X-FP-Organization': organization}})
         assert.equal(page.status(), 200, await page.text())
         const body = await page.json()
         events.push(...body.items.filter(item => item.target === target))
@@ -445,7 +481,7 @@ try {
       } finally {
         await probe.close()
       }
-      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).status(), 200,
+      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {maxRetries: 1, headers: {Origin: origin}})).status(), 200,
         'replacing the authenticator signed out the session that performed it')
       pass('the member replaced their authenticator in the Account screen; the old one is refused and the new one signs in')
       assert.equal((await memberContext.request.post(origin + '/api/v1/auth/local/logout', {headers: {Origin: origin}})).status(), 200)
@@ -519,7 +555,7 @@ try {
       assert.deepEqual(Object.keys(await resetAnswer.json()), ['expiresAt'], 'the reset answer carries more than the expiry')
       await shell.getByText('Authenticator reset.', {exact: false}).waitFor()
       const resetToken = await shell.getByRole('textbox', {name: 'Enrollment invitation code'}).inputValue()
-      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).status(), 401,
+      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {maxRetries: 1, headers: {Origin: origin}})).status(), 401,
         'the member session from before the reset still works')
       const oldFactors = await shellContext.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
         data: {login, password, code: await freshCode(replacement)}})
@@ -542,7 +578,7 @@ try {
         assert.equal((await current.json()).actorId, accountId, 'the reset account re-enrolled as a different account')
         await virtualAuthenticator(page)
         await enrollPasskey(page, login, newPassword, newKey)
-        const memberships = await resetContext.request.get(origin + '/api/v1/session/organizations', {headers: {Origin: origin}})
+        const memberships = await resetContext.request.get(origin + '/api/v1/session/organizations', {maxRetries: 1, headers: {Origin: origin}})
         assert.ok((await memberships.json()).organizations.includes(organization), 'the reset account lost its membership')
       } finally {
         await resetContext.close()
@@ -954,7 +990,7 @@ try {
     if (!withdrawal) await api('POST', contacts, '/contacts', {...person, telephone: '+1 555 0142'}, [201])
     const served = async () => {
       const response = await context.request.get(origin + '/api/v1/registry/contributions',
-        {headers: {Origin: origin, 'X-FP-Organization': organization}})
+        {maxRetries: 1, headers: {Origin: origin, 'X-FP-Organization': organization}})
       assert.equal(response.status(), 200, await response.text())
       return response.json()
     }
@@ -1148,7 +1184,7 @@ try {
         // What the member may hold: Compose email (Mail), never Create meeting.
         const check = async expected => {
           const response = await watched.request.get(origin + '/api/v1/registry/contributions',
-            {headers: {Origin: origin, 'X-FP-Organization': organization}})
+            {maxRetries: 1, headers: {Origin: origin, 'X-FP-Organization': organization}})
           assert.equal(response.status(), 200, await response.text())
           assert.deepEqual(contactIds(await response.json()), expected)
           const drawn = page.locator('.contact-actions button').filter({hasText: /^Compose email$/})
@@ -1902,31 +1938,38 @@ try {
     if (phase === 'enable') assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
     else assert.equal(await status(), 200)
     const releaseChange = watchReleaseChanges(tab, plugin)
-    await tab.goto(admin)
-    const nav = tab.getByRole('navigation', {name: 'Workspace'})
-    const organizations = nav.getByRole('combobox', {name: 'Organization'})
-    if (await organizations.count()) await organizations.selectOption(organization)
-    await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
-    if (phase !== 'enable') {
-      await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
-      await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
-      await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
-      assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
-    }
-    if (phase !== 'disable') {
-      await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
-      const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
-      await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
-      await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
-      await dialog.waitFor({state: 'hidden'})
-      if (await tab.getByText('The release change was rejected. Review the available packages.').count())
-        assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
-      const deadline = Date.now() + 180000
-      while (await status() !== 200) {
-        assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
-        await tab.waitForTimeout(1000)
+    const watched = watchPage(tab)
+    try {
+      await tab.goto(admin)
+      const nav = tab.getByRole('navigation', {name: 'Workspace'})
+      const organizations = nav.getByRole('combobox', {name: 'Organization'})
+      if (await organizations.count()) await organizations.selectOption(organization)
+      await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+      if (phase !== 'enable') {
+        await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+        await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+        await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
+        assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
       }
-    }
+      if (phase !== 'disable') {
+        await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
+        const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
+        await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+        await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+        await dialog.waitFor({state: 'hidden'})
+        if (await tab.getByText('The release change was rejected. Review the available packages.').count())
+          assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
+        const deadline = Date.now() + 180000
+        while (await status() !== 200) {
+          assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
+          await tab.waitForTimeout(1000)
+        }
+      }
+    } catch (error) {
+      console.error(await watched.explain(phase + '-' + process.argv[3]))
+      console.error('release changes: ' + await releaseChange())
+      throw error
+    } finally { watched.stop() }
     pass(phase === 'replaced' ? 'the administrator disabled and re-enabled the installer replacement for ' + name
       : `the administrator ${phase}d ${name} in the Administrative Shell`)
   } else if (phase === 'apps') {

@@ -14,6 +14,7 @@ from .authorization import (
     GroupMembershipCheck, GroupMembershipDecision, ResourceReference, check_authorization,
     check_current_group_membership, SettingsPermissionCheck, check_settings_permission,
     DiagnosisGroupAccessCheck, check_diagnosis_group_access,
+    ApplicationAccessCheck, ApplicationAccessDecision, check_application_access,
 )
 from ._wire import page_limit, pages
 from . import office_resources, recipient_discovery, settings
@@ -114,6 +115,9 @@ class Client:
 
     def check_diagnosis_group_access(self, check: DiagnosisGroupAccessCheck) -> AuthorizationDecision:
         return check_diagnosis_group_access(self.request, check)
+
+    def check_application_access(self, check: ApplicationAccessCheck) -> ApplicationAccessDecision:
+        return check_application_access(self.request, check)
 
     def check_current_group_membership(self, check: GroupMembershipCheck) -> GroupMembershipDecision:
         return check_current_group_membership(self.request, check)
