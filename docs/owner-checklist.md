@@ -183,7 +183,20 @@ Only after a development release has been published with the steps above. Run th
 - [ ] Start the workflow: `gh workflow run stable.yml --ref main -f version=X.Y.Z --repo fuzzypeanut/fuzzypeanut`. It first checks everything without a key. Then open the run in Actions, choose **Review deployments** and approve `stable`. No package is public until the signed release has been installed on fresh hosts.
 - [ ] If a job fails after `sign`, use **Re-run failed jobs** within 7 days. The same signed files are used again. If `source:X.Y.Z` is already published, do not start a new run for that version.
 - [ ] To withdraw a bad stable release, mark it revoked, raise the versions of the applications, and promote a new candidate under a higher version ([how](release-keys.md#withdrawing-a-stable-release)). This cannot be taken back.
-- [ ] Before the next development release, raise the base versions and ranges ([how](../tools/distribution/README.md)). Until then its publication is refused.
+- [ ] Before the next development release, merge the change that makes a version range accept later prereleases ([PRD 0095](../prds/Todo/0095-stable-releases.md) piece 8, pull request #305). Without it the Registry refuses Calendar, Documents, Spreadsheets and Presentations at `1.0.1-dev.N`.
+- [ ] In the same step, raise the base versions of **all seven applications** in `tools/distribution/images.tsv` ([how](../tools/distribution/README.md)), also of those that did not change: every release needs new versions of all of them. Check it in a checkout with the change. Each line must say `ok`; until then the publication is refused.
+
+  ```bash
+  curl -fsS https://fuzzypeanut.github.io/fuzzypeanut/stable/suite.json |
+    jq -r '.platforms.amd64.packages | to_entries[] | "\(.key) \(.value.version)"' | while read -r app last; do
+      next=$(awk -v app="$app" '$1 == app { print $5 }' tools/distribution/images.tsv)
+      if [[ "$next" != "$last" && "$(printf '%s\n' "$last" "$next" | sort -V | tail -1)" == "$next" ]]; then
+        echo "$app $last -> $next ok"
+      else
+        echo "$app $last -> $next RAISE IT"
+      fi
+    done
+  ```
 
 ## External identity provider (PRD 0041)
 
