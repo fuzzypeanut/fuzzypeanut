@@ -62,6 +62,13 @@ fn unavailable() -> Response {
     failure(StatusCode::SERVICE_UNAVAILABLE, "IDENTITY_UNAVAILABLE")
 }
 
+/// Too many checks at once. `Retry-After` tells the Gateway not to ask again right away, as it does without an answer.
+fn busy() -> Response {
+    let mut refused = unavailable();
+    refused.headers_mut().insert(header::RETRY_AFTER, axum::http::HeaderValue::from_static("1"));
+    refused
+}
+
 fn unauthorized() -> Response {
     failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED")
 }
@@ -248,7 +255,7 @@ struct LookupBody {
 
 async fn lookup(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<LookupBody>, JsonRejection>) -> Response {
-    let Some(_permit) = app.capacity.wait().await else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return busy() };
     let claims = match app.trust.verify(&app.db, &headers, "identity:inspect").await {
         Ok(Some(claims)) => claims,
         Ok(None) => return unauthorized(),
@@ -378,7 +385,7 @@ struct MembershipTarget {
 
 async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<Delegation>,JsonRejection>) -> Response {
-    let Some(_permit) = app.capacity.wait().await else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return busy() };
     let claims = match app.trust.verify(&app.db, &headers, "identity:delegate").await {
         Ok(Some(claims)) => claims,
         Ok(None) => return unauthorized(),
@@ -450,7 +457,7 @@ struct WorkloadReadiness {
 async fn workload_readiness(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<WorkloadReadiness>, JsonRejection>) -> Response
 {
-    let Some(_permit) = app.capacity.wait().await else { return unavailable() };
+    let Some(_permit) = app.capacity.wait().await else { return busy() };
     let Ok(Json(body)) = supplied else { return invalid() };
     let Some(digest) = body.workload.strip_prefix("fp.workload.") else { return invalid() };
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -571,7 +578,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/workloads/readiness-proof", post(workload_readiness))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: capacity::Capacity::new(64, 256),
+                .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: capacity::Capacity::new(64, 56, 256),
                     enrollment_provider: env::var("FP_ENROLLMENT_PROVIDER_ID").ok().filter(|id| identifier(id)) }));
             let addr: SocketAddr = env::var("FP_IDENTITY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;

@@ -1,9 +1,12 @@
 """One-time proofs (PRD 0061): used once, also after a crash of the database, and their rows go after they expired.
+And the checks behind open pages, which wait for a place, never keep others from signing in, signing out or suspending.
 
 run.sh kills PostgreSQL and starts it again when this prints CRASH.
 """
 from base64 import urlsafe_b64encode
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from http.client import HTTPSConnection
 import json
 import os
 from pathlib import Path
@@ -55,9 +58,11 @@ def main():
     suffix = uuid4().hex
     provider, issuer = "proofs-" + suffix, "urn:fp:fixture:" + suffix
     workload = "fp.workload." + sha256(suffix.encode()).hexdigest()
-    adapter, inviter, controller = ("adapter-" + suffix, "inviter-" + suffix, "controller-" + suffix)
+    adapter, inviter, controller, edge, administration = (name + "-" + suffix for name in (
+        "adapter", "inviter", "controller", "edge", "administration"))
     names = {adapter: "identity:establish", workload: "identity:workload-readiness",
-             inviter: "identity:accept-federated-invitation", controller: "identity:workload-admission"}
+             inviter: "identity:accept-federated-invitation", controller: "identity:workload-admission",
+             edge: "identity:inspect identity:revoke", administration: "identity:administer-accounts"}
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
         (folder / "migration").write_text(MIGRATION)
@@ -72,7 +77,7 @@ def main():
         for name, scope in names.items():
             path = folder / (sha256(name.encode()).hexdigest() + ".pem")
             path.write_bytes(keys[name].public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
-            trust[name] = {"public_key_file": str(path), "scopes": [scope]}
+            trust[name] = {"public_key_file": str(path), "scopes": scope.split()}
             tool("workload-key", "admit", "fixture", name, str(path))
         (folder / "trust").write_text(json.dumps(trust))
         actor = tool("operator", "fixture", "create-user", "Fixture User")
@@ -99,14 +104,17 @@ def main():
             data = encode(b'{"alg":"EdDSA","typ":"JWT"}') + b"." + encode(json.dumps(claims).encode())
             return (data + b"." + encode(keys[name].sign(data))).decode(), claims["jti"]
 
-        def post(path, token, body=None, port=8443):
+        def post(*args, **options):
+            return call(*args, **options)[0]
+
+        def call(path, token, body=None, port=8443):
             request = Request(f"https://localhost:{port}/internal/v1/{path}", method="POST",
                 data=json.dumps(body or {}).encode(), headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
             try:
                 with urlopen(request, context=TLS, timeout=10) as response:
-                    return response.status
+                    return response.status, json.loads(response.read() or b"null")
             except HTTPError as response:
-                return response.status
+                return response.status, None
 
         def stored(jti):
             return sql("SELECT count(*) FROM consumed_proof WHERE jti=%s", jti)[0][0]
@@ -222,6 +230,66 @@ def main():
                 time.sleep(.25)
             assert answers[-1] == 409, answers
             print("PASS a used sign-in proof is refused after PostgreSQL was killed")
+
+            # 160 open connections ask for sessions without a pause, and every look at a key takes 20 ms more.
+            sql("CREATE FUNCTION public.pg_is_in_recovery() RETURNS boolean LANGUAGE sql VOLATILE AS "
+                "$$SELECT pg_catalog.pg_is_in_recovery() FROM pg_catalog.pg_sleep(0.02)$$")
+            sql("ALTER ROLE fp_identity_runtime IN DATABASE fp_identity SET search_path=public,pg_catalog", role=RUNTIME)
+            try:
+                busy = start(8448)
+                try:
+                    tool("operator", "fixture", "admit-account-administrator", actor)
+                    status, administrator = call("identity/sessions", sign_in()[0], port=8448)
+                    assert status == 201
+                    lookup, _ = proof(edge, 55, sub=edge)
+                    until = time.monotonic() + 12
+
+                    def page(_):
+                        answers, slowest = [], 0
+                        peer = HTTPSConnection("localhost", 8448, context=TLS, timeout=10)
+                        while time.monotonic() < until:
+                            asked = time.monotonic()
+                            peer.request("POST", "/internal/v1/identity/sessions/lookup",
+                                body=json.dumps({"handle": administrator["handle"]}),
+                                headers={"Authorization": f"Bearer {lookup}", "Content-Type": "application/json"})
+                            response = peer.getresponse()
+                            response.read()
+                            answers.append(response.status)
+                            slowest = max(slowest, time.monotonic() - asked)
+                        peer.close()
+                        return answers, slowest
+
+                    with ThreadPoolExecutor(max_workers=160) as pool:
+                        pages = [pool.submit(page, number) for number in range(160)]
+                        time.sleep(3)
+                        requests = []
+                        while time.monotonic() < until - 2:
+                            status, session = call("identity/sessions", sign_in()[0], port=8448)
+                            requests.append(("sign-in", status, 201))
+                            if session:
+                                requests.append(("sign-out", post("identity/sessions/revoke", proof(edge, 30, sub=edge)[0],
+                                               {"handle": session["handle"]}, port=8448), 204))
+                            target = tool("operator", "fixture", "create-user", "Another User")
+                            revision = sql("SELECT session_generation*2+1 FROM canonical_user WHERE id=%s", target)[0][0]
+                            change = {"handle": administrator["handle"], "accountId": target, "change": {
+                                "enabled": False, "revision": revision, "requestId": str(uuid4())}}
+                            digest = encode(sha256(json.dumps(change).encode()).digest()).decode()
+                            requests.append(("suspension", post("identity/accounts/administration", proof(administration, 5,
+                                           sub=administration, account_command_digest=digest)[0], change, port=8448), 200))
+                        pages = [page.result() for page in pages]
+                    answers = [status for page, _ in pages for status in page]
+                    slowest = max(slow for _, slow in pages)
+                    assert len(requests) >= 9 and all(status == wanted for _, status, wanted in requests), requests
+                    # The checks did wait, or this proves nothing.
+                    assert set(answers) == {200} and slowest > .2, (set(answers), slowest)
+                    print(f"PASS {len(requests)} sign-ins, sign-outs and suspensions succeeded while {len(answers)} checks "
+                          f"of 160 connections took up to {slowest:.2f} s")
+                finally:
+                    busy.terminate()
+                    busy.wait()
+            finally:
+                sql("ALTER ROLE fp_identity_runtime IN DATABASE fp_identity RESET search_path", role=RUNTIME)
+                sql("DROP FUNCTION public.pg_is_in_recovery()")
 
             # A replica whose clock is two minutes behind the database's gets a used proof after its row was deleted.
             # The database's clock is moved forward for new connections of the service instead.
