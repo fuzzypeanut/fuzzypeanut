@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -30,6 +31,23 @@ def load(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class Scanner(unittest.TestCase):
+    """The image that scans every release is chosen by a reviewed commit, never by a repository variable."""
+    def test_workflows_read_only_switches_from_repository_variables(self):
+        for path in sorted((REPOSITORY / ".github/workflows").glob("*.yml")):
+            # Bracket access and the whole context would hide a name from this check.
+            used = set(re.findall(r"\bvars\b[^A-Za-z]*([A-Za-z_]*)", re.sub(r"(?m)#.*$", "", path.read_text())))
+            self.assertLessEqual(used, {"FP_RELEASE_ENABLED", "FP_STABLE_ENABLED"}, path.name)
+
+    def test_the_scanner_is_named_in_one_place(self):
+        digest = re.search(r"(?m)^trivy_image=aquasec/trivy@(sha256:[a-f0-9]{64})$", (TOOLS / "scanner.sh").read_text())[1]
+        named = {path.name: re.findall(r"trivy@(sha256:[a-f0-9]{64})", path.read_text())
+                 for folder in (REPOSITORY / ".github/workflows", TOOLS) for path in folder.iterdir() if path.is_file()}
+        # The pinned tools of plugin-candidate.yml still expect the scanner in the environment.
+        self.assertEqual({name: found for name, found in named.items() if found},
+                         {"scanner.sh": [digest], "plugin-candidate.yml": [digest]})
 
 
 class Assembly(unittest.TestCase):

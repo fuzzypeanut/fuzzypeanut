@@ -5,8 +5,8 @@
 # (docs/infrastructure-findings.md). --write replaces the register with the scan results, for review.
 set -euo pipefail
 [[ $# == 0 || ( $# == 1 && $1 == --write ) ]] || { echo 'Usage: scan-infrastructure.sh [--write]' >&2; exit 2; }
-: "${FP_TRIVY_IMAGE:?Provide the reviewed scanner digest from .github/workflows/container-candidates.yml}"
-[[ "$FP_TRIVY_IMAGE" =~ ^[a-zA-Z0-9./_-]+@sha256:[a-f0-9]{64}$ ]] || exit 2
+# shellcheck source=tools/distribution/scanner.sh
+source "$(dirname "$0")/scanner.sh"
 export LC_ALL=C
 cd "${FP_ROOT:-$(dirname "$0")/../..}"
 register=docs/infrastructure-findings.tsv
@@ -26,7 +26,7 @@ reference='[a-z0-9][a-z0-9./_-]*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}'
 while read -r image; do
     docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
         --tmpfs /tmp:rw,mode=1777 --mount "type=bind,source=$work/cache,target=/cache" \
-        "$FP_TRIVY_IMAGE" image --cache-dir /cache --quiet --image-src remote --platform linux/amd64 \
+        "$scanner" image --cache-dir /cache --quiet --image-src remote --platform linux/amd64 \
         --scanners vuln --severity HIGH,CRITICAL --format json "$image" >"$work/report.json" ||
         { echo "The scan of $image failed." >&2; exit 1; }
     jq -e '.Metadata.ImageConfig.architecture == "amd64" and (.Results | length > 0)' "$work/report.json" >/dev/null ||

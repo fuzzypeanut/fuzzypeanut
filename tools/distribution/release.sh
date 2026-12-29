@@ -29,7 +29,7 @@
 #   promote DESTINATION RECORD DEVELOPMENT STABLE OUT
 #       Make a stable release from a development release of DESTINATION without rebuilding anything (PRD 0095 R-8).
 #       RECORD, docs/releases/X.Y.Z.json, names both, and every gate must have passed in it (release-gates.py). Verify the
-#       candidate against DEVELOPMENT, refuse one older than 30 days, scan its images again (FP_TRIVY_IMAGE), then sign
+#       candidate against DEVELOPMENT, refuse one older than 30 days, scan its images again (scanner.sh), then sign
 #       the same images, frontends and installer files with the keys of the release description STABLE and stage them as
 #       stage does. `publish` then publishes OUT. These checks come before a key is read; with FP_CHECK_ONLY=1 the
 #       command ends after them. Only the comparison with the last stable release needs the new packages.
@@ -712,6 +712,10 @@ promote() {
     local record candidate candidate_digest development name amd64 version index tag revision
     local -a receipts=() last=()
     local -A tags=()
+    # shellcheck source=tools/distribution/scanner.sh
+    source tools/distribution/scanner.sh
+    [[ "$1" == localhost:* || "$scanner" == "$trivy_image" ]] ||
+        fail "A promotion in $1 uses only the committed scanner (tools/distribution/scanner.sh), not $scanner"
     [[ -f "$2" ]] || fail "There is no gate record $2 (PRD 0095 R-14)"
     record=$(realpath "$2") development=$(realpath "$3") official=$(realpath "$4")
     mounts+=(-v "$record:$record:ro")
@@ -720,7 +724,6 @@ promote() {
     [[ "$release_arches" == amd64 ]] || fail 'A stable release supports only AMD64 (#246): set FP_RELEASE_ARCHITECTURES=amd64'
     [[ "$(jq -er .channel "$development") $(jq -er .channel "$official")" == 'development stable' ]] ||
         fail 'Name the development release description, then the stable one'
-    : "${FP_TRIVY_IMAGE:?Provide a reviewed digest-pinned Trivy scanner image}"
     published_trees "$1" "$5"
     [[ ! -e "$out/site" && ! -e "$out/candidate" ]] || fail "$out already holds a release"
 
@@ -783,6 +786,10 @@ promote() {
     rm "$out/scan.tar"
     if [[ "${FP_CHECK_ONLY:-0}" == 1 ]]; then
         say "$candidate can become $suite_version. Nothing was signed."
+        # What the owner sees before approving the signature.
+        [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] ||
+            printf '%s\n' "\`$candidate\` can become \`$suite_version\`. Nothing was signed yet." '' \
+                "- Candidate's suite.json: \`$candidate_digest\`" "- Scanner: \`$scanner\`" >>"$GITHUB_STEP_SUMMARY"
         return 0
     fi
 

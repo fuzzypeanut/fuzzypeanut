@@ -13,7 +13,8 @@
 #   FP_TEST_UPDATE       optional: an HTTPS base URL serving update/ (a later release, signed with the other key this one
 #                        trusts and no longer committing this one's), update-tampered/, update-other-installer/ and
 #                        update-older/ (this release, signed with the later one's key): update, its refusals and rollback (A-50 to A-52; pull requests);
-#                        and stable/, a stable release promoted from this one, whose key this one also trusts (PRD 0095 R-11)
+#                        stable/, a stable release promoted from this one, whose key this one also trusts (PRD 0095 R-11);
+#                        stable-withdrawn/, that release after it was marked revoked; and stable-next/, the stable release after it
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
 # Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
@@ -340,7 +341,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
         FP_RELEASE_URL=$tree bash "$runner" update >"$work/update-refused.log" 2>&1 || status=$?
         cat "$work/update-refused.log"
         [[ $status != 0 ]] && grep -q "Refused: $expected" "$work/update-refused.log" &&
-            grep -q 'Nothing was changed' "$work/update-refused.log" || { echo "update from $tree was not refused" >&2; exit 1; }
+            grep -qE 'Nothing was (changed|installed)' "$work/update-refused.log" || { echo "update from $tree was not refused" >&2; exit 1; }
         [[ "$(snapshot)" == "$before" && ! -e "$FP_HOME/update-in-progress" ]] ||
             { echo "the refused update from $tree changed the installation" >&2; exit 1; }
     }
@@ -353,11 +354,92 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
                 --filter label=com.docker.compose.service=postgres)" sh -c "$command" sh "$1"
         fi
     }
+    # The applications open for the administrator, with the seeded data.
+    opens_with_data() {
+        healthy
+        browser signin
+        browser verify
+        browser apps
+    }
+    # $suite updates its installation to the release that TREE offers, by handing over to that release's installer, which
+    # $suite then is. KEYS says what happens to the publisher keys: adds-and-drops-keys, drops-keys (the installed release
+    # trusted the new one's already) or same-keys. Sets $took, in seconds.
+    update_to() {
+        local tree=$1 keys=$2 from release next started journal order signer app pinned
+        local -A expected=([adds-and-drops-keys]="trust$(printf ' uninstall-retained%.0s' {1..7}) trust"
+            [drops-keys]="$(printf 'uninstall-retained %.0s' {1..7})trust" [same-keys]="$(printf ' uninstall-retained%.0s' {1..7})")
+        from=$(cat "$FP_HOME/tag")
+        release=$(curl -fsS "${tree}suite.json" | jq -er .version)
+        next=$(dirname "$installer")/$release
+        cp "$FP_HOME/runtime/sources/official/index.json" "$work/index-$from.json"
+        jq -r '.activation[] | "\(.application) \(.version)"' "$FP_HOME/verified-plan/plan.json" >"$work/versions-before"
+        signer=$(jq -r .publisher.keyId "$(dirname "$suite")/official-release.json")
+        started=$(date +%s)
+        journal=$(registry_sql 'SELECT max(id) FROM registry_journal')
+        # The releases of this test reuse the image digests. The old tag keeps the correct digest available even when the
+        # next tag happens to point at a different image.
+        docker image tag "fuzzypeanut-identity:$from" "fuzzypeanut-fp-auth:$release"
+        docker image tag "fuzzypeanut-identity:$from" "fuzzypeanut-registry:$release"
+        FP_RELEASE_URL=$tree bash "$suite" update 2>&1 | tee "$work/update.out"
+        grep -q "Verified the installer of $release; continuing the update with it" "$work/update.out"
+        grep -q "Updated to $release" "$work/update.out"
+        [[ "$(cat "$next/tools/installer/RELEASE")" == "$release" ]]
+        [[ "sha256:$(sha256sum "$next/fuzzypeanut-installer.tar.gz" | cut -d' ' -f1)" == \
+            "$(curl -fsS "${tree}suite.json" | jq -r '.installer["fuzzypeanut-installer.tar.gz"]')" ]]
+        runs_release "$release"
+        cmp "$FP_HOME/runtime/sources/official/index.json" "$FP_HOME/release/index.json"
+        # Every application was replaced by the later release's version, with its data.
+        while read -r app pinned; do
+            [[ "$pinned" != "$(grep "^$app " "$work/versions-before" | cut -d' ' -f2)" ]] || { echo "$app was not updated" >&2; exit 1; }
+        done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$FP_HOME/verified-plan/plan.json")
+        trusts_keys_of "$next"
+        # PRD 0095 R-17: the Registry trusted a new key before the first application was withdrawn, and revoked the old
+        # one only after the last was active again.
+        order=$(registry_sql "SELECT string_agg(action, ' ' ORDER BY id) FROM registry_journal
+            WHERE id > $journal AND action IN ('trust', 'uninstall-retained')")
+        [[ "$order" == "${expected[$keys]# }" ]] || { echo "the publisher keys changed in the wrong order: $order" >&2; exit 1; }
+        if [[ "$keys" != same-keys ]]; then
+            [[ "$(registry_sql "SELECT (SELECT max(recorded_at) FROM registry_journal WHERE action='trust') > max(activated_at) AND count(*) >= 7
+                FROM registry_runtime_activation")" == t ]] || { echo 'a publisher key was revoked before every application was active' >&2; exit 1; }
+            [[ "$(registry_sql "SELECT trust->'$signer'->>'status' FROM registry_authority")" == revoked ]] ||
+                { echo "the dropped publisher key $signer is not revoked" >&2; exit 1; }
+            pass "PRD 0095 A-12 ($target): the update to $release trusted every new publisher key first, replaced all seven applications, and only then revoked $signer, which signed $from"
+        fi
+        suite=$next/tools/installer/suite.sh
+        opens_with_data
+        took=$(( $(date +%s) - started ))
+        FP_RELEASE_URL=$tree bash "$suite" update >"$work/update-again.out"
+        grep -q "Already up to date ($release)" "$work/update-again.out"
+    }
+    # $suite rolls back to release VERSION, whose keys are those of INSTALLER, and $suite is then VERSION's kept installer.
+    # Rollback needs no network: container egress is rejected, curl is a stand-in that records any call, and no image may
+    # be pulled.
+    roll_back_to() {
+        local release=$1 keys=$2 bin=$work/offline-rollback since
+        offline
+        mkdir -p "$bin"
+        printf '#!/bin/sh\necho "curl $*" >>%q\nexit 7\n' "$work/curl-rollback.log" >"$bin/curl"
+        chmod 0755 "$bin/curl"
+        since=$(date +%s)
+        PATH="$bin:$PATH" bash "$suite" rollback 2>&1 | tee "$work/rollback.out"
+        grep -q "Rolled back to $release" "$work/rollback.out"
+        [[ ! -s "$work/curl-rollback.log" ]] || { cat "$work/curl-rollback.log" >&2; exit 1; }
+        no_pulls "$since"
+        online
+        runs_release "$release"
+        cmp "$FP_HOME/runtime/sources/official/index.json" "$work/index-$release.json"
+        suite=$(dirname "$installer")/$release/tools/installer/suite.sh
+        [[ "$(cat "$(dirname "$suite")/RELEASE")" == "$release" ]]
+        trusts_keys_of "$keys"
+        opens_with_data
+    }
     later_url=${FP_TEST_UPDATE}update/
     later=$(curl -fsS "${later_url}suite.json" | jq -er .version)
     later_installer=$(dirname "$installer")/$later
-    cp "$FP_HOME/runtime/sources/official/index.json" "$work/index-before.json"
-    jq -r '.activation[] | "\(.application) \(.version)"' "$FP_HOME/verified-plan/plan.json" >"$work/versions-before"
+    later_suite=$later_installer/tools/installer/suite.sh
+    stable_url=${FP_TEST_UPDATE}stable/
+    stable=$(curl -fsS "${stable_url}suite.json" | jq -er 'select(.channel == "stable") | .version')
+    stable_installer=$(dirname "$installer")/$stable
     browser seed
     update_refused "${FP_TEST_UPDATE}update-tampered/" 'suite.json from .* is not a release signed' "$suite"
     update_refused "${FP_TEST_UPDATE}update-other-installer/" 'suite.json from .* names another installer' "$suite"
@@ -378,109 +460,36 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     runs_release "$version"
     pass "A-52 ($target): update refused a tampered suite.json of $later and one naming another installer, unpacking nothing and changing nothing"
 
-    started=$(date +%s)
-    journal=$(registry_sql 'SELECT max(id) FROM registry_journal')
-    # This dry-run update reuses the image digests. The old tag keeps the correct
-    # digest available even when the next tag happens to point at a different image.
-    docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-fp-auth:$later"
-    docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-registry:$later"
-    FP_RELEASE_URL=$later_url bash "$suite" update 2>&1 | tee "$work/update.out"
-    grep -q "Verified the installer of $later; continuing the update with it" "$work/update.out"
-    grep -q "Updated to $later" "$work/update.out"
-    [[ "$(cat "$later_installer/tools/installer/RELEASE")" == "$later" ]]
-    [[ "sha256:$(sha256sum "$later_installer/fuzzypeanut-installer.tar.gz" | cut -d' ' -f1)" == \
-        "$(curl -fsS "${later_url}suite.json" | jq -r '.installer["fuzzypeanut-installer.tar.gz"]')" ]]
-    runs_release "$later"
-    cmp "$FP_HOME/runtime/sources/official/index.json" "$FP_HOME/release/index.json"
-    # Every application was replaced by the later release's version, with its data.
-    while read -r app pinned; do
-        [[ "$pinned" != "$(grep "^$app " "$work/versions-before" | cut -d' ' -f2)" ]] || { echo "$app was not updated" >&2; exit 1; }
-    done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$FP_HOME/verified-plan/plan.json")
-    later_suite=$later_installer/tools/installer/suite.sh
-    # The later release commits a further publisher key and drops the one that signed the installed release (R-11).
-    trusts_keys_of "$later_installer"
-    # PRD 0095 R-17: the Registry trusted the new key before the first application was withdrawn, and revoked the old one
-    # only after the last was active again.
-    order=$(registry_sql "SELECT string_agg(action, ' ' ORDER BY id) FROM registry_journal
-        WHERE id > $journal AND action IN ('trust', 'uninstall-retained')")
-    [[ "$order" == "trust$(printf ' uninstall-retained%.0s' {1..7}) trust" ]] ||
-        { echo "the publisher keys changed in the wrong order: $order" >&2; exit 1; }
-    [[ "$(registry_sql "SELECT (SELECT max(recorded_at) FROM registry_journal WHERE action='trust') > max(activated_at) AND count(*) >= 7
-        FROM registry_runtime_activation")" == t ]] || { echo 'a publisher key was revoked before every application was active' >&2; exit 1; }
     dropped=$(jq -r .publisher.keyId "$installer/tools/installer/official-release.json")
-    [[ "$(registry_sql "SELECT trust->'$dropped'->>'status' FROM registry_authority")" == revoked ]] ||
-        { echo "the dropped publisher key $dropped is not revoked" >&2; exit 1; }
-    pass "PRD 0095 A-12 ($target): update trusted the new publisher key first, replaced all seven applications, and only then revoked $dropped, which signed the installed release"
-    suite=$later_suite
-    healthy
-    browser signin
-    browser verify
-    browser apps
-    pass "A-50 ($target): update from $version to $later in $(( $(date +%s) - started )) s handed over to $later's verified installer, which runs every platform image by $later's suite.json digest and each application at its pinned version, building nothing; the Registry trusts exactly its committed publisher keys, the added overlap key included; the seeded data is intact and the seven applications open"
-    FP_RELEASE_URL=$later_url bash "$later_suite" update >"$work/update-again.out"
-    grep -q "Already up to date ($later)" "$work/update-again.out"
-    update_refused "${FP_TEST_UPDATE}update-older/" "${FP_TEST_UPDATE}update-older/ offers release $version, older than the installed $later" "$later_suite"
-    # PRD 0095 R-11: the stable release was made from $version, so $later has newer code and data.
-    update_refused "${FP_TEST_UPDATE}stable/" "the stable release .* was made from the development release $version, and this installation runs the newer $later" "$later_suite"
-    runs_release "$later"
-    pass "A-52 ($target): update to the earlier $version was refused as a downgrade and changed nothing; rerunning update changed nothing"
-
-    # Rollback needs no network: container egress is rejected, curl is a stand-in that records any call, and no
-    # image may be pulled.
-    offline
-    mkdir "$work/offline-rollback"
-    printf '#!/bin/sh\necho "curl $*" >>%q\nexit 7\n' "$work/curl-rollback.log" >"$work/offline-rollback/curl"
-    chmod 0755 "$work/offline-rollback/curl"
-    since=$(date +%s)
-    PATH="$work/offline-rollback:$PATH" bash "$later_suite" rollback 2>&1 | tee "$work/rollback.out"
-    grep -q "Rolled back to $version" "$work/rollback.out"
-    [[ ! -s "$work/curl-rollback.log" ]] || { cat "$work/curl-rollback.log" >&2; exit 1; }
-    no_pulls "$since"
-    online
-    runs_release "$version"
-    cmp "$FP_HOME/runtime/sources/official/index.json" "$work/index-before.json"
-    [[ "$(cat "$(dirname "$installer")/$version/tools/installer/RELEASE")" == "$version" ]]
-    trusts_keys_of "$installer"
-    suite=$(dirname "$installer")/$version/tools/installer/suite.sh
-    healthy
-    browser signin
-    browser verify
-    browser apps
-    pass "A-51 ($target): rollback returned to $version with its own kept installer, with no network, no curl and no image pulled: every platform image is $version's suite.json digest again, each application its pinned version, the trusted publisher keys are its own again, the seeded data is intact and the seven applications open"
-    suite=$installer/tools/installer/suite.sh
+    if [[ "$target" == compose ]]; then
+        # The later release commits a further publisher key and drops the one that signed the installed release.
+        update_to "$later_url" adds-and-drops-keys
+        pass "A-50 ($target): update from $version to $later in $took s handed over to $later's verified installer, which runs every platform image by $later's suite.json digest and each application at its pinned version, building nothing; the Registry trusts exactly its committed publisher keys, the added overlap key included; the seeded data is intact and the seven applications open"
+        update_refused "${FP_TEST_UPDATE}update-older/" "${FP_TEST_UPDATE}update-older/ offers release $version, older than the installed $later" "$suite"
+        # PRD 0095 R-11: the stable release was made from $version, so $later has newer code and data.
+        update_refused "$stable_url" "the stable release .* was made from the development release $version, and this installation runs the newer $later" "$suite"
+        runs_release "$later"
+        pass "A-52 ($target): update to the earlier $version was refused as a downgrade and changed nothing; rerunning update changed nothing"
+        roll_back_to "$version" "$installer"
+        pass "A-51 ($target): rollback returned to $version with its own kept installer, with no network, no curl and no image pulled: every platform image is $version's suite.json digest again, each application its pinned version, the trusted publisher keys are its own again, the seeded data is intact and the seven applications open"
+        suite=$installer/tools/installer/suite.sh
+    fi
 
     # PRD 0095 R-11 (A-8): this development release commits the stable publisher key. Its own update moves the
-    # installation to a stable release that was promoted from it, and nothing but a rollback goes back.
-    stable_url=${FP_TEST_UPDATE}stable/
-    stable=$(curl -fsS "${stable_url}suite.json" | jq -er 'select(.channel == "stable") | .version')
-    stable_installer=$(dirname "$installer")/$stable
-    FP_RELEASE_URL=$stable_url bash "$suite" update 2>&1 | tee "$work/stable.out"
-    grep -q "Verified the installer of $stable; continuing the update with it" "$work/stable.out"
-    grep -q "Updated to $stable" "$work/stable.out"
-    runs_release "$stable"
-    trusts_keys_of "$stable_installer"
-    [[ "$(registry_sql "SELECT trust->'$dropped'->>'status' FROM registry_authority")" == revoked ]] ||
-        { echo "the development key $dropped is still trusted on stable" >&2; exit 1; }
-    suite=$stable_installer/tools/installer/suite.sh
-    healthy
-    browser signin
-    browser verify
-    browser apps
-    pass "PRD 0095 R-11 ($target): $version moved to the stable release $stable by its own update, with the seeded data and all seven applications; the Registry trusts exactly the stable publisher keys and no longer $dropped"
+    # installation to a stable release that was promoted from it, and nothing but a rollback goes back. On Helm, where an
+    # update takes a quarter of an hour, this is also the update to a later release signed with another key (A-50, A-51).
+    update_refused "${FP_TEST_UPDATE}stable-withdrawn/" 'the source index does not offer .* (VERSION_REVOKED)' "$suite"
+    runs_release "$version"
+    pass "PRD 0095 A-9 ($target): update to the withdrawn stable release $stable was refused with VERSION_REVOKED and changed nothing"
+    update_to "$stable_url" drops-keys
+    pass "PRD 0095 R-11$(on_helm ' / A-50') ($target): $version moved to the stable release $stable in $took s by its own update, with the seeded data and all seven applications; the Registry trusts exactly the stable publisher keys and no longer $dropped"
     update_refused "$later_url" 'suite.json from .* is not a release signed' "$suite"
     update_refused "$later_url" "this installation runs the stable release $stable" "$installer/tools/installer/suite.sh"
     runs_release "$stable"
     pass "PRD 0095 R-11, A-9 ($target): neither the stable nor the earlier development installer updates $stable to the development release $later, and nothing changed"
-    bash "$suite" rollback 2>&1 | tee "$work/stable-rollback.out"
-    grep -q "Rolled back to $version" "$work/stable-rollback.out"
-    runs_release "$version"
-    trusts_keys_of "$installer"
+    roll_back_to "$version" "$installer"
+    pass "PRD 0095 R-13$(on_helm ' / A-51') ($target): rollback returned from $stable to $version with its own kept installer, with no network, no curl and no image pulled; its publisher keys, the data and all seven applications are back"
     suite=$installer/tools/installer/suite.sh
-    healthy
-    browser signin
-    browser verify
-    browser apps
-    pass "PRD 0095 R-13 ($target): rollback returned from $stable to $version with its publisher keys, the data and all seven applications"
 
     # PRD 0095 R-20 (A-17): the administrator disabled Contacts, which Calendar requires. On Compose only, like the next
     # step: the shared steps are the same. The statement is that of the Shell's Disable.
@@ -568,8 +577,32 @@ fi
 
 # A-15 / A-30 / A-35: a mirror, installed with nothing else reachable.
 mirror=$work/mirror
-bash "$suite" mirror "$mirror" "$arch"
-bash "${installed_suite:-$suite}" remove --delete-data
+installed_suite=${installed_suite:-$suite}
+if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
+    # Of the stable release, which is then a new installation and is updated below (PRD 0095 A-8). The mirror of a
+    # development release differs only in its signed files.
+    version=$stable
+    installer=$stable_installer
+    FP_RELEASE_URL=$stable_url bash "$installer/tools/installer/suite.sh" mirror "$mirror" "$arch"
+else
+    bash "$suite" mirror "$mirror" "$arch"
+fi
+bash "$installed_suite" remove --delete-data
+if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
+    # PRD 0095 A-9: the stable release was withdrawn, so nobody can install it from its address any more.
+    status=0
+    curl -fsSL "${stable_url}install.sh" | FP_RELEASE_URL="${FP_TEST_UPDATE}stable-withdrawn/" FP_HOME="$work/withdrawn" \
+        FP_INSTALLER_DIR="$work/withdrawn-installer" bash >"$work/withdrawn.log" 2>&1 || status=$?
+    withhold "$work/withdrawn.log"
+    [[ $status != 0 ]] && grep -q 'Refused: the source index does not offer .* (VERSION_REVOKED)' "$work/withdrawn.log" ||
+        { echo 'the withdrawn stable release was not refused' >&2; exit 1; }
+    [[ ! -e "$work/withdrawn/runtime" && ! -e "$work/withdrawn/state/initialized" ]]
+    if [[ "$target" == helm ]] && kubectl get namespace fuzzypeanut-system >/dev/null 2>&1; then
+        echo 'the refused installation of the withdrawn release changed the cluster' >&2
+        exit 1
+    fi
+    pass "PRD 0095 A-9 ($target): install.sh of the withdrawn stable release $stable was refused with VERSION_REVOKED and installed nothing"
+fi
 # The tree server and stand-in registry stop, so nothing but the mirror can serve the release.
 [[ -z "${FP_TEST_SERVERS:-}" ]] || docker stop ${FP_TEST_SERVERS} >/dev/null
 mapfile -t images < <(docker image ls --format '{{.Repository}} {{.ID}}' |
@@ -601,5 +634,47 @@ enroll
 browser apps
 online
 pass "A-15 / A-30$(on_helm ' / A-35') ($target): from a mirror of $arch, with the tree and registry servers stopped, container egress rejected, the release's images removed$(on_helm ' from Docker and the node'), no curl and no image pulled, the installer installed $version and the seven applications open"
+
+# PRD 0095 A-8, A-9: stable to stable. The installed release was withdrawn after its installation, and a higher one,
+# whose index lists the withdrawn versions as revoked, replaces it.
+if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
+    [[ -z "${FP_TEST_SERVERS:-}" ]] || docker start ${FP_TEST_SERVERS} >/dev/null
+    curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null "${stable_url}suite.json"
+    installer=$work/installer-mirror
+    next_url=${FP_TEST_UPDATE}stable-next/
+    next=$(curl -fsS "${next_url}suite.json" | jq -er 'select(.channel == "stable") | .version')
+    browser seed
+    before=$(snapshot)
+    FP_RELEASE_URL="${FP_TEST_UPDATE}stable-withdrawn/" bash "$suite" update >"$work/withdrawn-installed.out" 2>&1
+    grep -q "Already up to date ($stable)" "$work/withdrawn-installed.out"
+    [[ "$(snapshot)" == "$before" ]]
+    browser apps
+    pass "PRD 0095 R-13 ($target): an installation of $stable keeps running after $stable was withdrawn"
+    update_to "$next_url" same-keys
+    pass "PRD 0095 A-8 ($target): $stable, which was withdrawn, moved to $next in $took s: every platform image is $next's suite.json digest, each application its pinned version, the Registry trusts exactly the stable publisher keys and changed none, the seeded data is intact and the seven applications open"
+    update_refused "$stable_url" "$stable_url offers release $stable, older than the installed $next" "$suite"
+    pass "PRD 0095 A-9 ($target): update from $next to the older stable release $stable was refused and changed nothing"
+    roll_back_to "$stable" "$installer"
+    pass "PRD 0095 A-8 ($target): rollback returned from $next to $stable with no network, no curl and no image pulled: its images, application versions and publisher keys, the seeded data and the seven applications are back"
+fi
 bash "$suite" remove --delete-data >/dev/null
+
+# PRD 0095 A-11, rehearsed: a new installation of the stable release by its own install.sh. On Compose only: on Helm
+# the first installation above took the same way, and the mirror installed this release.
+if [[ -n "${FP_TEST_UPDATE:-}" && "$target" == compose ]]; then
+    installer=$work/installer-stable
+    install_stable() { curl -fsSL "${stable_url}install.sh" | FP_RELEASE_URL=$stable_url FP_INSTALLER_DIR="$installer" bash; }
+    run_withheld "$work/stable-install.out" install_stable
+    grep -q "^FuzzyPeanut $stable: stable release\.$" "$work/stable-install.out"
+    if grep -q 'not for production' "$work/stable-install.out"; then echo 'the stable release calls itself a development release' >&2; exit 1; fi
+    runs_release "$stable"
+    trusts_keys_of "$installer"
+    suite=$installer/tools/installer/suite.sh
+    healthy
+    state=$work/browser-stable
+    enroll
+    browser apps
+    bash "$suite" remove --delete-data >/dev/null
+    pass "PRD 0095 A-11 ($target), with test keys: the install.sh of the stable release $stable, piped from curl, installed it with exactly the stable publisher keys, and the seven applications open"
+fi
 echo "PASS release installer qualification ($version, $target, $arch)" | tee -a "$results"
