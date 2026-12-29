@@ -260,8 +260,8 @@ start_application() {
     local fence host request
     { read -r fence; read -r host; read -r request; } <"$state/workload-$1"
     sync_inputs
-    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
-        fail "${1^} did not restart. See suite.sh status."
+    reconcile_connected "$request" "$fence" ||
+        fail "${1^} did not restart, but the change is saved. Run the same command again."
     workload_ready "$host" || fail "${1^} did not become ready. See suite.sh status."
 }
 # Gives the running installation the network access that the settings and approvals name now. APP is the application
@@ -2611,7 +2611,7 @@ case "${1:-}" in
     { read -r fence; read -r host; read -r request; } <"$state/workload-mail"
     sync_inputs
     stop_workload mail
-    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+    reconcile_connected "$request" "$fence" ||
         fail 'Mail did not restart. See suite.sh status.'
     workload_ready "$host" || fail 'Mail did not become ready. See suite.sh status.'
     echo 'Mail restarted with the approved servers.'
@@ -2631,7 +2631,7 @@ case "${1:-}" in
     { read -r fence; read -r host; read -r request; } <"$state/workload-files"
     sync_inputs
     stop_workload files
-    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+    reconcile_connected "$request" "$fence" ||
         fail 'Files did not restart. See suite.sh status.'
     workload_ready "$host" || fail 'Files did not become ready. See suite.sh status.'
     echo 'Files restarted with the approved external storage.'
