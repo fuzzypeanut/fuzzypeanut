@@ -1,7 +1,7 @@
 use crate::{artifact, dependency, manifest::items, signature, version};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{Connection, PgPool, Postgres, Transaction, postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}};
+use sqlx::{PgPool, Postgres, Transaction, postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}};
 use std::{collections::{BTreeMap, BTreeSet}, env, fs, path::Path, str::FromStr, time::Duration};
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -28,18 +28,31 @@ async fn pool(settings: PgPoolOptions) -> Result<PgPool> {
         // statement again for each of its first five uses on a connection, which every Shell catalog refresh waits for.
         .options([("statement_timeout", "2500"), ("lock_timeout", "1500"), ("plan_cache_mode", "force_generic_plan")]);
     settings.max_connections(SERVING_CONNECTIONS).acquire_timeout(Duration::from_secs(2))
-        // A request that gives up before its statement does leaves the statement's error on the connection. sqlx 0.8.6
-        // then closes the connection, which over TLS waits for PostgreSQL to say more and never ends, and the pool
-        // counts it as taken for good: after four such requests the Registry answers nothing until it restarts. The
-        // connection itself is sound, so the error is read here and the connection goes back to the pool. The close is
-        // repaired in sqlx 0.9.1 (its pull request 4450).
-        .after_release(|connection, _| Box::pin(async move {
-            match connection.ping().await {
-                Err(sqlx::Error::Database(_)) => connection.ping().await,
-                result => result,
-            }.map(|()| true)
-        }))
+        .after_release(|connection, _| Box::pin(tidy(connection)))
         .connect_with(options).await.map_err(unavailable)
+}
+
+/// Prepares a connection for its next user when it comes back to the pool, also from a request that gave up at a time
+/// limit or because its client went away. It covers two faults of sqlx 0.8.6, which 0.9.1 repairs, and a habit:
+/// - A statement that fails after its request gave up leaves its error on the connection. sqlx then closes the
+///   connection, which over TLS waits for PostgreSQL to say more and may never end, and the pool counts it as taken for
+///   good. When every connection is lost, nothing is answered until a restart (issue 4449). So the error is read here.
+/// - A `begin` that is given up leaves its transaction open. The next statement without a transaction of its own runs in
+///   it, is answered as done and is never committed (issue 4393). So any open transaction is ended here. The pair does
+///   nothing on a sound connection; `ROLLBACK` alone would put a warning into PostgreSQL's log each time. In a failed
+///   transaction `BEGIN` is refused, and then only `ROLLBACK` helps.
+/// - A connection keeps its buffers at the size of the largest content it has carried. So they shrink here; the last one
+///   goes with the ping that the pool sends next.
+async fn tidy(connection: &mut sqlx::PgConnection) -> std::result::Result<bool, sqlx::Error> {
+    use sqlx::{Connection, Executor};
+    let mut result = connection.execute("BEGIN; ROLLBACK").await;
+    for _ in 0..3 {
+        if !matches!(result, Err(sqlx::Error::Database(_))) { break; }
+        result = connection.execute("ROLLBACK").await;
+    }
+    result?;
+    connection.shrink_buffers();
+    Ok(true)
 }
 
 pub(crate) async fn authority(tx: &mut Transaction<'_, Postgres>) -> Result<(i64, Value)> {

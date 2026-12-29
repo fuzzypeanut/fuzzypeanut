@@ -509,12 +509,25 @@ with tempfile.TemporaryDirectory() as tmp:
                 # More requests than the pool has connections, each with a statement that fails after its request ended.
                 with connect_database(valid_url) as db:
                     db.execute("LOCK TABLE registry_execution_observation IN ACCESS EXCLUSIVE MODE")
+                    given_up = lambda: inspect(token(scope="registry:submit-execution:compose"), operation="submitted/compose")[0]
                     for _ in range(12):
-                        assert inspect(token(scope="registry:submit-execution:compose"), operation="submitted/compose")[0] == 503
+                        assert given_up() == 503
                         time.sleep(0.5)
                 time.sleep(3)
                 assert [inspect(token())[0] for _ in range(6)] == [200]*6
-                print("PASS the Registry answers again after requests that gave up on a blocked database")
+                # One connection is enough for that. All four of the pool wait at the table at the same time.
+                with connect_database(valid_url) as db, connect_database(valid_url, autocommit=True) as watcher, \
+                        ThreadPoolExecutor(max_workers=8) as pool:
+                    db.execute("LOCK TABLE registry_execution_observation IN ACCESS EXCLUSIVE MODE")
+                    requests, waiting = [pool.submit(given_up) for _ in range(8)], 0
+                    while not all(sent.done() for sent in requests):
+                        waiting = max(waiting, watcher.execute(
+                            "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted "
+                            "AND relation='registry_execution_observation'::regclass").fetchone()[0])
+                        time.sleep(0.05)
+                assert waiting == 4, f"{waiting} of 4 connections are left"
+                time.sleep(3)
+                print("PASS the Registry kept all its connections after requests that gave up on a blocked database")
                 assert inspect(token()) == (200, snapshot)
                 assert inspect(token(org="org-b"), org="org-b")[0] == 403
                 assert inspect(token(exp=int(time.time()) - 1))[0] == 403
