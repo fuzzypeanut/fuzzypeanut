@@ -10,6 +10,7 @@ verify_live_browser_and_ingress() {
         --network "${project}_postgres" \
         -v "$root/browser/session.json:/browser/session.json:ro" \
         -v "$PWD/components/deployment-controller/tests/browser_lifecycle.mjs:/fixture-test/browser_lifecycle.mjs:ro" \
+        -v "$PWD/tools/installer/tests/withhold-errors.mjs:/withhold-errors.mjs:ro" -e NODE_OPTIONS=--import=/withhold-errors.mjs \
         --entrypoint node "${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:prd0004-profile-final}" browser_lifecycle.mjs >/dev/null
     local ready=0
     for _ in $(seq 1 25); do

@@ -44,6 +44,7 @@ on:
       - 'tools/installer/tests/release-smoke.sh'
       - 'tools/installer/tests/withhold.sh'
       - 'tools/installer/tests/browser.sh'
+      - 'tools/installer/tests/withhold-errors.mjs'
       - 'tools/installer/tests/serve-release.sh'
       # Helm from a release (increment 5).
       - 'tools/installer/kubernetes.sh'

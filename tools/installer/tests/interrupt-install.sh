@@ -46,11 +46,11 @@ interrupt_install() {
     pid=$!
     until stage_started "$1"; do
         if ! kill -0 "$pid" 2>/dev/null; then
-            withhold <"$interrupted"; echo "install exited before $name was seen in progress" >&2; exit 1
+            withhold "$interrupted"; echo "install exited before $name was seen in progress" >&2; exit 1
         fi
         if stage_finished "$1"; then
             kill -KILL -- "-$pid" 2>/dev/null || true
-            withhold <"$interrupted"; echo "$name finished before it was seen in progress" >&2; exit 1
+            withhold "$interrupted"; echo "$name finished before it was seen in progress" >&2; exit 1
         fi
         sleep 0.2
     done
@@ -58,12 +58,12 @@ interrupt_install() {
     kill -STOP -- "-$pid"
     if stage_finished "$1"; then
         kill -KILL -- "-$pid"
-        withhold <"$interrupted"; echo "$name finished before the kill" >&2; exit 1
+        withhold "$interrupted"; echo "$name finished before the kill" >&2; exit 1
     fi
     kill -KILL -- "-$pid"
     wait "$pid" || status=$?
     if [[ $status != 137 ]]; then
-        withhold <"$interrupted"; echo "the install exited with status $status, not from SIGKILL" >&2; exit 1
+        withhold "$interrupted"; echo "the install exited with status $status, not from SIGKILL" >&2; exit 1
     fi
     ! stage_finished "$1" || { echo "$name finished after the kill" >&2; exit 1; }
     if [[ "$1" == activation ]]; then

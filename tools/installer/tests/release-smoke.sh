@@ -134,7 +134,7 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
         local variant=$1 expected=$2 status=0
         curl -fsSL "${url}install.sh" | FP_RELEASE_URL="$FP_TEST_REFUSALS$variant/" FP_HOME="$work/refused-$variant" \
             FP_INSTALLER_DIR="$work/refused-installer" bash >"$work/$variant.log" 2>&1 || status=$?
-        withhold <"$work/$variant.log"
+        withhold "$work/$variant.log"
         [[ $status != 0 ]] && grep -q "Refused: $expected" "$work/$variant.log" || { echo "$variant was not refused" >&2; exit 1; }
         [[ ! -e "$work/refused-$variant/runtime" && ! -e "$work/refused-$variant/state/initialized" ]]
         cluster_untouched || { echo "$variant changed the cluster" >&2; exit 1; }
