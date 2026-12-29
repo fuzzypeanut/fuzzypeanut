@@ -115,7 +115,12 @@ impl ApplicationAccess {
         };
         missing.sort_unstable();
         missing.dedup();
-        for batch in missing.chunks(MEMBERS_PER_CHECK) {
+        for (number, batch) in missing.chunks(MEMBERS_PER_CHECK).enumerate() {
+            if number > 0 {
+                // Let the others in between: the "yes" of running work must not expire behind some thousands of members.
+                drop(asking);
+                asking = self.asking.lock().await;
+            }
             if asking.get(organization).is_some_and(|at| Instant::now() < *at) { break }
             let sent = Instant::now();
             let answer = self.ask(client, organization, batch).await;

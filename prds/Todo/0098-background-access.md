@@ -51,7 +51,8 @@ The coordinator decided these **provisionally** on 2026-12-28. The owner may cha
 | D-3 | Mail's 30 days since the member's last request stay as an extra limit. A "yes" from Authorization does not extend them. |
 | D-4 | A sign-in reset or a restriction of sign-in providers does not stop background work: the account is still enabled and still a member. |
 | D-5 | A disabled application whose controller is down is a separate item (see below). |
-| D-6 | **Question for the owner:** what happens to a message that became due while its sender had no access to Mail? Provisional answer: if access returns within 24 hours of the time it was due, it is sent. After 24 hours without access it is not sent any more. It appears as "Not sent" with the reason, its draft is open again, and the member sends it or deletes it. The same holds when the owner of a shared mailbox had no access. Messages that wait for another reason (no answer from the platform, or no request by the member for 30 days) are not covered and still leave when the wait ends. |
+| D-6 | **Question for the owner:** what happens to a message that became due while its sender had no access to Mail? Provisional answer: if access returns within 24 hours of the time it was due, it is sent. After 24 hours without access it is not sent any more. It appears as "Not sent" with the reason, its draft is open again, and the member sends it or deletes it. The same holds when the owner of a shared mailbox had no access. |
+| D-7 | **Question for the owner:** what happens to a message that waits because the member made no request to Mail for 30 days? Provisional answer: it still goes out, however late, at the member's first request. The 24 hours of D-6 count only a denial. A wait because the platform gives no answer is treated the same way. |
 
 ## Known limits
 
