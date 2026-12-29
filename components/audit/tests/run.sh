@@ -38,6 +38,7 @@ docker cp "$project-binary:/usr/local/bin/fp-audit" "$root/bin/fp-audit"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/deps:/deps" \
     -v "$PWD/components/audit/tests/requirements.lock:/requirements.lock:ro" "$python" \
     python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r /requirements.lock --target /deps
+cp components/deploy/tests/given_up.py "$root/deps/"
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps -e FP_TEST_CUSTODY=1 \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
     -v "$root/results:/results" -v "$root/deps:/deps:ro" -v "$PWD/components/audit/tests:/tests:ro" "$python" \

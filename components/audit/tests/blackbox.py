@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import given_up
 import psycopg
 
 BASE = "https://localhost:8443"
@@ -144,6 +145,7 @@ def main():
             return http(tls, RECORDS + "?" + urlencode({"organizationId":target, **params}), token)
 
         try:
+            given_up.check(8443, "/fixture/ca.crt", migrator, "audit_record")
             with socket.create_connection(("localhost", 8443), timeout=2) as connection:
                 connection.sendall(b"GET /health/live HTTP/1.1\r\nHost: localhost\r\n\r\n")
                 try:
@@ -508,7 +510,8 @@ def main():
                     if index % 5 == 0:
                         assert query(limit=5)[0] == 200
                     else:
-                        assert write(make_event(org))[0] == 201
+                        answer = write(make_event(org))
+                        assert answer[0] == 201, answer
                     return round((time.monotonic()-start)*1000,3)
                 with ThreadPoolExecutor(max_workers=8) as pool:
                     readings = list(pool.map(operation, range(100)))

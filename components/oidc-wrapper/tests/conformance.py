@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 import psycopg
 
 import federated
+import given_up
 
 ISSUER = "https://fp-client:5556/dex"
 ORIGIN = "https://localhost:8443"
@@ -121,6 +122,7 @@ def main():
             print(f"MEASURE {db} startup to TLS readiness {(time.monotonic()-started)*1000:.1f}ms")
             if db == "oidc_wrapper":
                 wrapper_pid = process.pid
+                given_up.check(8443, CA, (folder / "oidc_wrapper-migration").read_text(), "authentication_flow")
             else:
                 identity_process = process
 

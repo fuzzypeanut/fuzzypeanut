@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+import given_up
 import psycopg
 
 BASE = "https://localhost:8443"
@@ -185,6 +186,7 @@ def main():
                 else:
                     raise AssertionError("readiness timeout")
                 print(f"MEASURE identity startup to TLS readiness {(time.monotonic()-identity_start)*1000:.1f}ms")
+                given_up.check(8443, "/fixture/ca.crt", migration, "canonical_user")
                 endpoint = "/internal/v1/identity/workloads/readiness-proof"
                 challenge = str(uuid4())
                 body = {"workload":readiness_workload, "challenge":challenge}

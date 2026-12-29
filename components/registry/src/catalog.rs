@@ -1045,8 +1045,38 @@ pub async fn run(args: &[&str]) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_inputs, provisioning_plan, verify_release_change, ReleaseApproval};
+    use super::{check_inputs, connect_serving, provisioning_plan, verify_release_change, ReleaseApproval};
     use serde_json::json;
+    use sqlx::Connection;
+    use std::{future::{Future, poll_fn}, task::Poll, time::Duration};
+
+    /// Without `tidy` the INSERT is answered as done and nobody else ever sees its row.
+    #[tokio::test]
+    #[ignore = "needs a PostgreSQL over TLS, see tests/run-pool.sh"]
+    async fn a_begin_that_was_given_up_leaves_no_transaction_behind() {
+        let observer = connect_serving().await.unwrap();
+        sqlx::query("CREATE TABLE given_up (a int)").execute(&observer).await.unwrap();
+        for failed in [false, true] {
+            let pool = connect_serving().await.unwrap();
+            let mut connection = pool.acquire().await.unwrap();
+            // The first look sends BEGIN. An answer that is already there counts as finished; then once more.
+            loop {
+                let mut begin = Box::pin(connection.begin());
+                if poll_fn(|context| Poll::Ready(begin.as_mut().poll(context).is_pending())).await { break; }
+            }
+            if failed {
+                assert!(sqlx::query("SELECT 1/0").execute(&mut *connection).await.is_err());
+            }
+            drop(connection);
+            while pool.num_idle() == 0 { tokio::time::sleep(Duration::from_millis(10)).await; }
+            sqlx::query("INSERT INTO given_up VALUES (1)").execute(&pool).await.unwrap();
+            assert_eq!(pool.size(), 1, "the INSERT used another connection");
+            let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM given_up").fetch_one(&observer).await.unwrap();
+            assert_eq!(rows, 1, "after a failed statement: {failed}");
+            sqlx::query("DELETE FROM given_up").execute(&observer).await.unwrap();
+        }
+        sqlx::query("DROP TABLE given_up").execute(&observer).await.unwrap();
+    }
 
     fn manifest() -> serde_json::Value {
         json!({"services":[

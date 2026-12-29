@@ -63,6 +63,7 @@ done
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/deps:/deps" \
     -v "$PWD/components/oidc-wrapper/tests/requirements.lock:/requirements.lock:ro" "$python" \
     python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r /requirements.lock --target /deps
+cp components/deploy/tests/given_up.py "$root/deps/"
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -e FP_OIDC_APPROVED_IP="$dex_address" -e FP_KEYCLOAK_APPROVED_IP="$keycloak_address" \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \

@@ -4,6 +4,7 @@ mod membership;
 mod appearance;
 mod devices;
 mod operator;
+mod pool;
 mod trust;
 mod accounts;
 mod federation;
@@ -510,6 +511,7 @@ async fn db_pool() -> Result<PgPool> {
         .ssl_mode(PgSslMode::VerifyFull)
         .options([("statement_timeout", "2500"), ("lock_timeout", "1500")]);
     PgPoolOptions::new().max_connections(8).acquire_timeout(Duration::from_secs(2))
+        .after_release(|connection, _| Box::pin(pool::tidy(connection)))
         .connect_with(options).await.map_err(|_| anyhow::anyhow!("database connection failed"))
 }
 
