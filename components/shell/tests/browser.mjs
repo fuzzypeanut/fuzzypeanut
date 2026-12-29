@@ -2534,6 +2534,7 @@ try {
     await controls.click()
     await custom.waitFor()
     assert.equal(await font.count(),0,'switching modes does not create a new override')
+    await profile.unrouteAll({behavior:'ignoreErrors'})
     await profile.close()
     console.log('PASS workspace theme controls share the validated JSON draft, apply a font and return to inheritance')
 
@@ -3524,5 +3525,7 @@ try {
   console.log('PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow')
   }
 } finally {
+  // A page may still load something at the end. Without this, a route that is fetching then would fail the finished suite.
+  for (const open of browser.contexts().flatMap(context => context.pages())) await open.unrouteAll({behavior:'ignoreErrors'})
   await browser.close()
 }
