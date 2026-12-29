@@ -76,7 +76,13 @@ fn bound<'a>(state: &'a Value, capability: &'a str) -> impl Iterator<Item = &'a 
     })
 }
 
-/// Groups the database state by capability and states what each consumer gets.
+/// The capabilities that connected devices use through the Gateway (contracts/capabilities/dav-v1.md).
+fn device_protocol(capability: &str) -> bool {
+    matches!(capability.rsplit('.').next(), Some("carddav" | "caldav" | "webdav"))
+}
+
+/// Groups the database state by capability and states what each consumer gets. `devices` in the state are the
+/// capabilities for which the device lookup (handoff 1.14) finds the owning application.
 fn view(state: &Value) -> Value {
     let capabilities: Vec<_> = items(&state["capabilities"]).filter_map(Value::as_str).map(|capability| {
         let providers: Vec<_> = of(&state["offers"], capability).map(|offer| {
@@ -99,8 +105,10 @@ fn view(state: &Value) -> Value {
             json!({"pluginId": consumer["pluginId"], "name": consumer["name"], "range": consumer["range"],
                 "required": consumer["required"], "status": status})
         }).collect();
+        let unserved = device_protocol(capability) && !state["selections"][capability].is_null()
+            && bound(state, capability).next().is_some() && !items(&state["devices"]).any(|known| known == capability);
         json!({"capability": capability, "selected": state["selections"][capability]["pluginId"], "providers": providers,
-            "consumers": consumers})
+            "consumers": consumers, "devicesUnserved": unserved})
     }).collect();
     json!({"revision": state["revision"], "capabilities": capabilities, "history": state["history"]})
 }
@@ -151,7 +159,16 @@ pub async fn administration(State(db): State<PgPool>, headers: HeaderMap, bytes:
         Ok(None) => return denied(),
         Err(_) => return unavailable(),
     };
-    let Some(raw) = command.change else { return reply(StatusCode::OK, view(&state)) };
+    let Some(raw) = command.change else {
+        let devices: Result<Vec<String>, _> = sqlx::query_scalar(
+            "SELECT DISTINCT capability FROM registry_capability_providers
+             WHERE organization=$1 AND capability=owner || '.' || substring(capability from '[^.]+$')")
+            .bind(&command.organization).fetch_all(&mut *tx).await;
+        let Ok(devices) = devices else { return unavailable() };
+        let mut state = state;
+        state["devices"] = json!(devices);
+        return reply(StatusCode::OK, view(&state));
+    };
     let Ok(change) = serde_json::from_value::<Change>(raw) else { return invalid("INVALID_REQUEST") };
     if !crate::catalog_admin::uuid(&change.request_id) || !(0..=MAX_REVISION).contains(&change.revision) {
         return invalid("INVALID_REQUEST");
@@ -272,6 +289,20 @@ mod tests {
             assert_eq!(gone["capabilities"][0]["providers"][1]["active"], false);
             assert_eq!(gone["capabilities"][0]["consumers"][0]["status"], "unavailable");
         }
+    }
+
+    #[test]
+    fn devices_are_unserved_only_for_a_device_protocol_with_a_serving_selection_and_no_known_owner() {
+        let unserved = |capability: &str, candidate: &str, devices: Value| {
+            view(&json!({"capabilities":[capability],"selections":{capability:{"pluginId":"net.other","candidate":candidate}},
+                "offers":[{"capability":capability,"pluginId":"net.other","candidate":"sha256:a","native":false}],
+                "devices":devices}))["capabilities"][0]["devicesUnserved"] == true
+        };
+        assert!(unserved("net.absent.carddav", "sha256:a", json!([])));
+        assert!(!unserved("net.absent.carddav", "sha256:a", json!(["net.absent.carddav"])));
+        assert!(!unserved("net.absent.carddav", "sha256:b", json!([])));
+        assert!(!unserved("net.absent.store", "sha256:a", json!([])));
+        assert_eq!(view(&state(json!({})))["capabilities"][0]["devicesUnserved"], false);
     }
 
     #[test]

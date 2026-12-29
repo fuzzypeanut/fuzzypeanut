@@ -50,7 +50,7 @@ grep -q 'contacts-migration-access on|off' "$work/out"
 take() { source <(sed -n "/^$1() {\$/,/^}\$/p" "${2:-$suite}"); declare -F "$1" >/dev/null; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 for function in save_contacts_migration contacts_migration_network parse_update inputs_of refuse_inputs unapproved_notice \
-    stage_application replace_applications; do take "$function"; done
+    refuse_selections stage_application replace_applications; do take "$function"; done
 saved=$(cat "$settings")
 save_contacts_migration 1
 [[ "$FP_CONTACTS_MIGRATION" == 1 && "$(value)" == 1 && "$(stat -c %a "$settings")" == 600 ]]
@@ -112,6 +112,8 @@ sources() { echo '{"state":"staged","candidate":"candidate"}'; }
 operator_inputs() { :; }
 prepare_image() { :; }
 registry() {
+    # No provider was selected here (disabled-update.sh tests the refusals), so the check of all packages passes.
+    if [[ $1 == check-replacement-selections ]]; then echo '{"generation":1}'; return; fi
     if [[ $1 != check-replacement ]]; then echo "$1" >>"$calls"; return 1; fi
     local app=${3#org.fuzzypeanut.} input
     [[ "$(jq -r 'sort | join(" ")' <<<"$7")" != "${declares[$app]}" ]] || { echo '{"candidate":"candidate","requires":[],"missing":[]}'; return; }

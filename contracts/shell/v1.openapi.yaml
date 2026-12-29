@@ -1196,6 +1196,10 @@ paths:
                         publisher: {type: string}
                         version: {type: string}
                         activeVersion: {type: [string, 'null']}
+                        reselection:
+                          type: array
+                          description: Capabilities this plugin was selected for in another release. They stay unavailable with this release until it is tested and selected.
+                          items: {type: string}
                         providers:
                           type: array
                           description: Signed declarations and offered versions for this exact candidate and architecture.
@@ -1770,6 +1774,10 @@ paths:
                           type: boolean
                           description: The organization disabled this plugin. It keeps its data and can only be re-enabled from the installed plugins, so no installation is offered.
                         operation: {enum: [install, upgrade, null]}
+                        reselection:
+                          type: array
+                          description: For an upgrade, capabilities this plugin was selected for. They become unavailable until the new release is tested and selected.
+                          items: {type: string}
                   requests:
                     type: array
                     items:
@@ -2972,6 +2980,7 @@ components:
               selected: {type: [string, 'null'], description: 'Plugin ID an administrator selected. Only the selected release binds; when that plugin runs another release, no provider is active. Null binds the package that owns the capability.'}
               providers: {type: array, items: {$ref: '#/components/schemas/CapabilityProvider'}}
               consumers: {type: array, items: {$ref: '#/components/schemas/CapabilityConsumer'}}
+              devicesUnserved: {type: boolean, description: 'For a device protocol (carddav, caldav or webdav), whether the selected provider serves but connected devices do not reach it, because the Registry knows no application that owns the capability. Either its package was never fetched, or another kind of plugin owns the capability.'}
         history: {type: array, items: {$ref: '#/components/schemas/CapabilityProviderChange'}}
     CapabilityProvider:
       type: object
