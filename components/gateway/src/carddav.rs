@@ -153,12 +153,14 @@ fn device_route(binding: &Value) -> Result<Value> {
 }
 
 /// Identity's connected-device check. Without a route in COMMAND it returns only the credential's organization.
-/// `None` means the credential was refused.
+/// `None` means the credential was refused, BUSY that Identity had no free place.
 async fn device(app: &App, command: &Value) -> Result<Option<Value>> {
     let identity = &app.identity;
     let key = app.identity_key.proof("fp.identity", "identity:device-access", json!({"jti":Uuid::new_v4().to_string()}))?;
-    match json_reply(identity.client.post(identity.url("/internal/v1/identity/devices/access", None))
-        .bearer_auth(key).json(command)).await {
+    let mut request = identity.client.post(identity.url("/internal/v1/identity/devices/access", None)).bearer_auth(key);
+    // Identity chooses the place for a request before it reads the body.
+    if command["recheck"] == true { request = request.header("x-fp-recheck", "1"); }
+    match identity_reply(request.json(command)).await {
         Ok(value) => Ok(Some(value)),
         Err(DENIED) => Ok(None),
         Err(error) => Err(error),
@@ -276,7 +278,12 @@ pub(crate) struct Admission {
 
 impl Admission {
     /// The credential, the member's policy and the provider's exact route again, for a transfer that is still open.
-    pub(crate) async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
+    async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
+        self.distinct_check(binding).await.map_err(plain)
+    }
+
+    /// Like `check`, but BUSY when Identity had no free place. For `recheck`.
+    pub(crate) async fn distinct_check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
         if self.until.is_some_and(|until| started >= until) { return Err(StatusCode::REQUEST_TIMEOUT); }
         let (proof, ready) = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
@@ -288,7 +295,7 @@ impl Admission {
         let credential = device(&self.access.app, &self.command).await?.ok_or(DENIED)?;
         if credential["organization"] != self.access.org.as_str() { return Err(DENIED) }
         let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?;
-        let checked = self.access.check_delegation(binding, proof).await.map_err(plain);
+        let checked = self.access.check_delegation(binding, proof).await;
         if checked == Err(DENIED) { self.record_refusal(); }
         Ok((proof.to_owned(), checked?))
     }
@@ -364,13 +371,13 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     // The credential names its organization, in which the Registry then resolves the protocol's provider.
     let mut command = json!({"id":id.to_string(),"password":password,"book":book});
     if dav != Dav::Contacts { command["protocol"] = json!(dav.protocol()); }
-    let Some(found) = device(app, &command).await? else { return Ok(None) };
+    let Some(found) = device(app, &command).await.map_err(plain)? else { return Ok(None) };
     let org = found["organization"].as_str().filter(|value| identifier(value)).ok_or(UNAVAILABLE)?;
     let provider = Provider::resolve(app, org, dav).await?;
     let access = Access { app: app.clone(), org: org.into(), method: Method::GET, path: provider.dav(), handle: String::new(), capability: None };
     let binding = provider.route(&access).await?;
     command["route"] = device_route(&binding)?;
-    let Some(credential) = device(app, &command).await? else { return Ok(None) };
+    let Some(credential) = device(app, &command).await.map_err(plain)? else { return Ok(None) };
     if credential["organization"] != org { return Err(UNAVAILABLE) }
     let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?.to_owned();
     app.places.note(&crate::places::device(id, password), account(&proof));
@@ -452,7 +459,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
         let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
         let body = (parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING))
             .then_some(body);
-        let (upstream, confirmed) = dispatch(outbound, body, confirmed, || admission.check(&binding)).await?;
+        let (upstream, confirmed) = dispatch(outbound, body, confirmed, || admission.distinct_check(&binding)).await?;
         let response = reply(&upstream, dav)?;
         return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
             buffered: Bytes::new(), refusal: crate::refusal(&parts), slots })).map_err(|_| UNAVAILABLE);
@@ -477,7 +484,7 @@ pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<R
     if small { slots.clear(); }
     slots.extend(answer);
     let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(upload.into_data());
-    let (upstream, confirmed) = timeout(CHECK_TIMEOUT, dispatch(outbound, None, confirmed, || admission.check(&binding))).await
+    let (upstream, confirmed) = timeout(CHECK_TIMEOUT, dispatch(outbound, None, confirmed, || admission.distinct_check(&binding))).await
         .map_err(|_| UNAVAILABLE)??;
     let mut response = reply(&upstream, dav)?;
     admission.until = Some(Instant::now() + app.pace.held);

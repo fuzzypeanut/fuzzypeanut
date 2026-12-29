@@ -219,13 +219,24 @@ pub(crate) async fn manage(
     }
 }
 
+/// Set by the Gateway when it asks again for an open transfer, because the place is chosen before the body is read.
+/// Whoever sets it wrongly only waits among the checks, and is refused then.
+const RECHECK: &str = "x-fp-recheck";
+
 pub(crate) async fn access(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     supplied: Result<Json<Access>, JsonRejection>,
 ) -> Response {
-    let Ok(_permit) = app.capacity.try_acquire() else {
-        return unavailable();
+    // Open transfers ask about once a second each. They share the places of the other checks, so that they do not
+    // take those for signing out or suspending an account.
+    let recheck = headers.contains_key(RECHECK);
+    let (_check, _permit) = if recheck {
+        let Some(check) = app.capacity.wait().await else { return busy() };
+        (Some(check), None)
+    } else {
+        let Ok(permit) = app.capacity.try_acquire() else { return unavailable() };
+        (None, Some(permit))
     };
     let claims = match app
         .trust
@@ -243,7 +254,8 @@ pub(crate) async fn access(
         return unauthorized();
     };
     if input.book.as_deref().is_some_and(|name| !book(name)) || input.route.as_ref().is_some_and(|route| !route.valid())
-        || (input.recheck && input.route.is_none()) || (input.refused && !input.recheck) {
+        || (input.recheck && input.route.is_none()) || (input.refused && !input.recheck)
+        || (recheck && !input.recheck) {
         return invalid();
     }
     let Some((issuer, key, key_id)) = &app.delegation else {

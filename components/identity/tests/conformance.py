@@ -112,8 +112,8 @@ def main():
             data = encode(json.dumps(header).encode()) + b"." + encode(json.dumps(fields).encode())
             return (data + b"." + encode(signers[signer or workload].sign(data))).decode()
 
-        def request(path, proof=None, body=None, base=BASE, method=None):
-            headers = {"Authorization": f"Bearer {proof}"} if proof else {}
+        def request(path, proof=None, body=None, base=BASE, method=None, headers=None):
+            headers = {**(headers or {}), **({"Authorization": f"Bearer {proof}"} if proof else {})}
             data = None
             if body is not None:
                 headers["Content-Type"] = "application/json"
@@ -267,9 +267,9 @@ def main():
                     assert status==201
                     return {"protocol":protocol,**value}
 
-                def access(device):
+                def access(device,**headers):
                     return request("/internal/v1/identity/devices/access",
-                                   assertion("edge","identity:device-access"),device)[0]
+                                   assertion("edge","identity:device-access"),device,headers=headers)[0]
 
                 assert policy()[0]==403
                 operator("admit-account-administrator",actor)
@@ -302,6 +302,10 @@ def main():
                 assert [access(rechecked) for _ in range(3)]==[200]*3
                 assert events(devices[2])==["issue","use"], events(devices[2])
                 assert access(dict(devices[2],recheck=True))==400
+                # The header that announces one is for nothing else.
+                again = {"x-fp-recheck":"1"}
+                assert access(rechecked,**again)==200 and events(devices[2])==["issue","use"], events(devices[2])
+                assert (access(opened,**again),access(devices[2],**again))==(400,400)
                 # Policy or the route ended a transfer of another device, whose credential is still valid.
                 ended = dict(devices[1],route=route,refused=True)
                 assert access(ended)==400 and events(devices[1])==["issue"], events(devices[1])

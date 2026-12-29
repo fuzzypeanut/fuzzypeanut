@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 import psycopg
 
 EXECUTABLE = "/app/fp-identity"
@@ -62,7 +62,7 @@ def main():
         "adapter", "inviter", "controller", "edge", "administration"))
     names = {adapter: "identity:establish", workload: "identity:workload-readiness",
              inviter: "identity:accept-federated-invitation", controller: "identity:workload-admission",
-             edge: "identity:inspect identity:revoke", administration: "identity:administer-accounts"}
+             edge: "identity:inspect identity:revoke identity:device-access", administration: "identity:administer-accounts"}
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
         (folder / "migration").write_text(MIGRATION)
@@ -80,6 +80,8 @@ def main():
             trust[name] = {"public_key_file": str(path), "scopes": scope.split()}
             tool("workload-key", "admit", "fixture", name, str(path))
         (folder / "trust").write_text(json.dumps(trust))
+        delegation = folder / "delegation"
+        delegation.write_bytes(Ed25519PrivateKey.generate().private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
         actor = tool("operator", "fixture", "create-user", "Fixture User")
         tool("operator", "fixture", "add-provider", provider, issuer, adapter)
         tool("operator", "fixture", "link", provider, "subject", actor)
@@ -87,7 +89,8 @@ def main():
 
         def start(port):
             service = subprocess.Popen([EXECUTABLE], env=dict(os.environ, FP_DATABASE_URL_FILE=str(folder / "runtime"),
-                FP_WORKLOAD_TRUST_FILE=str(folder / "trust"), FP_IDENTITY_LISTEN=f"127.0.0.1:{port}"))
+                FP_WORKLOAD_TRUST_FILE=str(folder / "trust"), FP_IDENTITY_LISTEN=f"127.0.0.1:{port}",
+                FP_DELEGATION_ISSUER="identity-delegate", FP_DELEGATION_KEY_FILE=str(delegation)))
             for _ in range(100):
                 assert service.poll() is None
                 try:
@@ -231,7 +234,8 @@ def main():
             assert answers[-1] == 409, answers
             print("PASS a used sign-in proof is refused after PostgreSQL was killed")
 
-            # 160 open connections ask for sessions without a pause, and every look at a key takes 20 ms more.
+            # 160 open connections ask without a pause, 96 for a session and 64 again for the open transfer of a device
+            # that no longer exists. Every look at a key takes 20 ms more.
             sql("CREATE FUNCTION public.pg_is_in_recovery() RETURNS boolean LANGUAGE sql VOLATILE AS "
                 "$$SELECT pg_catalog.pg_is_in_recovery() FROM pg_catalog.pg_sleep(0.02)$$")
             sql("ALTER ROLE fp_identity_runtime IN DATABASE fp_identity SET search_path=public,pg_catalog", role=RUNTIME)
@@ -244,14 +248,18 @@ def main():
                     lookup, _ = proof(edge, 55, sub=edge)
                     until = time.monotonic() + 12
 
-                    def page(_):
+                    session = "sessions/lookup", {"handle": administrator["handle"]}, {}
+                    device = "devices/access", {"id": str(uuid4()), "password": administrator["handle"], "protocol": "webdav",
+                        "route": {"owner": "fp.files", "action": "fp.files.read", "id": "dav"}, "recheck": True}, {"x-fp-recheck": "1"}
+
+                    def page(number):
+                        path, body, headers = device if number < 64 else session
                         answers, slowest = [], 0
                         peer = HTTPSConnection("localhost", 8448, context=TLS, timeout=10)
                         while time.monotonic() < until:
                             asked = time.monotonic()
-                            peer.request("POST", "/internal/v1/identity/sessions/lookup",
-                                body=json.dumps({"handle": administrator["handle"]}),
-                                headers={"Authorization": f"Bearer {lookup}", "Content-Type": "application/json"})
+                            peer.request("POST", f"/internal/v1/identity/{path}", body=json.dumps(body),
+                                headers={"Authorization": f"Bearer {lookup}", "Content-Type": "application/json", **headers})
                             response = peer.getresponse()
                             response.read()
                             answers.append(response.status)
@@ -280,8 +288,10 @@ def main():
                     answers = [status for page, _ in pages for status in page]
                     slowest = max(slow for _, slow in pages)
                     assert len(requests) >= 9 and all(status == wanted for _, status, wanted in requests), requests
+                    assert {status for page, _ in pages[:64] for status in page} == {401}
+                    assert {status for page, _ in pages[64:] for status in page} == {200}
                     # The checks did wait, or this proves nothing.
-                    assert set(answers) == {200} and slowest > .2, (set(answers), slowest)
+                    assert slowest > .2, slowest
                     print(f"PASS {len(requests)} sign-ins, sign-outs and suspensions succeeded while {len(answers)} checks "
                           f"of 160 connections took up to {slowest:.2f} s")
                 finally:
