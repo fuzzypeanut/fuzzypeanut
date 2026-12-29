@@ -75,12 +75,12 @@ late_answers_before_activation() {
     [[ "$(workload_instance)" == "$before" ]] || { echo 'FAIL a late answer cost the workload' >&2; return 1; }
     echo 'PASS the workload survived answers of the Registry that came late for six seconds'
 
-    # For longer than the controller waits: it removes the workload. A Pod that is ending still proves its readiness.
+    # However long the answers stay away, the workload goes on, and the installation becomes active with it afterwards.
     late_reports 25
     activator resume
     within 480 steadily_active
-    [[ "$(workload_instance)" != "$before" ]] || { echo 'FAIL a silent Registry did not end the workload' >&2; return 1; }
-    echo 'PASS after a removal without the Registry the installation became active and has its workload'
+    [[ "$(workload_instance)" == "$before" ]] || { echo 'FAIL a silent Registry cost the workload' >&2; return 1; }
+    echo 'PASS after a longer silence of the Registry the installation became active with the same workload'
 }
 active_with_workload() { [[ "$(activated_installs)" == 1 ]] && workload_there; }
 # For longer than a removed Pod takes to end.
