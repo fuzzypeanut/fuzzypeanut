@@ -150,6 +150,9 @@ case "${1:-}" in
     docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target "${build_env[@]}" \
       -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$work/build:/build:ro" -v "$PWD/components:/src/components:ro" \
       -v "$PWD/contracts:/src/contracts:ro" -w "/src/components/$default_app" "$rust" cargo test --locked -j 4
+    if [[ "$default_app" == registry ]]; then
+      bash components/registry/tests/run-pool.sh "$work/cargo" "$work/target" "$work/build"
+    fi
     ;;
   sdk)
     # Generator check and HTTPS conformance for all three SDKs, then each SDK's wire fixtures and
