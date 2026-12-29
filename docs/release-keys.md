@@ -165,7 +165,7 @@ Then approve `stable` under **Review deployments**. The run signs the stable ind
 
 The same candidate cannot replace the release: its applications have the versions that are now revoked, and a promotion of them is refused before anything is signed. Raise the base versions of the applications, let a new development release be made and tested, and promote that one.
 
-This works for every release whose publisher key is still trusted and whose index was signed with the current index key. If its publisher key was withdrawn, the first release after that has marked its versions revoked already. 
+This works for every release whose publisher key is still trusted and whose index was signed with the current index key. If its publisher key was withdrawn, the first release after that has marked its versions revoked already.
 
 **After a change of the index key**, an earlier release cannot be marked revoked by itself. It is no longer offered, so usually nothing needs to be done. If it must be marked, do it **before** you change the index key. Withdraw the publisher key only if that key was stolen: this revokes every release signed with it, also the current one.
 
