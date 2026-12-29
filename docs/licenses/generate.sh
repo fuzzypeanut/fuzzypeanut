@@ -24,7 +24,7 @@ rows = []
 for line in open("/w/pins.txt"):
     name, version = line.strip().split("==")
     info = json.load(urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=30))["info"]
-    rows.append([name, version, info.get("license_expression") or (info.get("license") or "").splitlines()[0][:60]
+    rows.append([name, version, info.get("license_expression") or (info.get("license") or "").strip().partition("\n")[0].strip()[:60]
         or ";".join(c.split("::")[-1].strip() for c in info.get("classifiers", []) if c.startswith("License"))])
 json.dump(rows, open("/w/pypi.json", "w"))'
 docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/src" -v "$work:/w:ro" "$python" \

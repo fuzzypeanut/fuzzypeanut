@@ -39,7 +39,13 @@ tag dev.8 ''
 grep -q 'dev.8 is older' "$work/log"
 tag dev ''
 echo 'PASS a deployment keeps the served development release or moves it forward, never back'
+serial() { [[ "$(FP_PLAIN_HTTP=1 bash tools/distribution/check-served.sh serial "$1" "$url" 2>"$work/log")" == "$2" ]] || { cat "$work/log" >&2; echo "FAIL serial '$1': expected '$2'" >&2; exit 1; }; }
+serial dev 9
+serial stable ''
+if FP_PLAIN_HTTP=1 bash tools/distribution/check-served.sh serial other "$url" 2>/dev/null; then echo 'FAIL an unknown tree was read' >&2; exit 1; fi
 index dev 23
+if FP_PLAIN_HTTP=1 bash tools/distribution/check-served.sh serial dev "$url" 2>/dev/null; then echo 'FAIL an index without a serial was read' >&2; exit 1; fi
+echo 'PASS the served serial is read, is empty without a release, and stops if it cannot be read'
 refused first-publication 'dev/ already serves a release'
 accepted expiry 'an index signed a week ago was reported'
 index stable 19

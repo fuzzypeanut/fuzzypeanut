@@ -143,8 +143,8 @@ FP_RELEASE_KEYS=$work/keys-index-2 FP_PREVIOUS_SOURCE=$work/release-$((n + 11))/
     'its revoked versions cannot be carried forward' \
     bash tools/distribution/release.sh stage "$artifacts" "$((n + 14))" "$work/index-2.json" "$work/refused-$((n + 14))"
 rm -rf "$work/refused-$((n + 14))"
-cp "$work/release-$((n + 11))/site/suite.json" "$work/last-suite.json"
-keytool previous "$work/index-2.json" "$work/last-suite.json"
+for name in suite index; do cp "$work/release-$((n + 11))/site/$name.json" "$work/last-$name.json"; done
+keytool previous "$work/index-2.json" "$work/last-suite.json" "$work/last-index.json"
 stage $((n + 12)) "$work/keys-index-2" "$work/index-2.json" "$work/release-$((n + 11))/site"
 installed=$(keytool fingerprint "$work/without-a.json")
 carried=$(keytool fingerprint "$work/index-2.json")

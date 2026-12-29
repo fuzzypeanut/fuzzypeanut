@@ -43,7 +43,11 @@
 # registry (dry-run only). FP_PREVIOUS_SOURCE (stage, optional): the previous release's source tree, a directory or
 # its published reference (ghcr.io/fuzzypeanut/source:dev), whose revoked versions carry forward (R-11).
 # When the signing or index key of a release description changes, that description names the last release made with the
-# earlier keys (previousSuite, docs/release-keys.md). Only that release is then still read with the keys it carries.
+# earlier keys and its index (previousSuite and previousIndex, docs/release-keys.md). Only these are then still read
+# with the keys which that release carries.
+# FP_STABLE_SERIAL and FP_DEV_SERIAL: the serial of the index that the Pages site serves (check-served.sh serial), or
+# empty if it serves none. A registry that offers an older tree is refused: whoever can write to it could otherwise bring
+# back a release from before a revocation. FP_STABLE_SERIAL must be set when DESTINATION is ghcr.io/fuzzypeanut.
 # FP_STABLE_SUITE (stage, optional): the suite.json of the last stable release, as last-stable wrote it. A release that
 # is not newer is refused (PRD 0095 R-2, R-3).
 set -euo pipefail
@@ -163,17 +167,35 @@ check_referrers() {
 
 # previous_description OFFICIAL SITE TARGET
 # After a key change the last published release is still signed with the earlier keys. OFFICIAL then names it by the
-# digest of its suite.json, previousSuite. If SITE is that release, writes the release description of its own installer,
-# which that suite.json names, to TARGET: it holds the keys SITE was signed with. Otherwise returns 1.
+# digests of its suite.json and index.json, previousSuite and previousIndex. If SITE is that release, writes the release
+# description of its own installer, which that suite.json names, to TARGET: it holds the keys SITE was signed with.
+# Otherwise returns 1. Another index stops the command: the old key may have signed it without the revocations.
 previous_description() {
     local pinned bundle=$2/fuzzypeanut-installer.tar.gz
     pinned=$(jq -r '.previousSuite // empty' "$1")
     [[ -n "$pinned" && "$(digest_of "$2/suite.json")" == "$pinned" ]] || return 1
+    [[ "$(digest_of "$2/index.json")" == "$(jq -er .previousIndex "$1")" ]] ||
+        fail 'The previous release has another index.json than the release description names. If it was only signed again since, name the release once more (docs/release-keys.md)'
     [[ "$(digest_of "$bundle")" == "$(jq -er '.installer["fuzzypeanut-installer.tar.gz"]' "$2/suite.json")" ]] ||
         fail 'The previous release: suite.json does not name this fuzzypeanut-installer.tar.gz'
     tar -xzOf "$bundle" tools/installer/official-release.json >"$3" || fail 'The previous release has no release description'
     [[ "$(jq -r '.channel, .source.name' "$3")" == "$(jq -r '.channel, .source.name' "$1")" ]] ||
         fail 'The previous release is of another channel'
+}
+
+# not_older NAME INDEX SERVED: stops if the verified INDEX is older than the one that the site serves.
+not_older() {
+    local serial
+    [[ "$3" =~ ^[0-9]*$ ]] || fail "The served serial of $1 is not a number"
+    [[ -n "$3" ]] || return 0
+    serial=$(jq -er .source.serial "$2")
+    (( serial >= $3 )) ||
+        fail "$1 has the index serial $serial, older than $3, which the site serves. Its registry tag was moved back, and revocations can be missing. Nothing was changed"
+}
+# The site's stable serial has to be given for the official registry, so that no caller forgets the comparison.
+needs_served_serial() {
+    [[ "$destination" != "$official_registry" || -n "${FP_STABLE_SERIAL+set}" ]] ||
+        fail 'Set FP_STABLE_SERIAL to the output of check-served.sh serial stable'
 }
 
 # R-11: the revoked versions of the previous release (FP_PREVIOUS_SOURCE, a directory holding its tree or the
@@ -201,9 +223,10 @@ carry_revoked() {
     registry_tool -v "$previous/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$trusted" \
         --local >/dev/null 2>"$out/previous.err" ||
         fail "The previous index does not verify with the committed index key ($(cat "$out/previous.err")), so its revoked versions cannot be carried forward. After a key change, name the last release in the release description (docs/release-keys.md)"
+    [[ "$(jq -er .channel "$official")" != development ]] || not_older 'The previous development release' "$previous/index.json" "${FP_DEV_SERIAL:-}"
     say 'Carrying forward the revoked versions of the previous release'
     py tools/distribution/release-image.py revoked "$out/index-unsigned.json" "$previous" "$out/trust.json" \
-        >"$out/index-revoked.json"
+        >"$out/index-revoked.json" || fail 'This release lists a revoked version'
     mv "$out/index-revoked.json" "$out/index-unsigned.json"
 }
 
@@ -483,17 +506,23 @@ revoke() {
     [[ $# == 6 && "$2" =~ ^[1-9][0-9]*$ && -n "$6" ]] || fail 'Usage: release.sh revoke DESTINATION N OFFICIAL OUT VERSION REASON'
     resign_index "$@"
 }
-# For resign_index: marks the packages of the published release $version in the unsigned index.
+# For resign_index: marks the packages of the published release $version in the unsigned index. A key that is only still
+# trusted, after a rotation, may have signed that release.
 revoke_version() {
-    local target=$version
+    local target=$version key signed=
     [[ "$channel" == stable ]] || target=dev.${version##*-dev.}
     say "Revoking $version: $reason"
     mkdir "$out/revoked"
     (cd "$out/revoked" && oras pull "${destination_http[@]}" "$destination/source:$target" >/dev/null) || fail "source:$target cannot be read"
-    bash tools/installer/plan.sh "$out/revoked/site/suite.json" "$out/revoked/site/suite.sig" "$out/publisher.pem" "$arch" --channel "$channel" >/dev/null ||
-        fail "source:$target is not a release signed with the committed publisher key. Versions of a withdrawn key are revoked already"
+    while read -r key; do
+        printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s=\n-----END PUBLIC KEY-----\n' "$(tr -- '-_' '+/' <<<"$key")" >"$out/trusted.pem"
+        ! bash tools/installer/plan.sh "$out/revoked/site/suite.json" "$out/revoked/site/suite.sig" "$out/trusted.pem" "$arch" --channel "$channel" >/dev/null 2>"$out/revoked.err" ||
+            { signed=1; break; }
+    done < <(jq -r '.[].public_key' "$out/trust.json")
+    [[ -n "$signed" ]] ||
+        fail "source:$target is not signed with a publisher key that is still trusted: $(cat "$out/revoked.err"). The first release after a publisher key is withdrawn marks that key's versions revoked"
     registry_tool -v "$out/revoked/site/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint" --local >/dev/null ||
-        fail "source:$target: the index does not verify with the committed index key"
+        fail "source:$target has an index of an earlier index key, so $version cannot be revoked by itself. Withdraw the publisher key that signed it (docs/release-keys.md)"
     py tools/distribution/release-image.py revoke "$out/index-unsigned.json" "$out/pulled/site" "$out/revoked/site" "$version" "$reason" \
         >"$out/index-revoked.json"
     mv "$out/index-revoked.json" "$out/index-unsigned.json"
@@ -511,6 +540,7 @@ resign_index() {
     load_keys index
     local digest serial arch channel tag
     channel=$(jq -er .channel "$official")
+    [[ "$channel" != stable ]] || needs_served_serial
     tag=stable
     [[ "$channel" == stable ]] || tag=dev
     say "Re-signing $destination/source:$tag with serial $n"
@@ -531,6 +561,7 @@ resign_index() {
     docker pull -q "$registry_image" >/dev/null
     serial=$(registry_tool -v "$out/pulled/site/index.json:/index.json:ro" "$registry_image" verify-index /index.json \
         "$fingerprint" --local | jq -er .serial)
+    [[ "$channel" != stable ]] || not_older source:stable "$out/pulled/site/index.json" "${FP_STABLE_SERIAL:-}"
     py tools/distribution/release-image.py reindex "$out/pulled/site/index.json" "$n" "$days" >"$out/index-unsigned.json"
     [[ -z "$version" ]] || revoke_version
     mv "$out/pulled/site" "$out/site"
@@ -557,6 +588,8 @@ tree_exists() {
     oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:$tag" >/dev/null 2>"$out/tree.err" && return 0
     [[ "$(cat "$out/tree.err")" =~ (not\ found|MANIFEST_UNKNOWN|NOT_FOUND|NAME_UNKNOWN|DENIED|denied) ]] ||
         fail "$destination/source:$tag: $(cat "$out/tree.err")"
+    [[ "$tag" != stable || -z "${FP_STABLE_SERIAL:-}" ]] ||
+        fail "$destination/source:stable cannot be read, but the site serves a stable release: $(cat "$out/tree.err")"
     [[ "$(cat "$out/tree.err")" =~ (DENIED|denied) ]] || return 1
     ! oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:$other" >/dev/null 2>&1 ||
         fail "$destination/source:$tag cannot be read, although source:$other can: $(cat "$out/tree.err")"
@@ -599,6 +632,7 @@ fetch_tree() {
         fail "source:$tag: the index does not verify with the committed index key"
     [[ "$(jq -r .source.name "$site/index.json")" == "$(jq -er .source.name "$official")" ]] ||
         fail "source:$tag holds the index of another source"
+    [[ "$tag" != stable ]] || not_older source:stable "$site/index.json" "${FP_STABLE_SERIAL:-}"
     [[ "$(date -u -d "$(jq -er .source.expiresAt "$site/index.json")" +%s)" -gt "$(date +%s)" ]] ||
         say "Warning: the $channel index has expired; re-sign it"
     for file in "$site"/blobs/sha256/*; do
@@ -615,6 +649,7 @@ fetch_tree() {
 # published_trees DESTINATION OUT: what pages and last-stable need.
 published_trees() {
     destination=$1
+    needs_served_serial
     mkdir -p "$2"
     out=$(realpath "$2")
     mounts+=(-v "$out:$out")
@@ -690,6 +725,15 @@ promote() {
         awk '!/^#/ && NF { print $1, $5 }')
     [[ "$(cut -d' ' -f1 "$out/candidate-images.txt" | sort)" == "$(printf '%s\n' "${!tags[@]}" | sort)" ]] ||
         fail "The candidate does not hold every image of its revision"
+
+    # A revocation is final (R-13), so a withdrawn release is replaced by a candidate with higher application versions.
+    if [[ ${#last[@]} != 0 ]]; then
+        for name in "${apps[@]}"; do
+            jq -e --arg id "org.fuzzypeanut.$name" --arg version "${tags[$name]}" \
+                'any(.plugins[] | select(.id == $id) | .versions[]; .version == $version and .revoked) | not' "$out/stable/index.json" >/dev/null ||
+                fail "$name ${tags[$name]} was revoked. Raise the base version of the application, and promote a development release made after that"
+        done
+    fi
 
     say 'Copying the candidate'"'"'s images by digest'
     mkdir "$out/layouts" "$out/scans"

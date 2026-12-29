@@ -99,7 +99,7 @@ throwaway local registries:
 
 `release-keys.py` compares the release keys' public parts with `tools/installer/official-release.json`, which holds
 placeholders until the owner's keys exist; a publish refuses them. After a key change that file names the last release
-made with the old keys (`previousSuite`, [docs/release-keys.md](../../docs/release-keys.md)); `tests/after-stable.sh` and
+made with the old keys (`previousSuite` and `previousIndex`, [docs/release-keys.md](../../docs/release-keys.md)); `tests/after-stable.sh` and
 `tests/promote.sh` rotate and revoke both stable keys after a stable release. The fifth column of `images.tsv` is each image's
 base version, released as `<base>-dev.N` with N the workflow's run number.
 

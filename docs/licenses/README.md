@@ -4,11 +4,13 @@ All original FuzzyPeanut software and documentation is licensed under [Apache-2.
 
 | File | Contents |
 | --- | --- |
-| [rust-crates.tsv](rust-crates.tsv) | Every third-party crate in all 17 Rust components, marked `shipped` (compiled into a binary) or `build-only` |
-| [javascript.tsv](javascript.tsv) | Every npm package in all frontend lock files, marked `runtime` (may be bundled) or `dev-only` |
+| [rust-crates.tsv](rust-crates.tsv) | Every third-party crate in the Rust components of this repository, marked `shipped` (compiled into a binary) or `build-only` |
+| [javascript.tsv](javascript.tsv) | Every npm package in the frontend lock files of this repository, marked `runtime` (may be bundled) or `dev-only` |
 | [python.tsv](python.tsv) | Pinned Python test and conformance tooling. Nothing in Python is shipped. |
 | [summary.generated.md](summary.generated.md) | License counts and the entries that need review |
 | [generate.sh](generate.sh), [inventory.py](inventory.py) | Regenerate the inventory from the lock files, using pinned containers |
+
+The applications and fp-auth are in repositories of their own. The licenses of what they ship are in the notice bundle of each image, described [below](#notice-bundles-in-images). The review in this file still covers them.
 
 Regenerate with `bash docs/licenses/generate.sh` after changing any lock file. The script downloads crate metadata from crates.io and license fields from pypi.org.
 

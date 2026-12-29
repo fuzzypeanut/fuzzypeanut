@@ -40,6 +40,9 @@ jobs:
         run: |
           FP_DEV_TAG=$(bash tools/distribution/check-served.sh dev-tag "$DEV_TAG")
           export FP_DEV_TAG
+          # The site never goes back to an older stable index either: that could undo a revocation.
+          FP_STABLE_SERIAL=$(bash tools/distribution/check-served.sh serial stable)
+          export FP_STABLE_SERIAL
           bash tools/distribution/release.sh pages ghcr.io/fuzzypeanut tools/installer/official-release.json \
             tools/installer/official-release-stable.json "$RUNNER_TEMP/site"
       # The attempt is in the name, because a re-run may not find two artifacts of one name.

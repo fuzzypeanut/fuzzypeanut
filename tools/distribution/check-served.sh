@@ -11,6 +11,9 @@
 #       Prints the published tag of the development tree that a deployment must serve: TAG (dev.N), or without one the
 #       release that is served now. A tag older than the served index is refused, because installations would answer
 #       INDEX_ROLLBACK. That happens when an earlier run's deployment is run again.
+#   check-served.sh serial TREE [URL]
+#       Prints the serial of the index that is served below TREE (dev or stable), or nothing if there is none. release.sh
+#       takes it as FP_DEV_SERIAL or FP_STABLE_SERIAL and refuses a registry that offers an older tree.
 #
 # URL is https://fuzzypeanut.github.io/fuzzypeanut/. FP_PLAIN_HTTP=1 is for the test alone.
 set -euo pipefail
@@ -21,13 +24,20 @@ if [[ "${1:-}" == dev-tag && $# -ge 2 ]]; then
     set -- "$1" "${@:3}"
     [[ -z "$tag" || "$tag" =~ ^dev\.[1-9][0-9]*$ ]] || fail "$tag is not dev.N"
 fi
-[[ $# == 1 || $# == 2 ]] || fail 'Usage: check-served.sh first-publication|expiry [URL], or dev-tag TAG [URL]'
+if [[ "${1:-}" == serial && $# -ge 2 ]]; then
+    tag=$2
+    set -- "$1" "${@:3}"
+    [[ "$tag" == dev || "$tag" == stable ]] || fail "$tag is not dev or stable"
+fi
+[[ $# == 1 || $# == 2 ]] || fail 'Usage: check-served.sh first-publication|expiry [URL], dev-tag TAG [URL], or serial TREE [URL]'
 url=${2:-https://fuzzypeanut.github.io/fuzzypeanut/}
 protocol='=https'
 [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || protocol='=http'
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
+# The serial in the index of TREE that served has fetched.
+serial_of() { jq -er '.source.serial | select(type == "number")' "$work/$1.json" || fail "$url$1/index.json has no serial"; }
 # served TREE: 0 with the index in $work/TREE.json, 1 if the site has none. Any other answer stops the check.
 served() {
     local status
@@ -69,9 +79,13 @@ case "$1" in
             exit 0
         fi
         # An index is published as source:dev.SERIAL, by a release and by a re-signing.
-        serial=$(jq -er '.source.serial | select(type == "number")' "$work/dev.json") || fail "$url""dev/index.json has no serial"
+        serial=$(serial_of dev)
         [[ -z "$tag" ]] || (( ${tag#dev.} >= serial )) || fail "dev.$serial is served already; $tag is older and does not replace it"
         echo "${tag:-dev.$serial}"
+        ;;
+    serial)
+        [[ -n "$tag" ]] || fail 'Usage: check-served.sh serial TREE [URL]'
+        ! served "$tag" || serial_of "$tag"
         ;;
     *) fail "Unknown check: $1" ;;
 esac
