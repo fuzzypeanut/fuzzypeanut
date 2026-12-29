@@ -112,6 +112,7 @@ sources() { echo '{"state":"staged","candidate":"candidate"}'; }
 operator_inputs() { :; }
 prepare_image() { :; }
 registry() {
+    [[ $1 != check-replacement-* ]] || return 0
     if [[ $1 != check-replacement ]]; then echo "$1" >>"$calls"; return 1; fi
     local app=${3#org.fuzzypeanut.} input
     [[ "$(jq -r 'sort | join(" ")' <<<"$7")" != "${declares[$app]}" ]] || { echo '{"candidate":"candidate","requires":[],"missing":[]}'; return; }

@@ -68,6 +68,17 @@ installer that installs the provider again in the same update passes
 staged, trusted release that is not older the one that enabling the
 disabled PLUGIN starts. It approves nothing.
 
+An enabled plugin whose required provider is disabled or uninstalled stays
+enabled without serving, and serves again when the provider returns. It
+does not stop the installation of other plugins. A plugin that requires the
+missing one, directly or through another plugin, is refused with
+`DEPENDENCY_MISSING`. So is every installation while an enabled plugin's
+provider is present in a version outside its range.
+`catalog check-replacement-requirements ORG ARCHITECTURE EXPECTED_GENERATION
+PLUGIN=CANDIDATE...` applies the same rule to a whole update, in installation
+order, before the installer retires anything. `PLUGIN=` names one that the
+update switches off.
+
 #### Uninstall after moving between Compose and Kubernetes
 
 Every execution fence of the plugin needs a cleanup report from the uninstall

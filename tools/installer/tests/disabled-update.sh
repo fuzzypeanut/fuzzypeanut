@@ -33,6 +33,11 @@ registry() {
     shift 2
     app=${1#org.fuzzypeanut.}
     case "$command" in
+      check-replacement-requirements)
+        # Once, with every package that has an approval, before anything is retired.
+        [[ ! -s "$work/log" && "$1 $2" == 'amd64 1' ]] || { echo 'checked late or with other arguments' >&2; return 1; }
+        printf '%s\n' "${*:3}" >>"$work/requirements"
+        [[ -z "${unsuitable:-}" ]] || { echo DEPENDENCY_MISSING >&2; return 1; } ;;
       check-replacement)
         printf '%s\n' ${requires[$app]:-} | jq -Rnc --arg running "$(paste -sd' ' "$work/running")" '
             [inputs | select(. != "") | "org.fuzzypeanut." + .] as $requires |
@@ -49,6 +54,7 @@ registry() {
 # run RETIRE DISABLED ABSENT, each a list of applications, the first consumers first as the Registry orders them
 run() {
     local app plan
+    : >"$work/requirements"
     rm -rf "$state"; mkdir -p "$state/active"
     for app in "${apps[@]}"; do echo 1.0.0 >"$state/active/$app"; done
     : >"$work/log"
@@ -78,6 +84,21 @@ run 'calendar files' contacts ''
 expect 'an application whose required provider is disabled becomes disabled too, and nothing is installed for it' \
     'announced calendar. Each requires an application that does not run;revoke calendar;revoke files;uninstall files;disabled contacts gets new-contacts;disabled calendar gets new-calendar;install files' 'contacts calendar '
 grep -q 'calendar is now disabled, because an application that it requires is' "$work/out"
+
+# Calendar has no new release: it stays enabled beside the disabled Contacts, and the others are updated.
+requires=()
+printf 'files\ncalendar\n' >"$work/running"
+run files contacts ''
+expect 'an application that this update does not change stays enabled while the one that it requires is disabled' \
+    'revoke files;uninstall files;disabled contacts gets new-contacts;install files' 'contacts '
+requires=([calendar]=contacts)
+run 'calendar files' contacts ''
+[[ "$(cat "$work/requirements")" == 'org.fuzzypeanut.files=new-files org.fuzzypeanut.calendar=' ]] ||
+    { echo "FAIL requirements check got: $(cat "$work/requirements")" >&2; exit 1; }
+if (unsuitable=1; run 'calendar files' contacts '') 2>"$work/err"; then echo 'FAIL an unsuitable package was installed' >&2; exit 1; fi
+[[ ! -s "$work/log" ]] && grep -qx DEPENDENCY_MISSING "$work/err" && grep -q 'No applications have been retired' "$work/err" ||
+    { cat "$work/log" "$work/err" >&2; exit 1; }
+echo 'PASS the packages are checked together in installation order; a missing requirement is refused before anything is retired'
 
 # The Office editors of the earlier release did not require Files; those of the new one do.
 requires=([documents]=files [spreadsheets]=files [presentations]=files)
