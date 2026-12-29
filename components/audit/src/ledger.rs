@@ -82,7 +82,7 @@ fn digest(previous: &[u8], org: &str, sequence: i64, issuer: &str, payload: &Val
     Ok(h.finalize().into())
 }
 
-pub(crate) async fn lock(tx: &mut Transaction<'_, Postgres>, org: &str) -> Result<()> {
+async fn lock(tx: &mut Transaction<'_, Postgres>, org: &str) -> Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(org).execute(&mut **tx).await?;
     Ok(())
