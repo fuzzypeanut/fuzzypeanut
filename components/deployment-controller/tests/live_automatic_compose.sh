@@ -131,6 +131,7 @@ native_install_browser() {
     docker run --rm --pull never --network "${project}_postgres" --user 999:999 -e HOME=/tmp "${screenshot_options[@]}" \
         -v "$root/browser:/browser" \
         -v "$PWD/components/deployment-controller/tests/browser_install.mjs:/fixture-test/browser_install.mjs:ro" \
+        -v "$PWD/tools/installer/tests/withhold-errors.mjs:/withhold-errors.mjs:ro" -e NODE_OPTIONS=--import=/withhold-errors.mjs \
         --entrypoint node "${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:prd0004-native-install}" browser_install.mjs "$1"
 }
 start_native_watch() {
@@ -372,6 +373,7 @@ echo "MEASURE Compose reconcile including controller startup: ${elapsed} ms"
 object=$(docker ps -q --filter "label=fuzzypeanut.io/execution=$owner")
 test -n "$object"
 docker inspect --format '{{.Config.Image}} {{.HostConfig.NetworkMode}} {{json .Mounts}} {{json .HostConfig.PortBindings}}' "$object"
+docker inspect "$object" | jq -e '.[0].HostConfig.LogConfig == {Type: "json-file", Config: {"max-size": "10m", "max-file": "3"}}'
 if [[ "$profile" == connected ]]; then
     docker inspect "$object" | jq -e --arg id "$connected_network" --arg image "$image" '
       .[0] | .Config.Image == $image and (.HostConfig.PortBindings // {} | length == 0)
@@ -500,12 +502,14 @@ native_uninstall() {
     docker run --rm --pull never "${fixture_network_options[@]}" --network "${project}_postgres" \
         -v "$root/browser/session.json:/browser/session.json:ro" \
         -v "$PWD/components/deployment-controller/tests/browser_uninstall.mjs:/fixture-test/browser_uninstall.mjs:ro" \
+        -v "$PWD/tools/installer/tests/withhold-errors.mjs:/withhold-errors.mjs:ro" -e NODE_OPTIONS=--import=/withhold-errors.mjs \
         --entrypoint node "${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:prd0004-retained-uninstall}" browser_uninstall.mjs "$1"
 }
 browser_purge() {
     docker run --rm --pull never "${fixture_network_options[@]}" --network "${project}_postgres" \
         -v "$root/browser/session.json:/browser/session.json:ro" \
         -v "$PWD/components/deployment-controller/tests/browser_purge.mjs:/fixture-test/browser_purge.mjs:ro" \
+        -v "$PWD/tools/installer/tests/withhold-errors.mjs:/withhold-errors.mjs:ro" -e NODE_OPTIONS=--import=/withhold-errors.mjs \
         --entrypoint node "${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:prd0004-retained-uninstall}" browser_purge.mjs "$1"
 }
 fixture withdraw "${FP_TEST_K3S:-0}"

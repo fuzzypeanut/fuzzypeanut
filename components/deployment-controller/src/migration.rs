@@ -36,6 +36,8 @@ pub(crate) struct Job {
 #[derive(Debug, PartialEq)]
 pub(crate) enum State {
     Absent,
+    /// Compose: a container that was created but never started.
+    Created,
     Running,
     Succeeded,
     Failed,
@@ -93,7 +95,7 @@ impl Job {
                 "ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
                 "NanoCpus":u64::from(self.workload.cpu_millis)*1_000_000,
                 "Memory":u64::from(self.workload.memory_mib)*1_048_576,"PidsLimit":128,
-                "NetworkMode":network,"RestartPolicy":{"Name":"no"},
+                "LogConfig":crate::executor::log_limits(),"NetworkMode":network,"RestartPolicy":{"Name":"no"},
                 "Mounts":[{"Type":"bind","Source":directory,"Target":MOUNT,"ReadOnly":true,
                     "BindOptions":{"Propagation":"rprivate"}}]
             }
@@ -150,11 +152,7 @@ pub(crate) async fn state(adapter: &Adapter, job: &Job) -> Result<State> {
             if !status.is_success() || container["Config"]["Labels"][LABEL] != job.owner.as_str() {
                 return Err("ADAPTER_WORKLOAD_MISMATCH");
             }
-            Ok(match container["State"]["Status"].as_str() {
-                Some("exited" | "dead") if container["State"]["ExitCode"] == 0 => State::Succeeded,
-                Some("exited" | "dead") => State::Failed,
-                _ => State::Running,
-            })
+            Ok(container_state(&container))
         }
         Target::Kubernetes { .. } => {
             let path = format!(
@@ -175,6 +173,15 @@ pub(crate) async fn state(adapter: &Adapter, job: &Job) -> Result<State> {
                 _ => State::Running,
             })
         }
+    }
+}
+
+fn container_state(container: &Value) -> State {
+    match container["State"]["Status"].as_str() {
+        Some("created") => State::Created,
+        Some("exited" | "dead") if container["State"]["ExitCode"] == 0 => State::Succeeded,
+        Some("exited" | "dead") => State::Failed,
+        _ => State::Running,
     }
 }
 
@@ -319,6 +326,8 @@ pub(crate) async fn wait(adapter: &Adapter, job: &Job) -> Result<bool> {
             State::Succeeded => return Ok(true),
             State::Failed => return Ok(false),
             State::Absent => return Err(MIGRATION_FAILED),
+            // The next pass removes the container and starts the migration afresh.
+            State::Created => return Err("ADAPTER_START_FAILED"),
             State::Running if started.elapsed() > LIMIT => {
                 if let Target::Compose = adapter.target {
                     adapter
@@ -340,30 +349,7 @@ pub(crate) async fn wait(adapter: &Adapter, job: &Job) -> Result<bool> {
                 }
                 return Ok(false);
             }
-            State::Running => {
-                if let Target::Compose = adapter.target {
-                    // A container created by a pass that stopped before starting it.
-                    let (_, container) = adapter
-                        .call(
-                            Method::GET,
-                            &format!("/containers/{}/json", job.name),
-                            &[],
-                            None,
-                        )
-                        .await?;
-                    if container["State"]["Status"] == "created" {
-                        adapter
-                            .call(
-                                Method::POST,
-                                &format!("/containers/{}/start", job.name),
-                                &[],
-                                None,
-                            )
-                            .await?;
-                    }
-                }
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
+            State::Running => tokio::time::sleep(Duration::from_secs(1)).await,
         }
     }
 }
@@ -428,6 +414,17 @@ mod tests {
     }
 
     #[test]
+    fn a_container_that_never_started_is_not_a_running_migration() {
+        let state = |status: &str, code: i32| {
+            container_state(&json!({"State":{"Status":status,"ExitCode":code}}))
+        };
+        assert_eq!(state("created", 0), State::Created);
+        assert_eq!(state("running", 0), State::Running);
+        assert_eq!(state("exited", 0), State::Succeeded);
+        assert_eq!(state("exited", 3), State::Failed);
+    }
+
+    #[test]
     fn the_migration_container_has_the_hardened_profile_and_only_the_database_network() {
         let network = "e".repeat(64);
         let body = job().container(
@@ -446,6 +443,10 @@ mod tests {
         assert_eq!(host["ReadonlyRootfs"], true);
         assert_eq!(host["CapDrop"], json!(["ALL"]));
         assert_eq!(host["SecurityOpt"], json!(["no-new-privileges:true"]));
+        assert_eq!(
+            host["LogConfig"],
+            json!({"Type":"json-file","Config":{"max-size":"10m","max-file":"3"}})
+        );
         assert_eq!(
             host["Mounts"],
             json!([{"Type":"bind","Source":"/inputs/fp-migrate-c","Target":"/run/fp/migration",

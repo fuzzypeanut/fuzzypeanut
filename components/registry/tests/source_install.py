@@ -208,6 +208,10 @@ def change(operation, item, **fields):
 def review(item):
     def ready():
         status, summary = call(change("review", item))
+        # The answer to the first request leaves before its queue row is on disk. While that commit takes longer than
+        # the Registry's 1.5-second lock limit, a repeated review answers 503: ask again.
+        if (status, summary) == (503, {"code": "CATALOG_UNAVAILABLE"}):
+            return None
         assert status in (200, 409), summary
         return (status, summary) if status == 409 or summary["state"] == "ready" else None
     return until(ready, f"review of {item.manifest['id']} {item.version}")
@@ -305,6 +309,14 @@ try:
     # Only the admitted administrative key, for this exact command and request kind.
     assert call(kind="source-admin")[0] == 403
     assert call(organization="org-admin") == (403, {"code": "ACCESS_DENIED"}), "admitted only in its organization"
+    # Every connection of the serving pool plans the reads a Shell waits for before a request needs one. The last of
+    # them stays visible as the connection's latest query.
+    def planned():
+        with connect(s.urls["runtime"]) as db:
+            return db.execute("""SELECT count(*) FROM pg_stat_activity WHERE usename=current_user AND state='idle'
+                AND query LIKE 'SELECT s.declarations FROM registry_browser_settings%'""").fetchone()[0] == 4
+    until(planned, "the plans of all four serving connections", timeout=60)
+    print("PASS the serving reads are planned on all four database connections before a request needs them")
     # The Available view lists only what the fetcher verified: nothing before the first refresh.
     view = listed()
     mine, plugins = ours(view)
@@ -877,7 +889,12 @@ try:
     vault3 = package("org.example.vault", "1.0.2", **third)
     vault_reader3 = package("org.example.vaultreader", "1.0.2", dependencies=needs_vault, secrets=["api-token"], **third)
     vault_early = package("org.example.vault", "0.9.0", **third)
-    write_index([vault, vault_reader, vault2, vault_reader2, vault_early, vault3, vault_reader3], serial=5)
+    unrelated = package("org.example.unrelated", "1.0.0", **third)
+    vault_report = package("org.example.vaultreport", "1.0.0", **third, dependencies=[
+        {"id": "org.example.vaultreader", "range": ">=1.0.0 <2.0.0", "optional": False}])
+    vault_next = package("org.example.vault", "2.0.0", **third)
+    write_index([vault, vault_reader, vault2, vault_reader2, vault_early, vault3, vault_reader3, unrelated, vault_report,
+                 vault_next], serial=5)
     change_trust(lambda trust: dict(trust, **{"org.example.install-key-3": s.trust_entry(third_key)}))
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
     assert refresh()
@@ -944,7 +961,8 @@ try:
         ("1.0.2", [{"kind": "secret", "name": "api-token", "binding": "operator"}]), reviewed
     # The new release's secret is approved by name, and only that. A refusal approves nothing.
     for wrong in ([], ["secret:other"], ["egress:api-token"], ["secret:api-token", "egress:other"]):
-        assert enable(reader_id, *wrong)[1] == (409, {"code": "INPUTS_UNAPPROVED"}), wrong
+        reply = enable(reader_id, *wrong)[1]
+        assert reply == (409, {"code": "INPUTS_UNAPPROVED"}), (wrong, reply)
     assert enable(reader_id, "api-token")[1] == (400, {"code": "INVALID_REQUEST"})
     assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id))
     request, reply = enable(reader_id, "secret:api-token")
@@ -966,6 +984,59 @@ try:
         {"candidate": vault_reader3.candidate, "requires": [vault_id], "missing": [vault_id]}
     s.catalog("replace-disabled", ORG, vault_id, vault_early.candidate, "amd64", error="INCOMPATIBLE_UPGRADE")
     s.catalog("replace-disabled", ORG, vault_id, vault2.candidate, "amd64", error="PUBLISHER_UNTRUSTED")
+    # The consumer stays enabled without serving. That stops neither an unrelated installation nor its provider.
+    def serving_now(name):
+        return bool(sql("SELECT 1 FROM registry_serving_activation WHERE organization=%s AND plugin=%s", (ORG, name)))
+
+    def check_group(*packages, error=None):
+        s.catalog("check-replacement-requirements", ORG, "amd64", sql(
+            "SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0], *packages, error=error)
+
+    def refused_install(item):
+        request = str(uuid.uuid4())
+        s.catalog("source-install", ORG, ACTOR, "fixture-install-admin", "default", request, SOURCE,
+                  item.manifest["id"], item.version, "amd64")
+        state = until(lambda: next((found for found in [s.catalog("source-install-status", ORG, request)]
+                                    if found["state"] in ("pending", "refused")), None), "the refused installation")
+        assert (state["state"], state.get("code")) == ("refused", "DEPENDENCY_MISSING"), state
+        assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s",
+                       (ORG, item.manifest["id"])) and not serving_now(item.manifest["id"])
+
+    assert sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id))
+    assert not serving_now(reader_id)
+    unrelated_id, report_id = unrelated.manifest["id"], vault_report.manifest["id"]
+    for item in (unrelated, vault_report, vault_next):
+        assert stage(item) == item.candidate
+    check_group(f"{unrelated_id}={unrelated.candidate}")
+    operator_install(unrelated)
+    assert serving_now(unrelated_id) and not serving_now(reader_id)
+    disable(unrelated_id)
+    request, reply = enable(unrelated_id)
+    assert reply == (200, {"requestId": request, "accepted": True}), reply
+    activate(request)
+    assert serving_now(unrelated_id) and not serving_now(reader_id)
+    # A package that requires the missing provider, itself or through the enabled consumer, is refused; so is the
+    # provider in a version that its enabled consumer does not accept.
+    refused_install(vault_report)
+    check_group(f"{report_id}={vault_report.candidate}", error="DEPENDENCY_MISSING")
+    check_group(f"{reader_id}={vault_reader3.candidate}", error="DEPENDENCY_MISSING")
+    check_group(f"{vault_id}={vault_next.candidate}", error="DEPENDENCY_MISSING")
+    check_group(f"{vault_id}={vault3.candidate}", f"{reader_id}={vault_reader3.candidate}",
+                f"{report_id}={vault_report.candidate}")
+    check_group(f"{reader_id}=", f"{vault_id}={vault_next.candidate}")
+    check_group(f"{vault_id}={vault_next.candidate}", f"{reader_id}={vault_reader3.candidate}", error="DEPENDENCY_MISSING")
+    check_group(f"{reader_id}={unrelated.candidate}", error="CANDIDATE_UNKNOWN")
+    s.catalog("check-replacement-requirements", ORG, "amd64", 0, error="STALE_GENERATION")
+    unchanged_generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    assert s.catalog("generation", ORG) == {"generation": unchanged_generation}, "a check changes nothing"
+    request, reply = enable(vault_id)
+    assert reply == (200, {"requestId": request, "accepted": True}), reply
+    activate(request)
+    assert serving_now(vault_id) and serving_now(reader_id), "the consumer serves again with its provider"
+    disable(vault_id)
+    print("PASS an enabled application whose provider is disabled stops no unrelated installation and does not serve; what "
+          "requires the provider, directly or through it, is refused, also by the check of a whole update; the provider is "
+          "enabled beside it and it serves again")
     disable(reader_id)
     assert enable(reader_id)[1] == (409, {"code": "DEPENDENCY_MISSING"})
     # Without a replacement, and after a later activation replaced the recorded one, enabling starts the last release.

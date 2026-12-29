@@ -851,12 +851,16 @@ source_applications() {
 }
 
 # Reconciles one installed workload. Right after a start the Registry can refuse a connection or answer 503 for a
-# moment; only that answer is tried again, so that start does not leave an application stopped.
+# moment, and a busy Docker Engine or Kubernetes API can take longer than the controller waits. Only these answers are
+# tried again, so that start and restore do not leave an application stopped.
 reconcile_connected() {
-    local request=$1 fence=$2 attempt answer
-    for attempt in 1 2 3 4 5; do
+    local request=$1 fence=$2 attempt answer limit=5
+    for (( attempt = 1; ; attempt++ )); do
         if answer=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 >/dev/null); then return 0; fi
-        [[ "$answer" == *HANDOFF_UNAVAILABLE* && $attempt != 5 ]] || break
+        # Kubernetes gives the Pods of a removed workload 30 seconds to end.
+        [[ "$answer" != *ADAPTER_WORKLOAD_DELETING* ]] || limit=15
+        [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED|WORKLOAD_DELETING) ]] &&
+            (( attempt < limit )) || break
         sleep 3
     done
     printf '%s\n' "$answer" >&2
@@ -923,6 +927,66 @@ ensure_applications() {
     fail "Installed but not running: $(application_names <<<"$missing"). See suite.sh status, then run the same command again."
 }
 
+# Sorts missing applications, as missing_applications lists them, into the names in stopped, waiting (for a secret or a
+# network profile), broken (their database could not be set up) and unfinished (their set-up goes on). waiting and
+# broken carry the Registry's code. start changes nothing for the last three; the controller works on their set-up by
+# itself. A revision without that record has none.
+sort_missing() {
+    local request fence plugin code codes
+    stopped='' waiting='' broken='' unfinished=''
+    [[ -n "$1" ]] || return 0
+    codes=$(query_registry "SELECT i.request_id||' '||coalesce(string_agg(DISTINCT p.code,'/'),'RUNNING') FROM registry_intent i
+        LEFT JOIN registry_provisioning p ON p.organization=i.organization AND p.request_id=i.request_id AND p.state='failed'
+        WHERE NOT registry_provisioning_complete(i.organization,i.request_id,i.snapshot) GROUP BY i.request_id" 2>/dev/null) || codes=''
+    while read -r request fence plugin; do
+        code=$(awk -v request="$request" '$1 == request {print $2}' <<<"$codes")
+        plugin=${plugin#org.fuzzypeanut.}
+        case $code in
+          '') stopped+=${stopped:+, }$plugin ;;
+          RUNNING) unfinished+=${unfinished:+, }$plugin ;;
+          *FAILED*) broken+="${broken:+, }$plugin ($code)" ;;
+          *) waiting+="${waiting:+, }$plugin ($code)" ;;
+        esac
+    done <<<"$1"
+}
+
+# Ends start, restore and rollback, whose own work is done by now: prints DONE and REST if every installed application
+# runs, is still being set up or waits for input. Otherwise the line names those that do not run, with the command
+# START, and the status is 75, which no failed step of a restore uses. A rollback that ran an earlier revision's start
+# thereby knows that it is back.
+finish() {
+    local missing errors reason='' start=${3:-bash tools/installer/suite.sh start} stopped waiting broken unfinished
+    errors=$(mktemp)
+    if ! missing=$(missing_applications 2>"$errors"); then
+        if grep -q USAGE "$errors"; then
+            # The Registry of an earlier revision has no such list.
+            rm -f "$errors"
+            printf '%s%s\n' "$1" "$2"
+            echo 'This revision cannot list its applications, so it is unknown whether all of them run. suite.sh status shows them.'
+            return 0
+        fi
+        cat "$errors" >&2
+        rm -f "$errors"
+        printf 'Error: %s, but the installed applications could not be listed. To check them: bash tools/installer/suite.sh health\n' "$1" >&2
+        return 75
+    fi
+    rm -f "$errors"
+    sort_missing "$missing"
+    [[ -z "$unfinished" ]] || echo "Still being set up, so not running yet: $unfinished." >&2
+    [[ -z "$waiting" ]] || echo "Waiting for input, so not running: $waiting. start does not change that; see INSTALL.md, Troubleshooting." >&2
+    [[ -z "$stopped" ]] || reason=" these applications are not running: $stopped. To start them: $start"
+    if [[ -n "$broken" ]]; then
+        [[ -z "$reason" ]] || reason+='. Also,'
+        reason+=" these applications could not be set up: $broken. start does not change that; see INSTALL.md, Troubleshooting"
+    fi
+    if [[ -z "$reason" ]]; then
+        printf '%s%s\n' "$1" "$2"
+        return 0
+    fi
+    printf 'Error: %s, but%s\n' "$1" "$reason" >&2
+    return 75
+}
+
 # Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
 # whose fence may still run, so that start and restore bring back the whole installation. On Kubernetes the
 # controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which the
@@ -940,7 +1004,7 @@ reconcile_applications() {
         if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $app $approved")
         else
-            printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
+            printf 'Warning: %s did not start. To start it: bash tools/installer/suite.sh start\n' "$app" >&2
         fi
     done
     while read -r request fence plugin <&3; do
@@ -948,7 +1012,7 @@ reconcile_applications() {
         if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $plugin")
         else
-            printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
+            printf 'Warning: %s did not start. To start it: bash tools/installer/suite.sh start\n' "$plugin" >&2
         fi
     done 3< <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
         jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
@@ -959,7 +1023,7 @@ reconcile_applications() {
         if ! observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" "${image[@]}"; then
             # During an update return to the backup instead of reporting success with an unavailable workload.
             (( $# == 0 )) || fail "$plugin did not become ready during update."
-            printf 'Warning: %s did not start. See suite.sh status.\n' "$plugin" >&2
+            printf 'Warning: %s did not become ready. To start it: bash tools/installer/suite.sh start\n' "$plugin" >&2
         fi
     done
 }
@@ -1305,7 +1369,6 @@ restore() {
     rm -f "$home/.restoring"
     start_platform
     reconcile_applications
-    echo 'Restore complete.'
 }
 
 # Signed release version this installer installs for APP (pinned by the verified suite.json of a release, or built by
@@ -1362,6 +1425,19 @@ stage_application() {
     [[ "$previous" != "$version" || "${staged[$app]}" == "$original" ]] ||
         fail "$app: the signed package changed without a new version."
 }
+# Says why check-replacement-selections refused: OUTPUT is what it printed, with the applications concerned.
+refuse_selections() {
+    printf '%s\n' "$1" >&2
+    case "$1" in
+      *PROVIDER_RESELECTION_REQUIRED*)
+        fail 'An application requires a capability whose selected provider changes release. Disable that application first. Then either return to the default provider under Capability providers and update, or update and select the new release. Enable the application afterwards. No applications have been retired.' ;;
+      *CONSUMER_INCOMPATIBLE*)
+        fail 'An application requires another version of a capability than its selected provider offers. Disable that application and update. Then select a provider with a suitable version under Capability providers, or return to the default provider, and enable the application. No applications have been retired.' ;;
+      *STALE_GENERATION*)
+        fail 'The installed applications or their approvals changed during the update. Run update again. No applications have been retired.' ;;
+      *) fail 'The selected capability providers could not be checked. No applications have been retired.' ;;
+    esac
+}
 # Inputs the operator approved for this update with --approve-input PLUGIN:KIND:NAME.
 approved_inputs=()
 parse_update() {
@@ -1393,8 +1469,9 @@ refuse_inputs() {
 replace_applications() {
     local plan=$1 plugin app previous original request fence generation attempt retirement outcome checked
     local errors input accepted unapproved=
+    local -a order=()
     local -A staged=() approved=() off=()
-    local -a retiring=() disabled=() held=() needed=()
+    local -a retiring=() disabled=() held=() selected=() needed=()
     generation=$(jq -er '.generation' <<<"$plan")
     while read -r plugin previous original <&3; do
         app=${plugin#org.fuzzypeanut.}
@@ -1445,12 +1522,30 @@ replace_applications() {
         [[ -n "${approved[$app]:-}" ]] || unapproved=1
     done
     [[ -z "$unapproved" ]] || refuse_inputs "${needed[@]}"
+    # All packages together, in the order of their installation: an application that this update does not change may lack
+    # its own requirement, or require an earlier version of another.
+    for app in "${apps[@]}"; do
+        plugin="org.fuzzypeanut.$app"
+        [[ -n "${approved[$app]:-}" ]] || continue
+        if [[ -n "${off[$plugin]:-}" ]]; then order+=("$plugin="); else order+=("$plugin=${staged[$app]}"); fi
+    done
+    (( ${#order[@]} == 0 )) ||
+        registry check-replacement-requirements "$FP_ORGANIZATION" "$(architecture)" "$generation" "${order[@]}" >/dev/null ||
+        fail 'An application of this release requires another one that does not run, or not in a suitable version. Enable that one, or disable the applications that require it, then run update again. No applications have been retired.'
     for app in "${retiring[@]}" "${disabled[@]}"; do
         operator_inputs "$app"
         prepare_image "$app"
     done
     (( ${#held[@]} == 0 )) ||
         say "This update switches off: ${held[*]}. Each requires an application that does not run"
+    # All packages together. An application that is switched off is listed without a package: it neither requires nor
+    # provides anything after the update.
+    for app in "${retiring[@]}"; do
+        plugin="org.fuzzypeanut.$app"
+        if [[ -z "${off[$plugin]:-}" ]]; then selected+=("$plugin=${staged[$app]}"); else selected+=("$plugin="); fi
+    done
+    checked=$(registry check-replacement-selections "$FP_ORGANIZATION" "$(architecture)" "$generation" "${selected[@]}" 2>&1) ||
+        refuse_selections "$checked"
     for app in "${retiring[@]}"; do
         plugin="org.fuzzypeanut.$app"
         request=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .requestId' <<<"$plan")
@@ -1684,11 +1779,13 @@ unapproved_notice() {
 # The backup also holds the publisher trust from before the update (PRD 0095 R-19). A key that the update only dropped
 # is trusted again, because the earlier release's applications need it. A key that was revoked for good stays revoked;
 # if it signed the earlier release, whose applications could then not run, a rollback on request is refused.
+# Applications that did not start afterwards set unstarted to finish's status.
 # --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
 # The same holds after an unfinished restore of another backup, whose database can lack the keys, the journal or both.
 rollback_update() {
     local carried='' unfinished='' record old new target tooling signer named trusted requested=1 revoked='{}' status=0 revocations=$home/revoked-publishers.json
     local -a action
+    local start='bash tools/installer/suite.sh start'
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
@@ -1763,8 +1860,9 @@ rollback_update() {
         # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
         [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/$installer/suite.sh" "${action[@]}" || status=$?
-        [[ $status == 0 ]] || fail "Returning to release $old failed; run rollback again."
+        [[ $status == 0 || $status == 75 ]] || fail "Returning to release $old failed; run rollback again."
         echo "Use the installer of $old from now on: bash $tooling/$installer/suite.sh"
+        start="bash $tooling/$installer/suite.sh start"
     else
         # The backup's images and data belong to revision $old, so its own Compose definitions and start-up steps
         # bring it back. This checkout first takes down what it is running now.
@@ -1783,7 +1881,8 @@ rollback_update() {
         env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" "${action[@]}" || status=$?
         git -C "$checkout" worktree remove --force "$tooling/checkout"
         rmdir "$tooling"
-        [[ $status == 0 ]] || fail "Returning to revision $old failed; run rollback again."
+        [[ $status == 0 || $status == 75 ]] || fail "Returning to revision $old failed; run rollback again."
+        start="git checkout $old && bash tools/installer/suite.sh start"
     fi
     # An earlier installer may not know the record, so it is applied, and thereby checked, here too.
     carry_revocations
@@ -1796,7 +1895,8 @@ rollback_update() {
             echo "Warning: release $new names this publisher key as compromised, but this installation still trusts it: $trusted. Revoke it in the Administrative Shell, under Publishers (docs/release-keys.md, Revoking the publisher key)." >&2
     fi
     rm -f "$home/update-in-progress" "$home/last-update" "$revocations" "$home/.restoring"
-    echo "Rolled back to $old."
+    unstarted=0
+    finish "Rolled back to $old" . "$start" || unstarted=$?
     # PRD 0095 R-13. The rollback of a failed update loses nothing, and says so itself.
     [[ "$requested" != 1 ]] || echo 'Changes made after that update are lost: this is the data from before it.'
 }
@@ -1922,7 +2022,7 @@ case "${1:-}" in
     refuse_unfinished_restore
     start_platform
     reconcile_applications
-    echo "Started. Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
+    finish Started ". Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
     ;;
   stop)
     stop_applications
@@ -1938,10 +2038,13 @@ case "${1:-}" in
     # The Shells answer without asking the services behind them.
     platform_ready 15
     echo 'Identity, Authorization and sign-in are ready.'
-    stopped=$(missing_applications) || fail 'The installed applications could not be listed.'
-    [[ -z "$stopped" ]] ||
-        fail "Installed but not running: $(application_names <<<"$stopped"). To start them: bash tools/installer/suite.sh start"
-    echo 'Every installed application is running.'
+    missing=$(missing_applications) || fail 'The installed applications could not be listed.'
+    sort_missing "$missing"
+    [[ -z "$unfinished" ]] || echo "Still being set up, so not running yet: $unfinished." >&2
+    [[ -z "$waiting$broken" ]] || echo "Not set up: $waiting${waiting:+${broken:+, }}$broken. start does not change that; see INSTALL.md, Troubleshooting." >&2
+    [[ -z "$stopped" ]] || fail "Installed but not running: $stopped. To start them: bash tools/installer/suite.sh start"
+    [[ -z "$broken" ]] || fail "Installed but not running: $broken."
+    if [[ -z "$waiting$unfinished" ]]; then echo 'Every installed application is running.'; else echo 'Every other installed application is running.'; fi
     certificates check 14 >/dev/null ||
         echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
     ;;
@@ -2072,9 +2175,16 @@ case "${1:-}" in
     parse_update "$@"
     if [[ "$fp_source" == release ]]; then release_update; else update; fi
     ;;
-  rollback) rollback_update "${2:-}" ;;
+  rollback)
+    rollback_update "${2:-}"
+    exit "$unstarted"
+    ;;
   backup) backup "${2:-}" ;;
-  restore) restore "${2:-}" "${3:-}" "${4:-}" ;;
+  restore)
+    restore "${2:-}" "${3:-}" "${4:-}"
+    # The rollback that runs this checks at its own end, and names the right installer.
+    [[ "${4:-}" == --rolling-back ]] || finish 'Restore complete' .
+    ;;
   renew-enrollment)
     [[ -f "$state/enrollment" ]] || fail 'There is no installation to renew enrollment for.'
     actor=$(cat "$state/administrator")

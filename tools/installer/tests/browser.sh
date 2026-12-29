@@ -15,6 +15,7 @@
 # Isolated signed suites can set browser_app_port and browser_admin_port when calling browser_run.
 # FP_TEST_BROWSER_CGROUP_PARENT, when set, places the browser and the host relay in that cgroup.
 : "${browser_image:?Set browser_image before sourcing browser.sh}"
+browser_errors=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/withhold-errors.mjs
 browser_gateway=$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
 [[ -n "$browser_gateway" ]] || { echo "Docker's default bridge network reports no gateway address." >&2; exit 1; }
 # argv: the address to listen on, the address to connect to, then the ports, each relayed to the same port. Prints
@@ -39,13 +40,14 @@ for (const port of ports.map(Number)) {
 browser_launch='relay=$1 gateway=$2 app_port=$3 admin_port=$4
 shift 4
 node -e "$relay" 127.0.0.1 "$gateway" "$app_port" "$admin_port" >/tmp/relay.log 2>&1 &
-for _ in $(seq 1 100); do grep -qx ready /tmp/relay.log && exec node "$@"; sleep 0.1; done
+for _ in $(seq 1 100); do grep -qx ready /tmp/relay.log && exec node --import /withhold-errors.mjs "$@"; sleep 0.1; done
 cat /tmp/relay.log >&2
 echo "The browser container relay did not start." >&2
 exit 1'
 
 # browser_run DOCKER_RUN_OPTIONS... -- SCRIPT ARGS...: run `node SCRIPT ARGS...` in the browser image, off the host
-# network, with fp-app.localhost and fp-admin.localhost reaching the Shells through the relays.
+# network, with fp-app.localhost and fp-admin.localhost reaching the Shells through the relays. withhold-errors.mjs, loaded
+# first, keeps secrets out of what SCRIPT prints.
 browser_run() {
     local options=() cgroup=() status=0 browser_relay
     local app_port=${browser_app_port:-8443} admin_port=${browser_admin_port:-8444}
@@ -68,6 +70,7 @@ browser_run() {
     # Fixed host entries for the test's own API requests, which resolve through /etc/hosts.
     docker run --rm --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp "${cgroup[@]}" \
         --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 "${options[@]}" \
+        -v "$browser_errors:/withhold-errors.mjs:ro" \
         --entrypoint sh "$browser_image" -c "$browser_launch" sh "$browser_relay_script" "$browser_gateway" "$app_port" "$admin_port" "$@" ||
         status=$?
     docker rm -f "$browser_relay" >/dev/null 2>&1 || true

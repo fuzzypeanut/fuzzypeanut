@@ -4,6 +4,7 @@
   import {administration, ApiError, type InstallablePackage, type PluginInstallationCatalog,
     type PluginReleaseOperation} from '../../sdk-typescript/src/index'
   import ProviderReview from './ProviderReview.svelte'
+  import Reselection from './Reselection.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
@@ -135,6 +136,7 @@
         </label>
       </fieldset>
     {/if}
+    <Reselection capabilities={pending.pkg.reselection} />
     <details>
       <summary>Technical information</summary>
       <p>Plugin <code>{pending.pkg.pluginId}</code></p>

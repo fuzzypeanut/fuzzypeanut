@@ -57,14 +57,9 @@ docker build -q -t fp-ci-browser:local -f "$platform/components/shell/tests/Dock
 
 step 'Installing the platform with its own installer (Compose)'
 started=$(date +%s)
-# CI logs are public, and the installer ends with the first administrator's one-time enrollment invitation. The log gets
-# the output without any line that is only such a 43-character token; the check fails if the invitation shows anyway.
-bash "$platform/tools/installer/suite.sh" install 2>&1 | tee "$work/install.out" |
-    sed -u -E '/^[[:space:]]*[A-Za-z0-9_-]{43}[[:space:]]*$/d' | tee "$work/install.log"
-shown=0
-grep -qF -f "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/install.log" || shown=$?
-[[ -s "$FP_HOME/runtime/credentials/enrollment-invitation" && $shown == 1 ]] ||
-    { echo 'FAIL the log shows the enrollment invitation, or that could not be checked' >&2; exit 1; }
+# shellcheck source=tools/installer/tests/withhold.sh
+source "$tools/../installer/tests/withhold.sh"
+run_withheld "$work/install.out" bash "$platform/tools/installer/suite.sh" install
 echo "PASS the platform installed in $(( $(date +%s) - started )) s"
 
 step 'Publishing the package as a local directory source'
@@ -82,11 +77,12 @@ docker run --rm --network none -v "$work/release/site:/site:ro" -v "$FP_HOME/run
 cp "$work/release/install.json" "$state/install.json"
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$state/enrollment-invitation"
 
-# The controller can attach a workload network during any browser request.
-# Use the pinned installer's isolated Chromium network for both phases.
+# The controller can attach a workload network during any browser request, so both phases use the installer tests' isolated
+# Chromium network. It comes from these tools: they keep secrets out of what the pinned platform's own test prints.
+# shellcheck disable=SC2034 # read by browser.sh
 browser_image=fp-ci-browser:local
-# shellcheck source=/dev/null
-source "$platform/tools/installer/tests/browser.sh"
+# shellcheck source=tools/installer/tests/browser.sh
+source "$tools/../installer/tests/browser.sh"
 browser() {
     browser_run \
         -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \

@@ -8,9 +8,9 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 extract() { sed -n "/^$1() {\$/,/^}\$/p" tools/installer/suite.sh; }
 # shellcheck disable=SC1090
-source <(for name in mark stage_application inputs_of refuse_inputs replace_applications; do extract "$name"; done
+source <(for name in mark stage_application inputs_of refuse_inputs refuse_selections replace_applications; do extract "$name"; done
     grep '^mark() ' tools/installer/suite.sh; grep '^apps=(' tools/installer/suite.sh)
-declare -F mark stage_application inputs_of refuse_inputs replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
+declare -F mark stage_application inputs_of refuse_inputs refuse_selections replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
 # shellcheck disable=SC2034
 FP_ORGANIZATION=org fp_target=compose source_name=official state=$work/state home=$work
 approved_inputs=()
@@ -33,10 +33,21 @@ registry() {
     shift 2
     app=${1#org.fuzzypeanut.}
     case "$command" in
+      check-replacement-requirements)
+        # Once, with every package that has an approval, before anything is retired.
+        [[ ! -s "$work/log" && "$1 $2" == 'amd64 1' ]] || { echo 'checked late or with other arguments' >&2; return 1; }
+        printf '%s\n' "${*:3}" >>"$work/requirements"
+        [[ -z "${unsuitable:-}" ]] || { echo DEPENDENCY_MISSING >&2; return 1; } ;;
       check-replacement)
         printf '%s\n' ${requires[$app]:-} | jq -Rnc --arg running "$(paste -sd' ' "$work/running")" '
             [inputs | select(. != "") | "org.fuzzypeanut." + .] as $requires |
             {requires: $requires, missing: ($requires - ($running | split(" ") | map("org.fuzzypeanut." + .)))}' ;;
+      check-replacement-selections)
+        # PRD 0054: once, with every package, after the announcement and before anything is retired.
+        ! grep -q '^revoke' "$work/log" || { echo 'checked after a retirement' >&2; return 1; }
+        [[ "$1 $2" == 'amd64 1' ]] || return 1
+        printf '%s\n' "${*:3}" >>"$work/checked"
+        [[ -z "${refusal:-}" ]] || { printf 'detail\n%s\n' "$refusal" >&2; return 1; } ;;
       revoke-approval) echo "revoke $app" >>"$work/log"; echo "{\"generation\":$(( $2 + 1 ))}" ;;
       uninstall-retain)
         [[ "${*: -1}" == --replacing ]] || return 1
@@ -49,9 +60,11 @@ registry() {
 # run RETIRE DISABLED ABSENT, each a list of applications, the first consumers first as the Registry orders them
 run() {
     local app plan
+    : >"$work/requirements"
     rm -rf "$state"; mkdir -p "$state/active"
     for app in "${apps[@]}"; do echo 1.0.0 >"$state/active/$app"; done
     : >"$work/log"
+    : >"$work/checked"
     [[ -f "$work/running" ]] || return 1
     plan=$(jq -nc --arg retire "$1" --arg disabled "$2" --arg absent "$3" '
         def ids: split(" ") | map(select(. != "") | "org.fuzzypeanut." + .);
@@ -79,6 +92,21 @@ expect 'an application whose required provider is disabled becomes disabled too,
     'announced calendar. Each requires an application that does not run;revoke calendar;revoke files;uninstall files;disabled contacts gets new-contacts;disabled calendar gets new-calendar;install files' 'contacts calendar '
 grep -q 'calendar is now disabled, because an application that it requires is' "$work/out"
 
+# Calendar has no new release: it stays enabled beside the disabled Contacts, and the others are updated.
+requires=()
+printf 'files\ncalendar\n' >"$work/running"
+run files contacts ''
+expect 'an application that this update does not change stays enabled while the one that it requires is disabled' \
+    'revoke files;uninstall files;disabled contacts gets new-contacts;install files' 'contacts '
+requires=([calendar]=contacts)
+run 'calendar files' contacts ''
+[[ "$(cat "$work/requirements")" == 'org.fuzzypeanut.files=new-files org.fuzzypeanut.calendar=' ]] ||
+    { echo "FAIL requirements check got: $(cat "$work/requirements")" >&2; exit 1; }
+if (unsuitable=1; run 'calendar files' contacts '') 2>"$work/err"; then echo 'FAIL an unsuitable package was installed' >&2; exit 1; fi
+[[ ! -s "$work/log" ]] && grep -qx DEPENDENCY_MISSING "$work/err" && grep -q 'No applications have been retired' "$work/err" ||
+    { cat "$work/log" "$work/err" >&2; exit 1; }
+echo 'PASS the packages are checked together in installation order; a missing requirement is refused before anything is retired'
+
 # The Office editors of the earlier release did not require Files; those of the new one do.
 requires=([documents]=files [spreadsheets]=files [presentations]=files)
 printf '%s\n' documents spreadsheets presentations contacts >"$work/running"
@@ -100,6 +128,26 @@ expect 'an update that only changes applications that do not run succeeds' \
     'disabled contacts gets new-contacts;disabled calendar gets new-calendar' 'contacts mail calendar '
 grep -q 'mail is not installed and was skipped' "$work/out"
 
+# PRD 0054: the packages are checked together against the selected capability providers.
+requires=([calendar]=contacts)
+printf 'files\ncalendar\n' >"$work/running"
+run 'calendar files' contacts ''
+[[ "$(cat "$work/checked")" == 'org.fuzzypeanut.calendar= org.fuzzypeanut.files=new-files' ]] ||
+    { echo "FAIL provider check got: $(cat "$work/checked")" >&2; exit 1; }
+echo 'PASS the provider check gets each package that will run and each application that is switched off'
+requires=()
+echo files >"$work/running"
+while IFS='|' read -r refusal text; do
+    if (run files '' '') 2>"$work/refused"; then echo "FAIL $refusal did not stop the update" >&2; exit 1; fi
+    [[ ! -s "$work/log" ]] && grep -qx detail "$work/refused" && grep -q "$text.*No applications have been retired" "$work/refused" ||
+        { echo "FAIL $refusal" >&2; cat "$work/log" "$work/refused" >&2; exit 1; }
+done <<'CASES'
+PROVIDER_RESELECTION_REQUIRED|whose selected provider changes release
+CONSUMER_INCOMPATIBLE|requires another version of a capability
+STALE_GENERATION|changed during the update
+CATALOG_UNAVAILABLE|could not be checked
+CASES
+echo 'PASS each refusal of the provider check stops the update before anything is retired, with its own reason'
 # --approve-input completes the approval of an application that runs. A disabled one has none.
 approved_inputs=(org.fuzzypeanut.contacts:egress:contacts-migration)
 echo files >"$work/running"

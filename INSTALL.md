@@ -244,6 +244,8 @@ Use the Administrative Shell:
 
 Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application. The application offers every current member of `members`, plus the `members` group itself, as recipients. Removing an account from `members` takes away its application access and its sharing-directory entry on its next request. The applications keep their own sharing records, but the account cannot open them without application access. Installations made before this change keep the earlier policy, which granted applications to the first administrator only.
 
+**Settings and diagnosis permissions.** The administrators of a new organization can change its settings and look at what applies to a member. An organization that already exists when you update keeps exactly the permissions it had, so administrators without these two do not receive them. [Settings permissions](components/authorization/README.md#settings-permissions) shows what to add to the organization's policy and how to install it.
+
 ## 8. Storage and Mail
 
 - **Databases.** One PostgreSQL instance on the persistent Compose volume, with a separate database and roles for each service and application.
@@ -297,6 +299,10 @@ bash tools/installer/suite.sh stop      # applications, then platform services; 
 bash tools/installer/suite.sh status    # platform services and each application workload
 bash tools/installer/suite.sh health    # both Shells over TLS, sign-in, every installed application, certificate expiry
 ```
+
+Docker keeps the last 30 MB of the log of each platform service and application: three files of 10 MB. An application container that was created before this limit existed keeps its old log settings until the application is installed or updated again. On a host that uses another log driver than `json-file`, set the `logging` of the platform services in a file named by `FP_COMPOSE_OVERRIDE`; application containers always use `json-file`. On Kubernetes, the kubelet rotates the logs.
+
+If you change the database password of a platform service by hand, restart that service. It reads its credential file only when it starts. Its open connections continue to work with the old password for up to 30 minutes, and new ones fail.
 
 Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` warns when any certificate expires within 14 days.
 
@@ -412,6 +418,10 @@ If the invitation expires, or the command is interrupted, run it again: it leave
 | `all predefined address pools have been fully subnetted` | Free unused Docker networks you own, or set `FP_COMPOSE_OVERRIDE` with explicit subnets and `FP_MAIL_SUBNET`/`FP_CALENDAR_SUBNET`. |
 | Build killed or very slow | Lower `FP_CARGO_JOBS`, then rerun `install`; it resumes. |
 | An application did not reconcile or become ready | The installer prints the workload image and logs. Run `status`, then rerun `install` or `start`. |
+| `start`, `restore` or `rollback` ends with `these applications are not running` (exit status 75) | The data is in place and the other applications run. Run the `start` command that the message names, and do not repeat the restore or rollback. After a rollback it is the earlier version's own installer. |
+| `Still being set up, so not running yet` | Nothing to do. The controller goes on with the set-up; `health` shows when it is done. |
+| `Waiting for input, so not running` | The plugin asks for something that `start` cannot supply, so the command succeeds without it. `INPUT_REQUIRED`: a secret is missing or can no longer be opened. Uninstall the plugin in the Administrative Shell, keep its data, and install it again with every requested secret. `EGRESS_BINDING_REQUIRED`: add an operator network profile with the name that the plugin requests. |
+| `these applications could not be set up` (exit status 75) | `DATABASE_PROVISIONING_FAILED` or `MIGRATION_FAILED`: the controller tries again by itself, and its log has the reason. Uninstall the plugin in the Administrative Shell if it keeps failing. |
 | Browser certificate warning | Confirm `development-ca.crt` is trusted in this browser profile and run `health` for expiry. |
 | Authenticator code rejected | Wait for the next code; each is accepted once across both Shells. Check the machine clock. |
 | Invitation rejected | It expires after one hour. Run `renew-enrollment`, or `recover-administrator` for a recovery invitation. |

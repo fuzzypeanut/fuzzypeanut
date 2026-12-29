@@ -25,11 +25,14 @@ with tempfile.TemporaryDirectory() as directory:
     (inputs / "spdx/MIT.json").write_text(json.dumps({"licenseText": "Standard text of MIT"}))
     (inputs / "package.json").write_text("{}")
     package = {"name": "a", "version": "1.0.0", "license": "MIT", "path": directory, "comments": [], "notice": "Attribution of a"}
-    for text, license in (("Text of a", "Text of a"), (None, "Standard text of MIT")):
-        (inputs / "npm-modules.json").write_text(json.dumps([{**package, "text": text}]))
+    for text, refused, license in (("Text of a", None, "Text of a"), (None, None, "Standard text of MIT"),
+                                   (None, "Copyright A, under MIT", "Standard text of MIT")):
+        (inputs / "npm-modules.json").write_text(json.dumps([{**package, "text": text, "refused": refused}]))
         errors = []
         _, texts = npm(inputs, {"accepted": accepted}, errors)
         assert not errors and f"{license}\n\nAttribution of a" in texts[0], texts
+        assert (refused or "ships no license file") in texts[0] or text, texts
+        assert not (refused and "ships no license file" in texts[0]), texts
 print("a package'"'"'s NOTICE accompanies its license and never replaces it: ok")'
 docker run --rm --network none -v "$PWD/tools/distribution/notices:/tools:ro" \
     node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 node --test /tools/notices.test.mjs

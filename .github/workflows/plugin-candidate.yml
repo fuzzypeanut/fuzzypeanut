@@ -17,7 +17,7 @@ permissions:
 
 env:
   # This tooling pin is independent of the plugin's own SDK and design-system compatibility pin.
-  TOOLS_COMMIT: bf39936c9e173fd8f2acb22d51953a861cb36718
+  TOOLS_COMMIT: a9b5337219ba0ec41bf6cbb3ca394b68470ae47d
 
 jobs:
   native:
@@ -124,7 +124,9 @@ jobs:
           repository: fuzzypeanut/fuzzypeanut
           ref: ${{ env.TOOLS_COMMIT }}
           path: platform
-          sparse-checkout: tools/distribution
+          sparse-checkout: |
+            tools/distribution
+            tools/installer/tests
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:

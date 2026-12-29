@@ -39,6 +39,10 @@ Catalog mutations take the publisher-authority lock before any organization lock
 
 ### Private controller transport
 
+The serving Registry keeps its four database connections open and runs the reads that a Shell waits for on each of them every 30 seconds, for an organization that does not exist. PostgreSQL then has their plans ready. Planning them takes about 0.3 seconds on each new connection, and more than the limit of a request on a small busy host. When PostgreSQL does not answer them within 15 seconds, the Registry closes that connection and opens another one.
+
+The Registry reads its database credential only when it starts. After a change of the password, restart it. A connection lives for up to 30 minutes, so without a restart the Registry fails only when it opens the next one.
+
 Run `fp-registry serve-handoff` with the service runtime PostgreSQL credential, its TLS certificate and key at `/run/fp/tls.crt` and `/run/fp/tls.key`, and a private listener. In the protected operator context run `catalog controller-key admit ISSUER ORG KEY_ID PUBLIC_PEM` after migrations. Withdraw the exact binding with `catalog controller-key withdraw ISSUER ORG KEY_ID`. The runtime role can read current admission and fence state. Operator deployment and revocation remain separate. [Handoff contract](../../contracts/registry/handoff-v1.md)
 
 `catalog approve-upgrade` and `catalog approve-rollback` accept the same
@@ -67,6 +71,17 @@ installer that installs the provider again in the same update passes
 `catalog replace-disabled ORG PLUGIN CANDIDATE ARCHITECTURE` makes a
 staged, trusted release that is not older the one that enabling the
 disabled PLUGIN starts. It approves nothing.
+
+An enabled plugin whose required provider is disabled or uninstalled stays
+enabled without serving, and serves again when the provider returns. It
+does not stop the installation of other plugins. A plugin that requires the
+missing one, directly or through another plugin, is refused with
+`DEPENDENCY_MISSING`. So is every installation while an enabled plugin's
+provider is present in a version outside its range.
+`catalog check-replacement-requirements ORG ARCHITECTURE EXPECTED_GENERATION
+PLUGIN=CANDIDATE...` applies the same rule to a whole update, in installation
+order, before the installer retires anything. `PLUGIN=` names one that the
+update switches off.
 
 #### Uninstall after moving between Compose and Kubernetes
 
@@ -134,4 +149,5 @@ An administrator the operator granted `platform.providers.manage` on the organiz
 
 - **Selection.** `registry_provider_selection` holds at most one provider release per organization and capability. Another release of that provider binds nothing until it is tested and selected. `registry_bound_offers` applies it to optional bindings, installation plans and capability-addressed calls alike. The [manifest contract](../../contracts/plugin-manifest.md#implementing-another-packages-capability) lists the conditions.
 - **Consumers.** A change writes no consumer approval, intent or activation. A plugin that requires the capability is pinned to its provider when it is installed, so the change is refused with `PROVIDER_IN_USE` while such a plugin is approved.
-- **Evidence.** Each test, selection and reset writes a `registry_provider_event` row and an Audit event (`fp.registry.provider.testpassed|testfailed|select|reset`) in the administrator's organization. A failed test is an event too.
+- **Evidence.** Each test, selection and reset writes a `registry_provider_event` row and an Audit event (`fp.registry.provider.testpassed|testfailed|select|reset`) in the administrator's organization. A failed test is an event too. The Audit target of a test or selection is `CAPABILITY:PLUGIN`, and of a reset `CAPABILITY`. Audit accepts 128 characters, so a longer pair is recorded as two events with one request ID, one for each name.
+- **Suite updates.** `catalog check-replacement-selections ORG ARCH GENERATION PLUGIN=DIGEST...` checks all staged packages of an update together. An empty `DIGEST` is a plugin that the update switches off. It fails with `PROVIDER_RESELECTION_REQUIRED` when an application would require a capability whose provider was selected in another release, and with `CONSUMER_INCOMPATIBLE` when the selected release offers a version outside the application's range. The installer runs it before it retires anything.

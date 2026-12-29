@@ -128,7 +128,7 @@ if [[ "$target" == compose ]]; then
     status=0
     FP_HOME=$work/refused FP_OIDC_ISSUER=$issuer/ bash "$suite" install >"$work/refused.out" 2>&1 || status=$?
     if [[ $status == 0 ]] || ! grep -q 'OIDC_ISSUER_MISMATCH' "$work/refused.out"; then
-        withhold <"$work/refused.out"
+        withhold "$work/refused.out"
         exit 1
     fi
     [[ ! -e "$work/refused" && -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]]

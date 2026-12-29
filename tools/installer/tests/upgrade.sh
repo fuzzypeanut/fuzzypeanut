@@ -148,6 +148,25 @@ new=$(git -C "$current" rev-parse --short=12 HEAD)
 [[ "$old" != "$new" ]] || { echo 'The base revision is this checkout; there is nothing to upgrade.' >&2; exit 2; }
 git worktree add --detach "$earlier" "$base" >/dev/null
 
+# PRD 0055 R-2: an update never approves a newly declared input by itself, and refuses an approval of anything else.
+# When this checkout's Contacts is the first to declare the inputs of direct imports, the updates below approve exactly
+# those two, as the operator does. Any other new input still stops them. Step 6 tests the refusal.
+contacts_inputs() { # CHECKOUT: the import inputs that the Contacts it installs declares, one on each line
+    local source
+    [[ -f "$1/tools/installer/components.sh" ]] || return 0 # earlier than direct imports
+    source=$(cd "$1" && source tools/installer/components.sh && component_source contacts) || return 1
+    [[ -f "$source/package.py" ]] || { echo "$source has no package.py." >&2; return 1; }
+    sed -n -e 's/.*"egressProfiles": \["contacts-migration"\].*/egress:contacts-migration/p' "$source/package.py"
+    sed -n -e 's/.*"secretRefs": \["contacts-migration-oauth"\].*/secret:contacts-migration-oauth/p' "$source/package.py"
+}
+contacts_inputs "$earlier" >"$work/inputs-earlier"
+contacts_inputs "$current" >"$work/inputs-current"
+approve=()
+while read -r input; do
+    grep -qxF "$input" "$work/inputs-earlier" || approve+=(--approve-input "org.fuzzypeanut.contacts:$input")
+done <"$work/inputs-current"
+printf 'New Contacts inputs approved for the update: %s\n' "${approve[*]:-none}" | tee -a "$results"
+
 started=$(date +%s)
 bash "$earlier/tools/installer/suite.sh" install >"$work/install.out"
 measure "install of $old: $(( $(date +%s) - started )) s"
@@ -162,7 +181,7 @@ if [[ ${FP_CI_RECLAIM_BUILD_CACHE:-} == 1 ]]; then docker builder prune -af >/de
 # platform migrations succeed and starting the new platform fails.
 log="$evidence/update-failed.out"
 started=$(date +%s)
-bash "$suite" update >"$log" 2>&1 &
+bash "$suite" update "${approve[@]}" >"$log" 2>&1 &
 updating=$!
 await 600 'the build started' grep -q 'Building images' "$log"
 seed "$earlier"
@@ -186,7 +205,7 @@ pass "an update that failed after its backup rolled back to $old automatically w
 # 2. Stop after the providers and required consumers have been retired in the controlled
 # Contacts and Files upgrade. An arbitrary earlier revision need not require any replacement.
 log="$evidence/update-interrupted.out"
-setsid bash "$suite" update >"$log" 2>&1 &
+setsid bash "$suite" update "${approve[@]}" >"$log" 2>&1 &
 updating=$!
 if [[ "$current" == "$target" ]]; then
     await 3600 'the retirement of both providers and their consumers' grep -q 'Retired the affected applications and retained their data' "$log"
@@ -245,7 +264,7 @@ if [[ "$current" == "$target" ]]; then
     consumer_digests=$(consumer_packages)
 fi
 started=$(date +%s)
-bash "$suite" update | tee "$evidence/update.out"
+bash "$suite" update "${approve[@]}" | tee "$evidence/update.out"
 measure "update $old -> $new: $(( $(date +%s) - started )) s"
 expect_tag "$new"
 grep -q "Updated to $new" "$evidence/update.out"
