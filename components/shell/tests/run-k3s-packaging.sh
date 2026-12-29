@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 docker network create "$node" >/dev/null
-docker run -d --privileged --name "$node" --network "$node" "$cluster" server \
+docker run -d --privileged --restart on-failure:3 --name "$node" --network "$node" "$cluster" server \
     --disable traefik --disable servicelb --disable metrics-server >/dev/null
 for _ in $(seq 1 60); do
     kube get node -o name 2>/dev/null | grep -q '^node/' && break
@@ -30,6 +30,8 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 kube -n kube-system rollout status deployment/coredns --timeout=120s
+docker update --restart=no "$node" >/dev/null # A crash after the start must fail the test.
+echo "K3s restarts during the start: $(docker inspect --format '{{.RestartCount}}' "$node")"
 kube create namespace fp-shell
 kube label namespace fp-shell pod-security.kubernetes.io/enforce=restricted
 docker save "$shell_image" "$python" | docker exec -i "$node" ctr -n k8s.io images import - >/dev/null
