@@ -22,7 +22,7 @@ FOUNDATION = json.loads((ROOT / "contracts/foundation/v1.schema.json").read_text
 # the application's discovered settings path and requires the active organization.
 CONTRACTS = {
     "authorization": {"spec": "contracts/authorization/v1.openapi.json", "sdks": ("rs", "py", "ts"),
-                      "base": "absolute", "operations": 4},
+                      "base": "absolute", "operations": 5},
     "office_resources": {"spec": "contracts/capabilities/office-resources.openapi.json", "sdks": ("rs", "py"),
                          "base": "servers", "operations": 11},
     "recipient_discovery": {"spec": "contracts/recipient-discovery/v1.openapi.json", "sdks": ("rs", "py"),
@@ -33,8 +33,10 @@ CONTRACTS = {
     "plugin_settings": {"spec": "contracts/settings/v1.openapi.json", "sdks": ("ts",),
                         "base": "settings", "operations": 9},
 }
-# TypeScript keeps only the established authorization client; Rust and Python cover both operations.
+# TypeScript keeps only the established authorization client; Rust and Python cover every operation.
 TS_AUTHORIZATION_OPERATIONS = ("checkAuthorization",)
+# Background access is asked for with an application's own key, which a browser never holds.
+TS_AUTHORIZATION_OMITTED = ("ApplicationAccessCheck", "ApplicationAccessDecision")
 PAGE_LIMIT = (1, 100)
 
 
@@ -422,6 +424,23 @@ impl Client {
         Ok(decision)
     }
 
+    /// Which members may use the calling application now. `ApplicationAccess` signs, keeps and retries for you.
+    pub async fn check_application_access(&self, check: &ApplicationAccessCheck, proof: &str)
+        -> Result<ApplicationAccessDecision, Error>
+    {
+        let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
+        let decision: ApplicationAccessDecision = self.request(Method::POST, PATH_APPLICATION_ACCESS, proof, Some(&payload), None).await?;
+        if !(1..=9_007_199_254_740_991).contains(&decision.policy_revision)
+            || !decision.allowed_member_ids.iter().all(|id| check.member_ids.iter().any(|asked| asked.eq_ignore_ascii_case(id)))
+        {
+            return Err(Error::InvalidDecision);
+        }
+        // The service answers in lowercase; the caller gets its own spelling back.
+        let allowed_member_ids = check.member_ids.iter()
+            .filter(|asked| decision.allowed_member_ids.iter().any(|id| asked.eq_ignore_ascii_case(id))).cloned().collect();
+        Ok(ApplicationAccessDecision { allowed_member_ids, ..decision })
+    }
+
     pub async fn check_current_group_membership(&self, check: &GroupMembershipCheck, proof: &str)
         -> Result<GroupMembershipDecision, Error>
     {
@@ -451,6 +470,22 @@ def check_settings_permission(send, check: SettingsPermissionCheck) -> Authoriza
 
 def check_diagnosis_group_access(send, check: DiagnosisGroupAccessCheck) -> AuthorizationDecision:
     return _decision(send(PATH_DIAGNOSIS_GROUPS, method="POST", body=check.to_wire()))
+
+
+def check_application_access(send, check: ApplicationAccessCheck) -> ApplicationAccessDecision:
+    result = send(PATH_APPLICATION_ACCESS, method="POST", body=check.to_wire())
+    if not isinstance(result, dict):
+        raise ValueError("Invalid authorization decision")
+    _revision(result)
+    try:
+        decision = ApplicationAccessDecision.from_wire(result)
+    except ValueError:
+        raise ValueError("Invalid authorization decision") from None
+    # The service answers in lowercase; the caller gets its own spelling back.
+    allowed = {item.lower() for item in decision.allowedMemberIds}
+    if not allowed <= {item.lower() for item in check.memberIds}:
+        raise ValueError("Invalid authorization decision")
+    return ApplicationAccessDecision([item for item in check.memberIds if item.lower() in allowed], decision.policyRevision)
 
 
 def _decision(result) -> AuthorizationDecision:
@@ -509,11 +544,13 @@ def authorization_paths(found, language):
         return (f'pub const PATH_CHECK: &str = {json.dumps(paths["checkAuthorization"])};\n'
                 f'pub const PATH_SETTINGS: &str = {json.dumps(paths["checkSettingsPermission"])};\n'
                 f'pub const PATH_DIAGNOSIS_GROUPS: &str = {json.dumps(paths["checkDiagnosisGroupAccess"])};\n'
+                f'pub const PATH_APPLICATION_ACCESS: &str = {json.dumps(paths["checkApplicationAccess"])};\n'
                 f'pub const PATH_GROUPS: &str = {json.dumps(paths["checkCurrentGroupMembership"])};')
     if language == "py":
         return (f'PATH_CHECK = {paths["checkAuthorization"]!r}\n'
                 f'PATH_SETTINGS = {paths["checkSettingsPermission"]!r}\n'
                 f'PATH_DIAGNOSIS_GROUPS = {paths["checkDiagnosisGroupAccess"]!r}\n'
+                f'PATH_APPLICATION_ACCESS = {paths["checkApplicationAccess"]!r}\n'
                 f'PATH_GROUPS = {paths["checkCurrentGroupMembership"]!r}')
     return (f'const PATH_CHECK = {json.dumps(paths["checkAuthorization"])}\n'
             f'const PATH_SETTINGS = {json.dumps(paths["checkSettingsPermission"])}\n'
@@ -752,6 +789,8 @@ def typescript_authorization():
     found = operations(spec)
     parts = []
     for name, schema in models.definitions.items():
+        if name in TS_AUTHORIZATION_OMITTED:
+            continue
         if name == "CapabilityStatus":
             values = schema["properties"]["availability"]["enum"]
             parts.append("export type CapabilityAvailability = " + " | ".join(map(json.dumps, values)))

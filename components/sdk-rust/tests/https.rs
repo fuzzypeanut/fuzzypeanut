@@ -5,6 +5,77 @@ use serde_json::Value;
 
 #[test]
 #[ignore = "requires the dedicated HTTPS contract fixture"]
+fn application_access_is_shared_bounded_and_never_guessed() {
+    use fuzzypeanut_sdk::application_access::{Access, ApplicationAccess, Route};
+    use std::time::Duration;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let ca = std::fs::read(std::env::var("FP_SDK_TEST_CA").unwrap()).unwrap();
+        let client = Client::new(&std::env::var("FP_SDK_TEST_ORIGIN").unwrap(), &ca).unwrap();
+        let access = ApplicationAccess::new("fp.workload.fixture", Route { action: "org.example.use".into(), route_id: "main".into(),
+            capability_version: "1.0.0".into() }, |_| vec![7; 64]);
+        let member = |n: usize| format!("00000000-0000-4000-8000-{n:012}");
+        let asked = async |organization: &str| client.request::<Value>(Method::GET, "/api/v1/fixture/questions", "fixture-proof", None, None)
+            .await.unwrap()[organization].as_u64().unwrap_or(0);
+        let everyone: Vec<String> = (1..=250).map(member).collect();
+        let ids: Vec<&str> = everyone.iter().map(String::as_str).collect();
+        for _ in 0..3 {
+            let answers = access.check(&client, "home", &ids).await;
+            assert_eq!(answers.len(), 250);
+            assert!(answers.iter().all(|(id, answer)| *answer == if id.ends_with('0') { Access::Denied } else { Access::Allowed }));
+        }
+        assert_eq!(asked("home").await, 3, "250 members are three questions, and their answers are shared");
+        assert_eq!(access.health().await.failures, 0);
+
+        for _ in 0..20 { assert_eq!(access.check(&client, "down", &ids[..1]).await[ids[0]], Access::Unknown); }
+        assert_eq!(asked("down").await, 1, "callers do not repeat a question that has just failed");
+        assert_eq!((access.health().await.failures, access.health().await.status), (1, Some(503)));
+        assert_eq!(access.check(&client, "home", &ids[..1]).await[ids[0]], Access::Allowed, "organizations are independent");
+        assert_eq!(access.check(&client, "foreign", &ids[..1]).await[ids[0]], Access::Unknown, "an answer about somebody else");
+
+        let started = std::time::Instant::now();
+        assert_eq!(access.check(&client, "failing", &ids[..1]).await[ids[0]], Access::Allowed);
+        while started.elapsed() < Duration::from_millis(3800) {
+            assert_eq!(access.check(&client, "failing", &ids[..1]).await[ids[0]], Access::Allowed, "after {:?}", started.elapsed());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(4100).saturating_sub(started.elapsed())).await;
+        assert_eq!(access.check(&client, "failing", &ids[..1]).await[ids[0]], Access::Unknown);
+        assert!((2..=6).contains(&asked("failing").await));
+
+        // Long work ends when the last "yes" does, not when the open question ends. Without a "yes" it ends at once.
+        let started = std::time::Instant::now();
+        access.lost(&client, "hang", ids[0]).await;
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(access.check(&client, "hang", &ids[..1]).await[ids[0]], Access::Allowed);
+        access.lost(&client, "hang", ids[0]).await;
+        let elapsed = started.elapsed();
+        assert!(elapsed > Duration::from_millis(3500) && elapsed < Duration::from_millis(4500), "{elapsed:?}");
+
+        // Health is readable while a question is open.
+        let mut open = std::pin::pin!(access.check(&client, "slow", &ids[..1]));
+        assert!(tokio::time::timeout(Duration::from_millis(500), &mut open).await.is_err(), "the question is still open");
+        assert!(tokio::time::timeout(Duration::from_millis(500), access.health()).await.is_ok(), "health waited for an open question");
+        assert_eq!(open.await[ids[0]], Access::Allowed);
+
+        // One capital letter or one ID that is none must not spoil the answer for the others.
+        let mixed = ["AD15E5CE-660E-46D2-904B-2CC520ACBDE3", "alice", ids[0]];
+        let answers = access.check(&client, "mixed", &mixed).await;
+        assert_eq!(mixed.map(|id| answers[id]), [Access::Allowed, Access::Unknown, Access::Allowed]);
+        let capitals = fuzzypeanut_sdk::ApplicationAccessCheck { organization_id: "plain".into(), action: "org.example.use".into(),
+            route_id: "main".into(), capability_version: "1.0.0".into(), member_ids: vec![mixed[0].into()] };
+        assert_eq!(client.check_application_access(&capitals, "fixture-proof").await.unwrap().allowed_member_ids, [mixed[0]]);
+
+        // The generated operation, with a proof that the caller made.
+        let check = fuzzypeanut_sdk::ApplicationAccessCheck { organization_id: "plain".into(), action: "org.example.use".into(),
+            route_id: "main".into(), capability_version: "1.0.0".into(), member_ids: everyone[..10].to_vec() };
+        let decision = client.check_application_access(&check, "fixture-proof").await.unwrap();
+        assert_eq!((decision.allowed_member_ids, decision.policy_revision), (everyone[..9].to_vec(), 3));
+    });
+}
+
+#[test]
+#[ignore = "requires the dedicated HTTPS contract fixture"]
 fn live_wire_conformance() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {

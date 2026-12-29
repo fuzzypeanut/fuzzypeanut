@@ -3,7 +3,8 @@
 //! The controller authenticates with its operator-pinned key under `authorization:workload-admission`, names the
 //! organization of the workload's fence in its proof, and binds the exact request body to the proof. The body names
 //! the plugin whose signed release the workload runs. Only `fp.workload.<64 hex>` issuers and
-//! `authorization:sharing-directory` are accepted; the database functions repeat both checks.
+//! `authorization:sharing-directory` are accepted; the database functions repeat both checks. The admitted key may then
+//! also ask which members may still use its own application (`authorization:application-access`, PRD 0098).
 use crate::{
     App, failure, identifier, response,
     trust::{ADMISSION_SCOPE, SHARING_SCOPE, key_material, workload_issuer},

@@ -100,6 +100,8 @@ All extracted application changes and application-specific regression tests land
 
 [0095](Todo/0095-stable-releases.md) Stable releases brings version 1.0 and the stable channel. The owner confirmed its decisions S-1 to S-9 on 2026-12-28. Before 1.0.0, sections A and B and the settings PRDs 0069 and 0071 of section C must be finished (S-7). Its first piece belongs before the first publication under 0040. The 1.0.0 release itself waits for the 0061 gates and the owner's production approval.
 
+[0098](Todo/0098-background-access.md) Background work follows a member's current access closes a security gap in Mail and Calendar. It must be finished before 1.0.0.
+
 ### E. Mail hosting (optional)
 
 [0058](Todo/0058-integrated-mail-hosting.md) Self-hosted mail is the charter. Inventory and planning may proceed; native hosting implementation starts after Mail's 0052 R-7 and applicable 0062–0067 prerequisites, exclusively in the Mail repository, and [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) must be complete, including its open owner questions, before 0073. The [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) are confirmed.

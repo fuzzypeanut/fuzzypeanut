@@ -66,6 +66,8 @@ pub struct Enrolled {
 
 pub const ADMISSION_SCOPE: &str = "authorization:workload-admission";
 pub const SHARING_SCOPE: &str = "authorization:sharing-directory";
+/// Asking which members may still use the calling application (PRD 0098). Every admission by the controller includes it.
+pub const APPLICATION_ACCESS_SCOPE: &str = "authorization:application-access";
 
 /// `fp.workload.<64 lowercase hex>`, the only principals whose keys the controller may admit.
 pub fn workload_issuer(issuer: &str) -> bool {
@@ -139,7 +141,7 @@ impl Trust {
         let mut signers = HashMap::new();
         for (issuer, entry) in entries {
             ensure!(identifier(&issuer) && !entry.scopes.is_empty()
-                    && entry.scopes.iter().all(|s| matches!(s.as_str(), "authorization:check" | "authorization:list-organizations" | SHARING_SCOPE | ADMISSION_SCOPE))
+                    && entry.scopes.iter().all(|s| matches!(s.as_str(), "authorization:check" | "authorization:list-organizations" | SHARING_SCOPE | APPLICATION_ACCESS_SCOPE | ADMISSION_SCOPE))
                     // Only a platform principal may admit workload keys, and it holds that scope alone.
                     && !(workload_issuer(&issuer) && entry.scopes.contains(ADMISSION_SCOPE))
                     && (entry.scopes.iter().all(|s| s != ADMISSION_SCOPE) || entry.scopes.len() == 1),

@@ -56,10 +56,27 @@ impl Broker {
         true
     }
 
-    async fn names(&self, ids: &[Uuid], query: Option<&str>, directory: &policy::SharingDirectory) -> Result<Vec<Recipient>> {
+    fn admissions(&self) -> Result<Vec<Admission>> {
+        let mut bytes = Vec::new();
+        fs::File::open(&self.admission)?.take(128 * 1024 + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= 128 * 1024, "sharing admission exceeds limit");
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    /// The plugin that an operator-pinned principal speaks for on this route: the owner in the entry that names it.
+    pub(crate) fn pinned_owner(&self, issuer: &str, organization: &str, route: &str, action: &str) -> Result<Option<String>> {
+        Ok(self.admissions()?.into_iter().find(|entry| entry.admits(issuer, None) && entry.route.id == route
+            && entry.route.organization_id == organization && entry.action == action).map(|entry| entry.route.owner))
+    }
+
+    /// Which of these accounts are enabled.
+    pub(crate) async fn enabled(&self, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
+        Ok(self.accounts(ids, None, false, false).await?.into_iter().map(|entry| entry.id).collect())
+    }
+
+    async fn accounts(&self, ids: &[Uuid], query: Option<&str>, email: bool, username: bool) -> Result<Vec<AccountName>> {
         if ids.is_empty() { return Ok(Vec::new()); }
-        let body = json!({"accountIds":ids,"query":query,
-            "email":directory.show_email,"username":directory.show_username});
+        let body = json!({"accountIds":ids,"query":query,"email":email,"username":username});
         let bytes = serde_json::to_vec(&body)?;
         let now = Utc::now().timestamp();
         let proof = encode(&Header::new(Algorithm::EdDSA), &json!({
@@ -74,7 +91,12 @@ impl Broker {
         let allowed: HashSet<_> = ids.iter().collect();
         ensure!(body.accounts.len() <= ids.len() && body.accounts.iter().all(|row| allowed.contains(&row.id)),
             "invalid Identity projection");
-        Ok(body.accounts.into_iter().map(|entry| Recipient {
+        Ok(body.accounts)
+    }
+
+    async fn names(&self, ids: &[Uuid], query: Option<&str>, directory: &policy::SharingDirectory) -> Result<Vec<Recipient>> {
+        let accounts = self.accounts(ids, query, directory.show_email, directory.show_username).await?;
+        Ok(accounts.into_iter().map(|entry| Recipient {
             kind: Kind::Account, id: entry.id.to_string(), display_name: entry.display_name,
             disambiguator: Some(if directory.show_username { entry.username } else { None }
                 .or(if directory.show_email { entry.email } else { None })
@@ -230,13 +252,7 @@ pub(super) async fn discover(State(app): State<Arc<App>>, headers: HeaderMap, by
         || delegated.resource_id != route.id || delegated.capability_version != route.capability_version
         || endorsement.delegation_id.as_deref() != Some(delegated.jti.as_str())
     { return denied(); }
-    let admissions = (|| -> Result<Vec<Admission>> {
-        let mut bytes = Vec::new();
-        fs::File::open(&broker.admission)?.take(128 * 1024 + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= 128 * 1024, "sharing admission exceeds limit");
-        Ok(serde_json::from_slice(&bytes)?)
-    })();
-    let Ok(admissions) = admissions else { return unavailable(); };
+    let Ok(admissions) = broker.admissions() else { return unavailable(); };
     let Some(admission) = admissions.iter().find(|item| item.admits(&endorsement.iss, enrolled.as_ref())
         && item.route == *route && item.action == check.action && item.resource_type == request.resource_type)
     else { return denied() };
