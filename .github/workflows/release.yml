@@ -345,8 +345,13 @@ jobs:
           fixtures=$RUNNER_TEMP/release-fixtures/www
           mkdir -p "$fixtures"
           for variant in update update-tampered update-other-installer; do cp -r "$RUNNER_TEMP/later/site" "$fixtures/$variant"; done
-          # The stable release promoted from this one (PRD 0095 R-11).
+          # The stable release promoted from this one (PRD 0095 R-11), the same after it was withdrawn, and the stable
+          # release after it, promoted from the later one (A-8, A-9).
+          bash tools/distribution/tests/next-stable.sh localhost:5001/fuzzypeanut "0.1.0-dev.$later" \
+            "$RUNNER_TEMP/official-later.json" "$RUNNER_TEMP/promotion" "$RUNNER_TEMP/next-stable"
           cp -r "$RUNNER_TEMP/promotion/release/site" "$fixtures/stable"
+          cp -r "$RUNNER_TEMP/next-stable/withdrawn/site" "$fixtures/stable-withdrawn"
+          cp -r "$RUNNER_TEMP/next-stable/next/site" "$fixtures/stable-next"
           sed -i '0,/"version"/s/"version"/"version" /' "$fixtures/update-tampered/suite.json"
           if cmp -s "$fixtures/update-tampered/suite.json" "$fixtures/update/suite.json"; then exit 1; fi
           jq --arg zero "sha256:$(printf '%064d' 0)" '.installer["fuzzypeanut-installer.tar.gz"] = $zero' \

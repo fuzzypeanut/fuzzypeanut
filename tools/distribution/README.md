@@ -95,7 +95,8 @@ throwaway local registries:
   frontends and installer files with the stable keys. `promote.py` changes only the version, key ID and signature of
   each package, and only the release description and version in the installer. `docs/releases/X.Y.Z.json` names the
   candidate and the outcome of every gate; `release-gates.py` refuses an incomplete one. `tests/promote.sh` runs it all
-  with test keys, and `.github/workflows/stable.yml` with the stable ones.
+  with test keys, and `.github/workflows/stable.yml` with the stable ones. `tests/next-stable.sh` then withdraws that
+  release and promotes the one after it, for the updates of `release-smoke.sh`.
 
 `release-keys.py` compares the release keys' public parts with `tools/installer/official-release.json`, which holds
 placeholders until the owner's keys exist; a publish refuses them. After a key change that file names the last release
@@ -103,7 +104,8 @@ made with the old keys (`previousSuite` and `previousIndex`, [docs/release-keys.
 `tests/promote.sh` rotate and revoke both stable keys after a stable release. The fifth column of `images.tsv` is each image's
 base version, released as `<base>-dev.N` with N the workflow's run number.
 
-After a stable release, raise the base versions above it before the next development release (PRD 0095 R-3). With
+After a stable release, raise the base versions above it before the next development release (PRD 0095 R-3), those of all
+seven applications, also of an unchanged one: its image index names the development version, so its package differs. With
 `FP_STABLE_SUITE`, `release.sh stage` refuses a release that is not newer. Raise the ranges in the packages too. The
 Registry matches a prerelease only if the range names the same `X.Y.Z`, so after stable `1.0.0`:
 
