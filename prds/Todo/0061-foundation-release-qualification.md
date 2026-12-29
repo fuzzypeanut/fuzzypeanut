@@ -45,14 +45,14 @@ Automated browser accessibility checks, live AMD64 Compose and Restricted K3s sl
 
 ### Acceptance by item (AMD64, 2026-12-28)
 
-Hosted jobs are those of the `Complete-suite installer`, `Small-host installer qualification` and `Release` workflows. All of them passed at `416319b`.
+Hosted jobs are those of the `Complete-suite installer`, `Small-host installer qualification` and `Release` workflows. All of them passed at `416319b`, before the restart of the K3s node was added; the `helm-replicas` job of pull request #284 proves that one.
 
 | Item | Evidence | Still open |
 | --- | --- | --- |
 | Accessibility | Shell: forced colors, reduced motion and five widths in `shell-browser` | Automated checks of the applications. Manual screen-reader review (owner). |
 | Native ARM64 | None claimed | All of it, after 1.0 |
 | Deployment resources | The suite installs, runs, backs up and restores with Docker capped at 4 GiB (`install-4gib`). [Six members in each of three editors](../../docs/verification-prd-0061-application.md#sustained-office-collaboration) and [three replicas](../../docs/verification-prd-0061-platform.md) are measured. | Office figures with the merged editors |
-| Failure and recovery | Loss of each service replica and of PostgreSQL (`helm-replicas`); Docker daemon restart (`clean-install`); backup, removal, restore and administrator recovery (`clean-install`, `helm`); update and rollback (`upgrade`, `release-install`) | Restart of the K3s node |
+| Failure and recovery | Loss of each service replica, of PostgreSQL and of the whole K3s node (`helm-replicas`; the host's file cache survives, so this does not prove safety against power loss); Docker daemon restart (`clean-install`); backup, removal, restore and administrator recovery (`clean-install`, `helm`); update and rollback (`upgrade`, `release-install`) | Power loss of the host |
 | Revocation downstream | Gateway routes, sessions, device credentials, open transfers and delegated proofs on every replica within five seconds (`helm-replicas`). An open Shell page loses a disabled application's actions within five seconds without a reload (`clean-install`, `helm`). The services keep no shared cache and no broker subscription, so there is none to revoke; adding one reopens this item. | None on AMD64 |
 | Workload credentials | The older fixtures projected these credentials themselves. The installer does not: the controller issues each workload's certificate and readiness key from the installation's workload CA, binds them to its execution, and replaces them on restart, update and rollback (PRD 0031 increment 3; `clean-install`, `helm`, `release-install`). | None on AMD64 |
 | Vulnerabilities | Every first-party image is scanned and refused with a high or critical finding (`Release`) | Disposition of infrastructure images; [VersityGW](../../docs/licenses/versitygw.md#decision-for-the-owner) (owner) |
@@ -64,8 +64,13 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Platform gates run on 2026-12-27 (AMD64):** recovery and revocation with three replicas, the OIDC browser cases on Restricted K3s, seven-application replacement parity on Restricted K3s, and the VersityGW and Presentations advisory reviews ([record](../../docs/verification-prd-0061-platform.md)). They are no longer open engineering work. VersityGW needs an [owner decision](../../docs/licenses/versitygw.md#decision-for-the-owner).
 - **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
 - **Blocked by the pre-1.0 pause:** every ARM64 gate.
-- **Engineering, still open:** sustained Office collaboration with the merged and pinned editors, and a restart of the K3s node.
+- **Engineering, still open:** sustained Office collaboration with the merged and pinned editors, and a power loss of the host.
 - **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors. Presenter and audience windows passed on Compose on 2026-12-28 with the Presentations fix, which is merged but not pinned ([record](../../docs/verification-prd-0061-application.md#presenter-and-audience-windows)). That gate of 0016 stays open until the test passes with the pinned version on Restricted K3s too.
+
+### Follow-ups after 1.0
+
+- **A lost runtime password without a backup (Compose).** There is no tested repair. A command should set a new password for a plugin and write it to the workloads of every organization that installed it, without running migrations. `provision` does not do this: it migrates first, and organizations with different versions would lock each other out ([current advice](../../components/deployment-controller/README.md)).
+- **Applications without a container health check.** The Contacts container has none, so on Compose `suite.sh health` counts it as running as soon as it has started, even if it exits a moment later.
 
 ## Gates moved here from closed PRDs (2026-12-13)
 
