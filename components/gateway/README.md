@@ -81,11 +81,15 @@ is enough for 4 MiB at 14 KB each second, and ends with `408` when the client
 sends nothing for 30 seconds. A body that is larger than 256 KiB or takes longer
 than 20 ms first needs a session with access to the route. It then leaves
 the shared request slots for one of 24 upload slots, at most 6 for each account
-and 16 for each organization; more get `503`. These uploads are held in memory,
-so do not lower the container's memory limit of 512 MiB. Settings writes and
-package admission on the administration origin follow the same rules, and so do
+and 16 for each organization; more get `503`. Settings writes and package
+admission on the administration origin follow the same rules, and so do
 CardDAV and CalDAV requests, with at most 256 KiB, once the device's password has
 been checked. Contacts takes 200 KB for one contact with its photo.
+
+These uploads are held in memory, so do not lower the container's memory limit of
+512 MiB. You can raise it. On Compose, set `mem_limit` of the services `app` and
+`admin` in a file that `FP_COMPOSE_OVERRIDE` names. In the Helm chart, set the value
+`gateway.memoryLimit`. `suite.sh` does not pass that value on yet.
 
 An application also refuses a proof that expired while the request waited there,
 and its answer does not tell the two apart. In a test of the seven applications
