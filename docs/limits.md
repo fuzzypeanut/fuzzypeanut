@@ -15,7 +15,7 @@ A limit refuses only what goes beyond it. Data that is already stored stays, and
 | Days in the trash of Files | 30 | Files settings. Members choose 1 to 365 days within your limits |
 | Versions kept of a file | 25 | Files settings. Members choose 1 to 100 within your limits |
 | Days that Mail keeps downloaded content | The member chooses | Mail settings: a maximum of 7 to 3,650 days for the server or the organization. The messages stay on the mail server |
-| Storage of one member in Documents, in Spreadsheets and in Presentations | 10 GiB in each | Server administrators, in the settings of each application: "Document space of each member", "Workbook space of each member", "Presentation space of each member" **(open)** |
+| Storage of one member in Documents, in Spreadsheets and in Presentations | 10 GiB in each | Server administrators, in the settings of each application: "Document space of each member", "Workbook space of each member", "Presentation space of each member" **(open for Spreadsheets and Presentations)** |
 | Length of the pause for a backup | 60 seconds | `FP_BACKUP_PAUSE_LIMIT` |
 
 All other limits on this page are fixed.
@@ -66,7 +66,9 @@ A lower storage limit deletes nothing. It stops new uploads until there is room.
 | One file to import | 100 contacts and 512 KB | "Choose a file under 512 KB with up to 100 contacts." |
 | Pictures of one contact | 4 | When two contacts are merged: "Keep at most four photographs across the two contacts before merging." |
 | Groups or labels of one contact | 20 of each | The change is refused |
-| Large answers to devices at once | A few for all members **(open)** | The device tries again later |
+| Different properties in one request of a device (CardDAV) | 64 | The device's request is refused |
+| Large answers to devices at once | 2 for all members, 1 for each | The device waits, and may have to try again later |
+| Requests of devices that wait for such an answer | 16 for all members, 4 for each | The device must try again later |
 
 ## Mail
 
@@ -89,9 +91,9 @@ Your mail provider has limits of its own.
 
 | Limit | Value | What a member sees |
 | --- | --- | --- |
-| All documents of one member | 10 GiB, without their history. Deleted ones count **(open)** | "The space for your documents is full, so no new one can be stored. Deleting documents does not free space. An administrator can raise the limit." |
-| Automatic history of all documents of one owner | 20 GiB together, see [below](#history-in-the-editors) **(open)** | Nothing: the oldest versions give way |
-| One document | 24 MiB, of it 15 MiB of pictures | "This document is too large or too complex." **(open)** |
+| All documents of one member | 10 GiB, without their history. Deleted ones count | "The space for your documents is full, so no new one can be stored. Deleting documents does not free space. An administrator can raise the limit." |
+| Automatic history of all documents of one owner | 20 GiB together, see [below](#history-in-the-editors) | Nothing: the oldest versions give way |
+| One document | 24 MiB, of it 15 MiB of pictures | "This document is too large or too complex." |
 | Comments in one document | 100 discussions | "This document has reached its comment limit." |
 | Sharing one document | 100 people and 32 groups | "This document has reached its sharing limit." |
 
@@ -104,6 +106,7 @@ Your mail provider has limits of its own.
 | One sheet | 1,048,576 rows and 16,384 columns | |
 | One worksheet in an Excel file to import | 250,000 rows **(open)** | "A worksheet has more than 250,000 rows or 16,384 columns. The file was not imported." |
 | One workbook | 24 MiB and 450,000 cells | "This workbook exceeds the current storage limit." |
+| Cells with formats or other details in one workbook | A limit on the memory that storing them takes: 450,000 cells with two format settings each fit, with three or more each they do not **(open)** | "This workbook has too many cells with formats or other details to be stored. Remove some, or divide it into several workbooks." An earlier workbook above the limit can be opened and exported, but an earlier version above it cannot be restored |
 | One change, for example a large paste | 2 MiB or 50,000 cells | "This edit is too large to save as one operation." |
 | Unfinished imports of one member | 2 | "Finish or cancel an existing workbook import." |
 | Comments | 40 discussions on one sheet, 16 replies in each | "This discussion has reached its current comment limit." |
@@ -121,7 +124,7 @@ Your mail provider has limits of its own.
 
 ## History in the editors
 
-The same rules hold in Documents, Spreadsheets and Presentations. **(open)** Every change is saved at once. The history keeps a version
+The same rules hold in Documents, Spreadsheets and Presentations **(open for Spreadsheets and Presentations)**. Every change is saved at once. The history keeps a version
 
 - every five minutes at most, every hour from 64 MiB of such versions, and every day from 256 MiB,
 - of another member's work, before somebody else replaces it,
@@ -137,9 +140,9 @@ A copy of a document, workbook or presentation that a member attaches to a messa
 
 ## Memory of the database
 
-One PostgreSQL serves the platform and all applications, with at most 2560 MiB **(open)**. This is a limit, not a reservation. Documents, Spreadsheets and Presentations each let it build one large content at a time **(open)**. Storing the largest workbook can take about 940 MiB there **(open)**. If PostgreSQL runs out of memory, all applications stop until it has recovered.
+One PostgreSQL serves the platform and all applications, with at most 2560 MiB **(open)**. This is a limit, not a reservation. Documents, Spreadsheets and Presentations each let it build one large content at a time **(open for Spreadsheets and Presentations)**. Storing the largest workbook can take about 1,170 MiB there **(open)**. If PostgreSQL runs out of memory, all applications stop until it has recovered.
 
-The limit is meant for one instance of each application, and the installer runs no more. A second instance of Spreadsheets alone could need almost 1 GiB more. See [Kubernetes and Helm](../INSTALL.md#14-kubernetes-and-helm).
+The limit is meant for one instance of each application, and the installer runs no more. A second instance of Spreadsheets alone could need about 1,170 MiB more. See [Kubernetes and Helm](../INSTALL.md#14-kubernetes-and-helm).
 
 ## Sign-in
 
