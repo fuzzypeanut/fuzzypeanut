@@ -1358,6 +1358,10 @@ claim_installation() {
     if [[ -n "$holder" && "$holder" != "$$" ]] && { tr '\0' ' ' <"/proc/$holder/cmdline"; } 2>/dev/null | grep 'suite\.sh' >/dev/null; then
         fail "Another command is working on this installation (process $holder). Nothing was changed. Try again when it has ended."
     fi
+    # The guard of a backup that was killed starts the controllers again. Only then can this command find and stop them.
+    exec 8>>"$home/.guard"
+    flock -n 8 || { say 'Waiting until everything runs again after a backup that was killed'; flock -w 60 8; } || true
+    exec 8>&-
     printf '%s\n' "$$" >"$home/.lock"
     exec 9>&-
     export FP_CLAIMED=$home
@@ -1369,11 +1373,14 @@ pause_limit=${FP_BACKUP_PAUSE_LIMIT:-60}
 paused_at=
 # guard_backup PID LIMIT lets everything continue when process PID is killed, and ends the pause after LIMIT seconds
 # (0: there is no pause), whatever the copy is waiting for, also when the terminal suspends the command (Ctrl-Z). It
-# takes the place of an earlier guard.
+# takes the place of an earlier guard. A command that comes after a killed backup waits for the lock on FP_HOME/.guard,
+# which is held until the guard ends.
 backup_guard=
 guard_backup() {
     local earlier=$backup_guard holder
     holder=$(cat "$home/.lock" 2>/dev/null) || true
+    exec 8>>"$home/.guard"
+    flock -s 8
     (
         trap - EXIT
         trap '' HUP INT TERM PIPE TSTP TTIN TTOU
@@ -1386,13 +1393,16 @@ guard_backup() {
         # Again and again: a pause that took this long can still take effect.
         while unpause_writers; sleep 1; kill -0 "$1"; do :; done
         unpause_writers
-        start_controllers
-        # Docker gives a container ten seconds to stop, so a stop that PID began can still take effect. The next command
-        # on this installation looks after the controllers itself.
-        sleep 12
-        [[ "$(cat "$home/.lock")" != "$holder" ]] || start_controllers
+        # Docker gives a container ten seconds to stop, so a stop that PID began can still take effect after the first
+        # start. A command that did not wait any longer looks after the controllers itself.
+        for second in 12 0; do
+            [[ "$(cat "$home/.lock")" == "$holder" ]] || break
+            start_controllers
+            sleep "$second"
+        done
     ) </dev/null >/dev/null 2>&1 &
     backup_guard=$!
+    exec 8>&-
     [[ -z "$earlier" ]] || { kill -KILL "$earlier"; wait "$earlier"; } 2>/dev/null || true
 }
 end_guard() {
@@ -1407,7 +1417,7 @@ end_guard() {
 abandon_backup() {
     local status=$? running=1
     trap - EXIT
-    trap '' HUP INT TERM PIPE
+    trap '' HUP INT TERM PIPE TSTP TTIN TTOU
     set +e
     end_guard
     unpause_writers || running=0
