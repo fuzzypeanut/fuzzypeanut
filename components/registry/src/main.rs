@@ -106,7 +106,7 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             println!("{}", catalog::run(rest).await?);
             Ok(())
         }
-        ["validate-local", path] => validate(&validator()?, path).map(|_| ()),
+        ["validate-local", path] => manifest::check_settings(&validate(&validator()?, path)?),
         ["resolve-dependencies", paths @ ..] if (1..=128).contains(&paths.len()) => {
             let validator = validator()?;
             let manifests = paths.iter().map(|path| validate(&validator, path)).collect::<Result<Vec<_>, _>>()?;

@@ -212,6 +212,9 @@ declaration = {"id": provider["id"] + ".one", "capability": provider["capabiliti
                "contractRange": ">=2.0.0 <3.0.0", "service": "api", "configurationSchema": route["contract"],
                "supportedFeatures": [], "unsupportedFeatures": [], "permissions": [], "scopes": ["organization"],
                "deploymentTargets": ["compose"], "migration": "configuration-only"}
+personal = json.loads(Path("/fixtures/settings-declarations.json").read_text().replace("org.fuzzypeanut.calendar", provider["id"]))
+personal = change(change(change(provider, ["category"], "infrastructure-provider"), ["providerDeclarations"],
+                         [{**declaration, "contractRange": ">=1.0.0 <2.0.0"}]), ["settings"], personal)
 # A code of None means: whatever the Registry says.
 manifests = [(name, value, None) for name, value in fixtures.items()] + [
     ("template", base, None),
@@ -231,6 +234,9 @@ manifests = [(name, value, None) for name, value in fixtures.items()] + [
     ("its own navigation parent", change(base, ["registrations", "navigation"], {"parent": base["id"], "version": "1.0.0"}), None),
     ("a provider range that misses", change(change(provider, ["category"], "infrastructure-provider"), ["providerDeclarations"], [declaration]),
      "CONTRACT_MISMATCH"),
+    ("the withdrawn configuration contract", change(base, ["registrations", "routes", 0, "contract", "path"],
+                                                    "/contracts/plugin-configuration/v1.openapi.yaml"), "CONFIGURATION_CONTRACT_WITHDRAWN"),
+    ("a personal setting of a provider", personal, "PROVIDER_PERSONAL_SETTING"),
     ("a provider declaration in another category", change(provider, ["providerDeclarations"], [declaration]), "INVALID_MANIFEST"),
 ]
 raw = [(label, json.dumps(value).encode(), code) for label, value, code in manifests] + [

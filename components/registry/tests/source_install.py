@@ -1146,7 +1146,7 @@ try:
         assert ours_[0]["entryDigest"] and "hasSettings" not in ours_[0] and "configuration" not in ours_[0], view
         assert all(provider["pluginId"] != "org.example.legacy" for provider in view["providers"]), view
         assert [route_status("org.example.legacy", route) for route in ("/summary", "/settings")] == [200, 200]
-        # What a Registry from before the migration reads, so that the platform can be rolled back.
+        # The migration keeps this view. A rollback does not read it: it restores the backup from before the update.
         assert sql("SELECT path,configuration FROM registry_browser_applications WHERE organization=%s "
                    "AND plugin='org.example.legacy' ORDER BY path", (ORG,)) == [
             ("/api/v1/plugins/org.example.legacy/settings", True), ("/api/v1/plugins/org.example.legacy/summary", False)]
