@@ -112,8 +112,9 @@ sources() { echo '{"state":"staged","candidate":"candidate"}'; }
 operator_inputs() { :; }
 prepare_image() { :; }
 registry() {
-    # No provider was selected here (disabled-update.sh tests the refusals), so the check of all packages passes.
-    if [[ $1 == check-replacement-selections ]]; then echo '{"generation":1}'; return; fi
+    # Every application runs and no provider was selected here (disabled-update.sh tests the refusals), so both checks of
+    # all packages together pass.
+    if [[ $1 == check-replacement-requirements || $1 == check-replacement-selections ]]; then echo '{"generation":1}'; return; fi
     if [[ $1 != check-replacement ]]; then echo "$1" >>"$calls"; return 1; fi
     local app=${3#org.fuzzypeanut.} input
     [[ "$(jq -r 'sort | join(" ")' <<<"$7")" != "${declares[$app]}" ]] || { echo '{"candidate":"candidate","requires":[],"missing":[]}'; return; }
