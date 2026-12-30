@@ -67,7 +67,7 @@ class Receiver:
             same = json.dumps(body, sort_keys=True)
         with self.lock:
             known = self.stored.get(key)
-            if self.fault == "two effects" and known:
+            if known and (self.fault == "two effects" or self.fault == "an effect elsewhere" and call.destination == "sales"):
                 self.caused.append((call.organization, call.destination))
             if known and self.fault != "stores twice" and (self.open or self.fault != "forgets when closed"):
                 if known[0] != same:
@@ -150,7 +150,7 @@ if __name__ == "__main__":
     faults = ["open to every member", "ignores after", "answers without a token", "ignores the direction", "tells the label", "forgets the caller",
               "forgets the organization", "contentDigest", "messageId", "routeId", "test", "compares everything", "stores twice", "new reference",
               "forgets when closed", "drops attachments", "answers a member", "takes a token for a member", "tells destinations apart",
-              "two effects", "believes the body", "wrong status", "needs headers", "forgets at a restart"]
+              "two effects", "an effect elsewhere", "believes the body", "wrong status", "needs headers", "forgets at a restart"]
     for fault in faults:
         finds(fault, Receiver(fault).check)
     print(f"PASS the kit finds {len(faults)} faults of a receiver")

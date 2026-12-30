@@ -119,6 +119,7 @@ def check_receiver(*, by_grant: Callable[[Call], Answer], by_member: Callable[[s
     true it has the valid delegation of a member who may use the offered route, otherwise it has no Authorization header.
     destination must be open for that member, other_destination too. other_organization has a destination with the same ID.
     effects(destination) counts what the deliveries of the organization to it have caused, for example messages in tickets.
+    It waits until the receiver has no open job, because the effect can come later than the answer.
     set_open closes the destination and opens it again. restart starts the application again and waits until it is ready.
     """
     report = _Report(contract)
@@ -176,10 +177,10 @@ def check_receiver(*, by_grant: Callable[[Call], Answer], by_member: Callable[[s
     if other_destination is None:
         report.skipped.append("a repeat for another destination, and a destination that the body names")
     else:
-        accepted("a repeat with a grant for another destination", first, "already-accepted", destination=other_destination)
         elsewhere = count(other_destination)
+        accepted("a repeat with a grant for another destination", first, "already-accepted", destination=other_destination)
         accepted("a delivery whose body names another destination", message(destinationId=other_destination))
-        report.expect("the body decides nothing about the destination", count(other_destination), elsewhere)
+        report.expect("neither of them has an effect in the other destination", count(other_destination), elsewhere)
     for name, value in [("contentDigest", "0" * 64), ("messageId", "another"), ("routeId", str(uuid4())), ("test", True)]:
         report.json(f"a repeat with another {name}", deliver({**first, name: value}), 409, code="DELIVERY_CONFLICT")
     accepted("the same delivery after the conflicts", first, "already-accepted")
