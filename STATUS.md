@@ -4,6 +4,8 @@ PRD 0043 is done: Documents, Spreadsheets and Presentations require Files, and t
 
 Contacts PRD 0055 platform part: the installer can approve and open Contacts' direct imports (`contacts-migration`, `contacts-migration-access`), and `update` asks the operator to approve newly declared inputs ([provisional decision](docs/decisions.md#approval-of-newly-declared-inputs-on-update-provisional-2026-12-27)). No published Contacts release declares the inputs yet. `bash tools/installer/tests/contacts-migration.sh` and `bash tools/distribution/qualify-ci.sh unit registry` passed on AMD64. Qualification on complete Compose and Helm installations is open.
 
+[PRD 0102](prds/Todo/0102-plugin-permissions.md#progress) permissions from the installed plugins: PP-04 is on `main` for 1.0.0. PP-01 to PP-03 are implemented on the branch `feature/0102-plugin-permissions` and not qualified on Compose or Kubernetes. They merge after 1.0.0. The owner may still replace the provisional answers.
+
 PRD 0066 S-9 [member access history](contracts/settings/README.md#settings-diagnosis-history-0066-s-9) passed local Audit, SDK, signed Chromium and Compose and Helm settings policy checks. It is a proposed owner decision pending confirmation before release.
 
 PRD 0066 [integrated platform settings](contracts/settings/README.md#integrated-platform-checks) passed local AMD64 SDK qualification and signed Chromium checks for managed and personal settings. Hosted CI passed. All seven applications have adopted it, and the Registry refuses a new package without a declaration ([PRD 0066](prds/Done/0066-settings-levels.md#progress-by-requirement)).

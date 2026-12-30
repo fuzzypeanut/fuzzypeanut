@@ -1,14 +1,30 @@
 # PRD 0102 — Permissions come from the installed plugins
 
-Status: **Proposed; not started.** A [small part](#before-100) is proposed before 1.0.0, the rest after it. It does not wait for [0100](0100-application-services.md). See the [questions](#questions-for-the-owner).
+Status: **In progress.** PP-04 is on `main` for 1.0.0. PP-01, PP-02 and PP-03 are on the branch `feature/0102-plugin-permissions` and wait for the release of 1.0.0. PP-05 is a [plan](#plan-for-the-first-split) for later. See [progress](#progress).
 
 **Direction from the owner, 2026-12-29:**
 
 > plugins should also `PROVIDE` permissions, you shouldn't have "Can Send Mail" as a perm unless you've the mail plugin installed
 
+## Progress
+
+| ID | State | Evidence |
+| --- | --- | --- |
+| PP-01 | Implemented, not qualified | Unit tests of the Registry, Gateway and Authorization. The browser tests with two organizations are open. |
+| PP-02 | Implemented, not qualified | `components/authorization/tests/permission_lifecycle.py`. Compose and Kubernetes are open. |
+| PP-03 | Implemented, not qualified | The same test, and `components/registry/tests/source_install.py` for the events. Compose and Kubernetes, with Authorization stopped, are open. The row about grants between applications waits for the contracts of [0100](0100-application-services.md). |
+| PP-04 | On `main` | Acceptance on a fresh suite is open. |
+| PP-05 | Plan only | [First split](#plan-for-the-first-split) |
+
+Known limits:
+
+- An uninstallation that an operator made with the command line before this change is not reported afterwards, because the Registry cannot tell it from a step of an interrupted update. The old access works again when that plugin is installed again.
+- When the installer updates an application whose new release splits or renames a permission, nobody gets the new permissions by themselves: only the reviews in the Shell offer them. This must be solved before the first split.
+- If what a rollback returns would exceed the limits of the policy, nothing returns and no page says so.
+
 ## What exists
 
-The base is right. A signed manifest defines a permission below the plugin's own ID with a description, and the installation review shows it. The policy admits only permissions below that ID (`0015_application_actions.sql`). The rest does not follow. Read in the code on 2026-12-29, not tested.
+The base is right. A signed manifest defines a permission below the plugin's own ID with a description, and the installation review shows it. The policy admits only permissions below that ID (`0015_application_actions.sql`). The rest does not follow. Read in the code on 2026-12-29, before this PRD was implemented, not tested.
 
 | Point | Today |
 | --- | --- |
@@ -65,6 +81,23 @@ Most applications have one permission for everything. A split needs a route of i
 
 "Read" without "send" is the only split with a clear use so far. "Share" should be decided once for all applications.
 
+#### Plan for the first split
+
+Mail, into two permissions. It is not implemented here and needs its own PRD in the Mail repository.
+
+| New permission | Name | Opens |
+| --- | --- | --- |
+| `org.fuzzypeanut.mail.read` | Read and organize mail | Reading, searching, folders, labels, drafts and rules |
+| `org.fuzzypeanut.mail.send` | Send mail | Sending now, sending later, and sending for other applications |
+
+Today both are `org.fuzzypeanut.mail.mailbox` on the one route `mailbox`.
+
+1. Mail gets a separate route for sending (today `/send`, `/submission/retry`, `/invitation/respond` and the messages of `/scheduling`), and checks the permission in its service. Background sending asks for the permission directly before each transmission.
+2. Without "Send mail", Mail hides its send controls and says why. A draft stays possible.
+3. Both permissions name the present one in `replaces`, so the review proposes both for everyone who has Mail today.
+4. The installer must carry the replacement over in an update (see the known limits above). Otherwise an update takes Mail away from everybody.
+5. Order: the platform with this PRD first, then a Mail release with `sdks` raised to it.
+
 ## Before 1.0.0
 
 | | Repair | Contract | Size |
@@ -89,5 +122,7 @@ The rest follows after 1.0.0: PP-02 is medium, PP-03 is large (policy migration,
 
 | No. | Question | Recommended answer |
 | --- | --- | --- |
-| 1 | What happens to grants when a plugin is uninstalled and later installed again? | Set aside, and restored only after one confirmation. Purge deletes them. |
-| 2 | Which part before 1.0.0? | Repair 1. Repair 2 only if it does not delay the release. |
+| 1 | What happens to grants when a plugin is uninstalled and later installed again? | Set aside, and restored only after one confirmation. Purge deletes them. **Provisional answer, 2026-12-30: as recommended.** |
+| 2 | Which part before 1.0.0? | Repair 1. Repair 2 only if it does not delay the release. **Provisional answer, 2026-12-30: repair 1 only.** |
+
+The owner has not confirmed the provisional answers yet.

@@ -67,6 +67,33 @@ ADR 012 requires a declared architecture set for each executable workload and me
 
 An application or an infrastructure provider exposes its settings through [settings v1](settings/README.md): a `settings` declaration and a route of its own that answers the settings v1 operations. Application configuration v1 is removed. The Registry refuses a new package with a route on its contract path `/contracts/plugin-configuration/v1.openapi.yaml` with `CONFIGURATION_CONTRACT_WITHDRAWN`, whether the package comes from an upload, the command line or a source. A package admitted earlier keeps running, and one that is stored can still be installed, enabled, upgraded and rolled back. The same package, with the same digest, can also be admitted again, for example to reinstall it from its source. The Shell shows its other routes as before and leaves the configuration route out.
 
+## Permission names and replacements
+
+These two fields of `permissions.definitions[]` are optional and were [added later](#fields-added-later) ([PRD 0102](../prds/Todo/0102-plugin-permissions.md)):
+
+```json
+{
+  "id": "org.example.notes.write",
+  "name": "Write notes",
+  "description": "Create and change notes",
+  "replaces": ["org.example.notes.use"]
+}
+```
+
+- `name` has at most 60 characters. The administration shows it in lists, with the description below. Without a name it shows the description. The ID is under technical details.
+- `replaces` lists earlier permissions of the same plugin. Use it when a release splits or renames one. The review proposes to give the new permissions to exactly the people who have the earlier one, and the administrator decides. A new permission without `replaces` belongs to nobody until an administrator gives it.
+- A replaced permission lies below the plugin's own ID (`NAMESPACE_VIOLATION`), and the package does not define it any more (`DUPLICATE_ID`).
+- Each replaced permission counts once for each route that the new permission opens. A package can have at most 64 of these in total (`REPLACEMENT_LIMIT`).
+
+What happens to access that people already have:
+
+| Event | Access |
+| --- | --- |
+| The plugin is disabled | It stays without effect until the plugin is enabled. |
+| It is uninstalled and its data kept | It is set aside. When the plugin is installed again, the review asks once whether to restore it. |
+| Its data is purged | It is deleted. |
+| An upgrade does not define the permission any more | It is set aside and returns only with a rollback. |
+
 ## Signed settings declarations
 
 The top-level `settings` array contains public metadata only. Use `[]` for a plugin with no settings. The Registry refuses a new package that omits it with `SETTINGS_DECLARATION_REQUIRED` ([PRD 0066 S-2](../prds/Done/0066-settings-levels.md)). The same exception applies to a package admitted before that rule: it keeps its whole life cycle and can be reinstalled from its source with the same digest. Each declaration has a unique ID under the plugin namespace, a title, a description, a type and a nonempty set of levels drawn from `server`, `organization` and `personal`. The order in the manifest does not affect precedence.

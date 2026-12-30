@@ -222,6 +222,26 @@ returns the original revision and records nothing.
 ### Native catalog administration
 
 `POST /internal/v1/registry/catalog/administration` accepts the organization, canonical actor ID and an optional `disable` command with `plugin`, `generation` and UUID `requestId`. After checking the current organization grant, the administrative Gateway signs the exact body using `registry:catalog-admin`. The proof's `org` matches the requested organization, `request` is `catalog-admin`, and `fence` is the lowercase hexadecimal SHA-256 digest of the body. Registry requires a separately admitted catalog key for the organization. A read returns the generation and approved plugin digests. A disablement compares the catalog generation and returns the committed generation. Exact replay returns that original generation and does not append a duplicate journal entry.
+
+`POST /internal/v1/registry/catalog/permissions` uses the same envelope and key with `request` `permission-catalog`. The body has `organization` and `actor`. It returns `plugins`: the installed plugins of the organization, also disabled ones, each with `pluginId`, `name`, `version`, `state` (`active` or `disabled`) and `permissions` (`id`, `description`, optional `name`, and `routes`, the IDs of the routes that it opens). With `release`, a plugin ID, it returns instead what the signed package of the release that the organization confirmed last says: `defined`, the permission IDs, and `replacements`, each with `from`, `action` and `routeId`. The Gateway completes the commands `decideSetAside` and `replaceActions` with this answer and accepts none of it from a browser, because Authorization cannot tell which permission replaces which. Without such a release the answer is `404` with `NO_RELEASE`.
+
+## Permission events
+
+The Registry reports to Authorization what happens to the permissions of a plugin: `POST /internal/v1/authorization/permission-events` with `eventId`, `organizationId`, `pluginId`, `kind`, `installation`, `withdrawn` and `defined`. The proof has the scope `authorization:permission-lifecycle`, names the issuer as subject and binds the organization and the SHA-256 digest of the body in `command_digest`.
+
+| `kind` | When | Effect in Authorization |
+| --- | --- | --- |
+| `uninstalled` | An uninstallation is complete | The access to the `withdrawn` permissions is set aside until an administrator answers. Refusals stay in force. |
+| `purged` | The data owner's receipt is verified | The access, the refusals and what was set aside are deleted. Audit keeps its records. |
+| `released` | Another release is active and defines fewer permissions | The access to the `withdrawn` permissions is set aside for a rollback. |
+| `rolledBack` | An earlier release is active again, by the precedence of Semantic Versioning | As `released`. What was set aside for a rollback returns, as far as the release has it in `defined`. |
+
+- `installation` counts the installations of the plugin in the organization from 1. An upgrade, a rollback, disabling and a replacement by a platform update do not start a new one.
+- The event is recorded in the transaction of the change. It is sent until Authorization confirms it, in order for each plugin. The same `eventId` applies once.
+- Until Authorization has confirmed `uninstalled` or `purged`, the Registry refuses every new approval and installation of the plugin (`PERMISSIONS_PENDING`, or `OPERATION_CONFLICT` in the Shell). Its routes are closed anyway.
+- An uninstallation with `--replacing` is a step of a platform update and reports nothing. If the update never installs the plugin again, its access stays in the policy and has effect again at the next installation.
+- Configuration: `FP_AUTHORIZATION_ORIGIN`, `FP_AUTHORIZATION_CA_FILE`, `FP_AUTHORIZATION_ISSUER` and `FP_AUTHORIZATION_KEY_FILE`, all or none. Without them the events wait, and an uninstalled plugin cannot be installed again.
+
 ## Native installation queue
 
 The private endpoint `POST /internal/v1/registry/execution/native-queue/{target}/{phase}` uses the existing signed handoff envelope with request `native-install` and fence `queue`. A `reconcile` request requires an admitted controller key and scope `registry:list-native-installs:{target}`. An `activate` request requires the separate activator key and scope `registry:activate-execution:{target}`. The response binds the organization and adapter and returns request IDs and fences for that queue. Registry queues only installations recorded for the deployment-configured adapter. Activation sees current running observations and still requires the normal proof-based activation operation. Reconciliation can also find withdrawn work for exact cleanup. A `provision` request (1.12) uses the controller key and scope `registry:list-native-installs:{target}`. It returns the current fences whose snapshot includes `provisioning` and whose `done` step has not been recorded, each with `completed`, the steps already done. An `active` request (1.16) uses the same key and scope. It returns the eligible activations of the adapter whose fence is current, each with `pluginId` and `services`, the service names of its workloads, so that the controller can start a missing one again.
