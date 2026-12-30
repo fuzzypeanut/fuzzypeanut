@@ -135,7 +135,7 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 
 ### F. Later
 
-1. [0060](Todo/0060-ai-roadmap.md) AI roadmap. Its AI-08 scope includes the shared AI interaction that was P-11 of 0054.
+1. [0060](Todo/0060-ai-roadmap.md) AI roadmap. [0103](Todo/0103-ai-capability.md) carries it out, including AI-08, which holds the shared AI interaction that was P-11 of 0054.
 2. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration. It reuses [0054](Done/0054-capability-provider-administration.md).
 3. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
 4. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
@@ -144,6 +144,7 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 7. [0100](Todo/0100-application-services.md) Plugins provide to other plugins through one registry. Proposed, for after 1.0.0. Three small points in it concern 1.0.0. Needs 0098.
 8. [0099](Todo/0099-mail-plugin-routing.md) Mail as the application messaging gateway: an administrator routes an address to an installed application, and applications send through Mail. Proposed, for after 1.0.0. The first use of 0100, which it needs, with 0098. Its Engine B part is on hold.
 9. [0101](Todo/0101-insert-content.md) Insert content from another application, first Spreadsheets into Documents, Presentations and Mail. Proposed, for after 1.0.0. Its clipboard step needs nothing; the rest needs 0100.
+10. [0103](Todo/0103-ai-capability.md) AI as a capability that a plugin provides: a company model, and members' own models if the administrator approves. In progress on branches together with 0099 to 0102 (owner, 2026-12-30), merged after 1.0.0.
 
 ## Renumbering (2026-12-13)
 

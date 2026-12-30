@@ -223,6 +223,13 @@ mod tests {
         assert!(operations(b"openapi: 3.1.0").is_empty());
         let content = operations(include_bytes!("../../../contracts/services/fp.content.provider-1.0.0.openapi.json"));
         assert_eq!(content, [json!({"method":"POST","path":"/read","kind":"browser"})]);
+        // Generating text for a member is for the browser only. An application without a member gets jobs.
+        let mut text: Vec<_> = operations(include_bytes!("../../../contracts/services/fp.ai.text-generation-1.0.0.openapi.json"))
+            .iter().map(|item| format!("{} {} {}", item["kind"].as_str().unwrap(), item["method"].as_str().unwrap(), item["path"].as_str().unwrap())).collect();
+        text.sort_unstable();
+        assert_eq!(text, ["browser GET /connections", "browser GET /destinations", "browser GET /destinations/{destinationId}",
+            "browser POST /generations", "browser POST /generations/{requestId}/stop", "browser PUT /connections/{connectionId}/confirmation",
+            "call DELETE /jobs/{jobId}", "call GET /destination", "call GET /jobs/{jobId}", "call POST /jobs"]);
         // A mark that nobody knows takes the operations for browsers with it.
         assert!(operations(json!({"paths":{"/a":{"get":{}},"/b":{"get":{"x-fp-service-call":true}}}}).to_string().as_bytes()).is_empty());
         // The same request must not fit two kinds, whichever comes first and also if one of them is no usable template.

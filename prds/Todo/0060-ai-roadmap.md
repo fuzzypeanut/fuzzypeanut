@@ -1,5 +1,7 @@
 # AI implementation PRDs
 
+> **Since 2026-12-30 this plan is carried out as [PRD 0103](0103-ai-capability.md).** The owner wants it done together with the plugin PRDs 0099 to 0102. AI becomes a capability that a plugin provides through the registry of [0100](0100-application-services.md). 0103 says for each of AI-01 to AI-14 [whether it is part of it, comes later or is dropped](0103-ai-capability.md#what-happens-to-0060-ac-11). Where the two differ, 0103 applies. That is provisional until the owner answers its questions. The table below is kept for its numbers, which other documents use.
+
 These are dependency-ordered implementation scopes under ADR 011. Each owning PRD publishes schemas, limits, compatibility, test commands and artifact evidence before claiming support. Numeric acceptance references track the owner amendment §28.
 
 | PRD | Dependencies | Scope and measurable release acceptance |
@@ -23,6 +25,8 @@ Critical path is AI-01–04 with local inference. AI-06/07 can proceed from thei
 
 ## Contextual application scope
 
+Notes and Wiki, Chat, Projects and Tasks, Photos and Media, and Forms and PDF were removed from this list, because these applications do not exist.
+
 | App | Planned contributions |
 |---|---|
 | Documents | Rewrite, summarize, translate, adjust tone and length, proofread and explain selected content |
@@ -30,11 +34,6 @@ Critical path is AI-01–04 with local inference. AI-06/07 can proceed from thei
 | Mail | Draft replies, summarize threads, adjust tone, extract actions and translate |
 | Calendar | Propose events from natural language, produce agendas and meeting summaries, help schedule |
 | Files | Summarize/classify documents, suggest metadata and enable permission-aware semantic discovery |
-| Notes and Wiki | Summarize, organize, find related resources, draft content and extract tasks |
-| Chat | Summarize conversations, translate and draft responses |
-| Projects and Tasks | Break down work, draft acceptance criteria and status, analyze risks and dependencies |
 | Presentations | Generate outlines, proposed slide content and notes, revise selected content |
-| Photos and Media | Understand and caption images, classify media, enable semantic discovery and transcription |
-| Forms and PDF | Propose questionnaires, summarize responses, extract structured content and analyze documents |
 
 Common provider conformance covers invalid configuration and credentials, discovery, supported and unsupported operations, streaming, cancellation, timeouts, provider failures, isolation, rate limits, concurrency, budget accounting, output and tool validation, unauthorized operations and privacy/egress restrictions. Use isolated deterministic protocol fixtures and verify real providers before declaring compatibility.

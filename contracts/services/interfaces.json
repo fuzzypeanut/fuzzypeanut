@@ -21,6 +21,17 @@
           "returnOperations": false
         }
       ]
+    },
+    {
+      "id": "fp.ai.text-generation",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "contract": "fp.ai.text-generation-1.0.0.openapi.json",
+          "digest": "sha256:5133501b872e34c7a46f4e47775a7678a9819f801e7b3dd881b71f6e6759b901",
+          "returnOperations": false
+        }
+      ]
     }
   ]
 }

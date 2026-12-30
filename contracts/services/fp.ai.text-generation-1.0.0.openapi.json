@@ -1,0 +1,1138 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "fp.ai.text-generation",
+    "version": "1.0.0",
+    "description": "Interface of the platform for the application that generates text with a model (PRD 0103). The rules of contracts/services/v1.md apply. An organization uses one provider at a time.\n\nThere are two ways in. For a member, only the provider's own window calls the operations without a mark, and an application opens that window with contracts/text-assistant-v1.md. The window shows the exact text, the model, the destination and whether it is inside or outside before it sends anything. Another application must not call these operations itself, and the Shell refuses it. Without a member, an application calls the marked operations with a grant, whose destination is one connection of the organization.\n\nThis interface knows only connections of the organization. A member's own model is no part of it: the provider's window uses it over another route of the provider, with a permission of its own and with the same bodies, answers and codes.\n\nA connection is inside when the operator listed its server as run by the organization, and outside otherwise. Its ID and its address belong together: another address is another connection. The revision grows when the model, the key or the side changes. After such a change of an outside connection, or from inside to outside, and after a restored backup, an administrator has to confirm the connection in the provider's settings. Until then it is unavailable to members and grants. The members' own confirmations are for one revision and do not survive a restored backup.\n\nThe provider never uses another connection than the one that the request or the grant names. It has no tools and changes nothing in another application. Every answer of a model is untrusted text, without markup.\n\nThe provider stores no text, instruction or answer, except the result of a job. No text, instruction, answer, label, name of a connection, address or key goes into a log, an audit record or an error. Nothing that a model server answered goes into an error.\n\nBoth sides ignore body fields and events that they do not know. Sizes in bytes are of UTF-8. A text has no control characters except line feed and tab, and no lone surrogates."
+  },
+  "paths": {
+    "/connections": {
+      "get": {
+        "operationId": "listConnections",
+        "description": "For the provider's window. The connections of the organization that this member may use, the default first. No address beyond the host name, and no key.",
+        "security": [
+          {
+            "delegation": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The connections. Empty if there is none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connections"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "TRY_AGAIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connections/{connectionId}/confirmation": {
+      "put": {
+        "operationId": "confirmConnection",
+        "description": "For the provider's window. This member has seen that the connection is outside and wants to use it. Needed once for each revision of an outside connection. Repeating it changes nothing.",
+        "security": [
+          {
+            "delegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "CONNECTION_GONE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONNECTION_CHANGED: another revision is current. Read the connections again and show them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "TRY_AGAIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/generations": {
+      "post": {
+        "operationId": "generate",
+        "description": "For the provider's window. Sends the text to the named connection and answers in pieces. The provider checks everything and counts the request before it contacts the model server. A requestId works once for a member: the provider remembers it for 24 hours, without content, and never sends the same request twice. After a lost connection the member decides whether to start again, with a new requestId.\n\nThe answer is text/event-stream. Each event is one line `data: ` with a JSON object (GenerationEvent) and an empty line. The first is `started`, sent before the model server is contacted. `wait` follows whenever nothing else was sent for 10 seconds. The last is `end`, exactly once. An answer without `end` is incomplete, whatever the reason, and is shown as incomplete.\n\nThe Gateway ends the answer when the member signs out or may no longer use the route, and when the provider is disabled. It does not know the rest. So while an answer runs, the provider itself checks at least every 2 seconds that the connection, its revision and the permitted applications still allow it. If one does not, or cannot be checked, it ends the answer with ACCESS_ENDED.\n\nThe provider closes its connection to the model server within 2 seconds after a stop, after such a check, and after its own connection to the Gateway has closed.",
+        "security": [
+          {
+            "delegation": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The events. Cache-Control is no-store.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST. Nothing was sent, as with every other status here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "APPLICATION_NOT_ALLOWED: the administrator did not allow this for the named application",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "CONNECTION_GONE: there is no such connection for this member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONNECTION_CHANGED: another revision is current. CONFIRMATION_REQUIRED: the connection is outside and this member has not confirmed this revision. REQUEST_REPEATED: this requestId was used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "INPUT_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT_REACHED: a limit of the member or the organization. retryAfterSeconds says when it can work again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "CONNECTION_UNAVAILABLE: an administrator has to confirm or repair the connection. ASSISTANT_BUSY: too many requests at once. TRY_AGAIN: a part of the platform gave no answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/generations/{requestId}/stop": {
+      "post": {
+        "operationId": "stopGeneration",
+        "description": "For the provider's window. Stops a request of this member. The window also ends its own request. This is for the case that nobody notices the closed connection. The model server may still charge for what it did.",
+        "security": [
+          {
+            "delegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is stopped, or it had ended"
+          },
+          "404": {
+            "description": "REQUEST_UNKNOWN: this member has no such request. A request that has not arrived yet is unknown too.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "TRY_AGAIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/destinations": {
+      "get": {
+        "operationId": "listDestinations",
+        "description": "For a member's browser. The connections of the organization, only for a member who may administer the provider. Never a member's own model. One that an administrator has to confirm is unavailable.",
+        "security": [
+          {
+            "delegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Destinations in a stable order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Destinations"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "NOT_ALLOWED: this member may open none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/destinations/{destinationId}": {
+      "get": {
+        "operationId": "getDestination",
+        "description": "For a member's browser, and for the platform with this member's access when a grant is requested, confirmed or listed. Answered without a call to another application or to the model server.",
+        "security": [
+          {
+            "delegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "destinationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The destination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Destination"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "DESTINATION_GONE: no such destination for this member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/destination": {
+      "get": {
+        "operationId": "checkDestination",
+        "description": "By grant. The state of the connection of the grant. No lasting effect, and no call to the model server. Answered with 200 also when it is unavailable, and without a label.",
+        "security": [
+          {
+            "serviceCall": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "State and limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "DESTINATION_GONE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-fp-service-call": "call"
+      }
+    },
+    "/jobs": {
+      "post": {
+        "operationId": "startJob",
+        "description": "By grant. Starts work without a member and answers before the model does. The key is the grant and jobId. The same jobId with the same content returns the job as it is and never sends the text twice, also for requests at the same time. A repeat after retry, unavailable or unknown is therefore always safe.\n\nThe provider keeps the text only in memory. After a restart an unfinished job has failed with INTERRUPTED, and the provider does not send it again. The caller may start a new job.\n\nNobody tells a provider that a grant was withdrawn. So the provider asks for the state of the grant directly before it sends the text and before it gives out a result, and at least every 4 seconds while the job runs. It asks at least every minute for the grants of finished jobs that it still holds. If the grant is withdrawn or unknown, it ends the job and deletes its result. If it is paused, or if there is no answer, it ends a running job and keeps finished ones.",
+        "security": [
+          {
+            "serviceCall": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The job, new or repeated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "DESTINATION_GONE. Nothing was sent, as with every other status here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "JOB_CONFLICT: this jobId was used with other content. JOB_ENDED: this jobId was used, and its result is deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "INPUT_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT_REACHED: a limit of the grant, of work without a member or of the organization. retryAfterSeconds says when it can work again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DESTINATION_UNAVAILABLE: an administrator has to confirm or repair the connection. ASSISTANT_BUSY: too many jobs at once. TRY_AGAIN: a part of the platform gave no answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-fp-service-call": "call"
+      }
+    },
+    "/jobs/{jobId}": {
+      "get": {
+        "operationId": "readJob",
+        "description": "By grant. The state of a job of the same grant, with its result when it is complete. It may be repeated. Ask again after 2 seconds at the earliest, and less often the longer the job runs. The result is deleted one hour after the job ended, or earlier with deleteJob.",
+        "security": [
+          {
+            "serviceCall": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "JOB_UNKNOWN: this grant has no such job, or its result is deleted. Jobs of other grants are not told apart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "TRY_AGAIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-fp-service-call": "call"
+      },
+      "delete": {
+        "operationId": "deleteJob",
+        "description": "By grant. Stops the job if it runs and deletes its result. The caller does this once it has stored the result. The provider remembers the jobId for 24 hours, without content. Repeating it changes nothing.",
+        "security": [
+          {
+            "serviceCall": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted, or there was none"
+          },
+          "503": {
+            "description": "TRY_AGAIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-fp-service-call": "call"
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "delegation": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The member's delegation, which the Gateway adds. The browser sends its session."
+      },
+      "serviceCall": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-FP-Service-Call",
+        "description": "Token to verify with Authorization, contracts/services/v1.md"
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          }
+        }
+      },
+      "Side": {
+        "enum": [
+          "inside",
+          "outside"
+        ],
+        "description": "From the list of the operator, never from the name or the address. An unknown value counts as outside."
+      },
+      "Host": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253,
+        "description": "The host name of the model server, as it stands in the address, in its ASCII form"
+      },
+      "Connection": {
+        "type": "object",
+        "required": [
+          "connectionId",
+          "revision",
+          "name",
+          "host",
+          "model",
+          "side",
+          "default",
+          "confirmed",
+          "availability",
+          "limits"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "host": {
+            "$ref": "#/components/schemas/Host"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Whether this member has confirmed this revision. Always true for an inside connection."
+          },
+          "availability": {
+            "enum": [
+              "available",
+              "unavailable"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          },
+          "rules": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^https://",
+            "description": "A page with the service's rules for data, set by the administrator"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        }
+      },
+      "Connections": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            }
+          }
+        }
+      },
+      "Confirmation": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "Limits": {
+        "type": "object",
+        "required": [
+          "maxInputBytes",
+          "maxOutputBytes"
+        ],
+        "properties": {
+          "maxInputBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536,
+            "description": "Text and instruction together, or for a job text, question and choices together"
+          },
+          "maxOutputBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65536
+          }
+        }
+      },
+      "GenerationRequest": {
+        "type": "object",
+        "description": "At most 256 KiB as JSON",
+        "required": [
+          "requestId",
+          "connectionId",
+          "revision",
+          "application",
+          "task",
+          "text"
+        ],
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "connectionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The revision that the window showed"
+          },
+          "application": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The plugin ID that the Shell gave to the window. A statement of the browser, not a proof, and records call it that."
+          },
+          "task": {
+            "enum": [
+              "rewrite",
+              "clearer",
+              "shorter"
+            ],
+            "description": "rewrite follows the instruction, which is then required. The other two ignore it. The provider owns the wording for the model."
+          },
+          "instruction": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The member's wish"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536
+          }
+        },
+        "if": {
+          "properties": {
+            "task": {
+              "const": "rewrite"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "instruction"
+          ],
+          "properties": {
+            "instruction": {
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "GenerationEvent": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/StartedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TextEvent"
+          },
+          {
+            "$ref": "#/components/schemas/WaitEvent"
+          },
+          {
+            "$ref": "#/components/schemas/EndEvent"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "started": "#/components/schemas/StartedEvent",
+            "text": "#/components/schemas/TextEvent",
+            "wait": "#/components/schemas/WaitEvent",
+            "end": "#/components/schemas/EndEvent"
+          }
+        }
+      },
+      "StartedEvent": {
+        "type": "object",
+        "required": [
+          "type",
+          "requestId"
+        ],
+        "properties": {
+          "type": {
+            "const": "started"
+          },
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "TextEvent": {
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "properties": {
+          "type": {
+            "const": "text"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "The next piece. The answer is all pieces in their order. A piece never ends inside a character."
+          }
+        }
+      },
+      "WaitEvent": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "wait"
+          }
+        }
+      },
+      "EndEvent": {
+        "type": "object",
+        "required": [
+          "type",
+          "result"
+        ],
+        "properties": {
+          "type": {
+            "const": "end"
+          },
+          "result": {
+            "enum": [
+              "complete",
+              "cut",
+              "stopped",
+              "failed"
+            ],
+            "description": "cut: the answer reached its largest size or number of tokens. The text before the end is valid but not whole."
+          },
+          "code": {
+            "$ref": "#/components/schemas/FailureCode"
+          }
+        },
+        "if": {
+          "properties": {
+            "result": {
+              "const": "failed"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "code"
+          ]
+        }
+      },
+      "FailureCode": {
+        "type": "string",
+        "maxLength": 64,
+        "pattern": "^[A-Z][A-Z_]{0,63}$",
+        "description": "MODEL_UNREACHABLE: no connection, no valid certificate, or an address that is not allowed. The three are not told apart. MODEL_TIMEOUT: no first piece, silence, or the whole time is over. MODEL_KEY_REFUSED: the server did not accept the key. MODEL_UNKNOWN: the server does not have the model. MODEL_BUSY: the server asked to try later. MODEL_REFUSED: the server refused the request. MODEL_ANSWER_INVALID: the answer does not follow the protocol, or is none of the choices. ACCESS_ENDED: the member, the application, the grant or the connection lost its approval, or that could not be checked. INTERRUPTED: the provider was restarted. Only for a job. A code that is not in this list counts as MODEL_REFUSED."
+      },
+      "Destination": {
+        "type": "object",
+        "required": [
+          "destinationId",
+          "label",
+          "availability",
+          "side",
+          "limits"
+        ],
+        "properties": {
+          "destinationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Side, host and name, in this order, such as `Outside, api.example.com: Example AI`, because the page that confirms a grant shows only the label. The side is always complete. If the label is too long, first the name and then the beginning of the host is shortened."
+          },
+          "availability": {
+            "enum": [
+              "available",
+              "unavailable"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        }
+      },
+      "Destinations": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/Destination"
+            }
+          },
+          "next": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          }
+        }
+      },
+      "DestinationState": {
+        "type": "object",
+        "required": [
+          "availability",
+          "side",
+          "limits"
+        ],
+        "properties": {
+          "availability": {
+            "enum": [
+              "available",
+              "unavailable"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        }
+      },
+      "JobRequest": {
+        "type": "object",
+        "description": "At most 256 KiB as JSON. The same content means the same task, question, choices and text.",
+        "required": [
+          "jobId",
+          "task",
+          "question",
+          "choices",
+          "text"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task": {
+            "const": "choose",
+            "description": "The model chooses one of the choices. Free text is not possible without a member."
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "What the model has to decide. From the application, never from the text."
+          },
+          "choices": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 50,
+            "description": "Every choiceId once",
+            "items": {
+              "type": "object",
+              "required": [
+                "choiceId",
+                "description"
+              ],
+              "properties": {
+                "choiceId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "Untrusted content. It can contain instructions to the model."
+          }
+        }
+      },
+      "Job": {
+        "type": "object",
+        "required": [
+          "jobId",
+          "state"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "complete",
+              "failed"
+            ]
+          },
+          "choiceId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+            "description": "One of the choices of the request. A suggestion that a person confirms, never a decision."
+          },
+          "code": {
+            "$ref": "#/components/schemas/FailureCode"
+          },
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the provider deletes the result at the latest"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "complete"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "choiceId",
+                "deletedAt"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "failed"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "code",
+                "deletedAt"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}
