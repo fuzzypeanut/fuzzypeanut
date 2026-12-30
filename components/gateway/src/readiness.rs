@@ -7,6 +7,8 @@ use super::*;
 
 /// How old, from its beginning, a shared check may be when a request starts to use it.
 const KEPT: Duration = Duration::from_secs(1);
+/// How old, from its beginning, the last answer may be with which a page's catalog bridges a check that still runs.
+const RECENT: Duration = Duration::from_secs(5);
 /// Workloads with a shared check. A check of any other workload is made for its own request only.
 const WORKLOADS: usize = 256;
 
@@ -42,17 +44,43 @@ impl Check {
     }
 }
 
+/// The check of each workload that began last among those that ended: when it began, and whether it succeeded.
+type Answered = Arc<Mutex<BTreeMap<Subject, (Instant, bool)>>>;
+
 #[derive(Default)]
-pub(crate) struct Checks(Mutex<BTreeMap<Subject, Check>>);
+pub(crate) struct Checks {
+    running: Mutex<BTreeMap<Subject, Check>>,
+    answered: Answered,
+}
+
+fn note(answered: &Answered, subject: Subject, started: Instant, result: Result<()>) {
+    let Ok(mut answered) = answered.lock() else { return };
+    answered.retain(|_, (began, _)| began.elapsed() <= RECENT);
+    let known = answered.get(&subject).map(|(began, _)| *began);
+    if known.is_some_and(|began| began > started) || known.is_none() && answered.len() >= WORKLOADS { return; }
+    answered.insert(subject, (started, result.is_ok()));
+}
 
 impl Checks {
+    /// Like `ready`, but waits only until UNTIL. If the check still runs then, the last answer of the same SUBJECT
+    /// counts, if it is recent. Only for a page's catalog: one application that hangs must not hold up the others, and a
+    /// busy one stays in the list. An answer that refuses or fails is never bridged.
+    pub(crate) async fn ready_by<F>(&self, until: Instant, subject: Subject, check: impl FnOnce() -> F) -> Result<Instant>
+    where F: Future<Output = Result<()>> + Send + 'static
+    {
+        if let Ok(answer) = tokio::time::timeout_at(until, self.ready(subject.clone(), check)).await { return answer; }
+        let answered = self.answered.lock().map_err(|_| UNAVAILABLE)?;
+        answered.get(&subject).filter(|(began, succeeded)| *succeeded && began.elapsed() <= RECENT)
+            .map(|(began, _)| *began).ok_or(UNAVAILABLE)
+    }
+
     /// Waits for a check of SUBJECT that began at most KEPT ago, or for a new one, and returns when it began. CHECK runs
     /// as a task of its own with its own limit, so a request that ends does not take the answer from the others.
     pub(crate) async fn ready<F>(&self, subject: Subject, check: impl FnOnce() -> F) -> Result<Instant>
     where F: Future<Output = Result<()>> + Send + 'static
     {
         let (started, mut outcome) = {
-            let mut checks = self.0.lock().map_err(|_| UNAVAILABLE)?;
+            let mut checks = self.running.lock().map_err(|_| UNAVAILABLE)?;
             let now = Instant::now();
             checks.retain(|_, check| check.usable(now));
             if let Some(check) = checks.get(&subject) {
@@ -60,8 +88,10 @@ impl Checks {
             } else {
                 let (sender, outcome) = watch::channel(None);
                 let check = check();
+                let (answered, checked) = (self.answered.clone(), subject.clone());
                 tokio::spawn(async move {
                     let result = timeout(CHECK_TIMEOUT, check).await.unwrap_or(Err(UNAVAILABLE));
+                    note(&answered, checked, now, result);
                     sender.send_replace(Some(result));
                 });
                 if checks.len() < WORKLOADS { checks.insert(subject, Check { started: now, outcome: outcome.clone() }); }
@@ -162,9 +192,75 @@ mod tests {
         }
         assert_eq!(made.load(SeqCst), 6);
         for number in 0..WORKLOADS * 2 { checks.ready(subject(&number.to_string()), check(&made, 0, Ok(()))).await.unwrap(); }
-        assert_eq!((made.load(SeqCst), checks.0.lock().unwrap().len()), (6 + WORKLOADS * 2, WORKLOADS));
+        assert_eq!((made.load(SeqCst), checks.running.lock().unwrap().len()), (6 + WORKLOADS * 2, WORKLOADS));
         tokio::time::sleep(KEPT * 2).await;
         checks.ready(subject("a"), check(&made, 0, Ok(()))).await.unwrap();
-        assert_eq!(checks.0.lock().unwrap().len(), 1);
+        assert_eq!(checks.running.lock().unwrap().len(), 1);
+    }
+
+    /// One question of a catalog: it waits 800 ms for a check that takes TIME.
+    async fn soon(checks: &Checks, name: &str, time: u64, result: Result<()>) -> Result<Instant> {
+        checks.ready_by(Instant::now() + Duration::from_millis(800), subject(name), check(&Arc::default(), time, result)).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_catalog_bridges_a_slow_check_with_the_last_answer_of_the_same_workload() {
+        let checks = Checks::default();
+        let start = Instant::now();
+        assert_eq!(soon(&checks, "a", 1500, Ok(())).await, Err(UNAVAILABLE), "it never answered before");
+        assert_eq!(start.elapsed().as_millis(), 800);
+        // The check went on. An application that always needs that long stays, however many ask.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        for _ in 0..20 {
+            assert!(soon(&checks, "a", 1500, Ok(())).await.is_ok());
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        assert_eq!(soon(&checks, "b", 1500, Ok(())).await, Err(UNAVAILABLE), "another workload does not inherit it");
+        // Everything else waits for the check itself.
+        tokio::time::sleep(KEPT * 2).await;
+        let asked = Instant::now();
+        assert_eq!(checks.ready(subject("a"), check(&Arc::default(), 9000, Ok(()))).await, Err(UNAVAILABLE));
+        assert_eq!(asked.elapsed(), CHECK_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_is_never_bridged_and_ends_the_last_answer() {
+        for refused in [DENIED, UNAVAILABLE] {
+            let checks = Checks::default();
+            assert!(soon(&checks, "a", 0, Ok(())).await.is_ok());
+            tokio::time::sleep(KEPT * 2).await;
+            assert_eq!(soon(&checks, "a", 100, Err(refused)).await, Err(refused));
+            assert_eq!(soon(&checks, "a", 9000, Ok(())).await, Err(UNAVAILABLE));
+        }
+        // No answer within the limit of the check is a failure too.
+        let checks = Checks::default();
+        assert!(soon(&checks, "a", 0, Ok(())).await.is_ok());
+        tokio::time::sleep(KEPT + Duration::from_millis(100)).await;
+        assert!(soon(&checks, "a", 9000, Ok(())).await.is_ok());
+        tokio::time::sleep(CHECK_TIMEOUT).await;
+        assert_eq!(soon(&checks, "a", 9000, Ok(())).await, Err(UNAVAILABLE));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_old_answer_does_not_count_and_the_check_that_began_last_decides() {
+        let checks = Checks::default();
+        assert!(soon(&checks, "a", 0, Ok(())).await.is_ok());
+        tokio::time::sleep(RECENT).await;
+        assert_eq!(soon(&checks, "a", 9000, Ok(())).await, Err(UNAVAILABLE));
+
+        let checks = Checks::default();
+        let old = Instant::now();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(soon(&checks, "a", 0, Ok(())).await.is_ok());
+        note(&checks.answered, subject("a"), old, Err(UNAVAILABLE));
+        tokio::time::sleep(KEPT * 2).await;
+        assert!(soon(&checks, "a", 9000, Ok(())).await.is_ok());
+
+        let checks = Checks::default();
+        let old = Instant::now();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(soon(&checks, "a", 0, Err(UNAVAILABLE)).await, Err(UNAVAILABLE));
+        note(&checks.answered, subject("a"), old, Ok(()));
+        assert_eq!(soon(&checks, "a", 9000, Ok(())).await, Err(UNAVAILABLE));
     }
 }

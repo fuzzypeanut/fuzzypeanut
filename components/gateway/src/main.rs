@@ -616,11 +616,17 @@ impl Access {
     }
 
     /// The delegated proof, and when the readiness check that it rests on began.
-    async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> { self.delegated(binding, true).await }
+    async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> { self.delegated(binding, true, None).await }
+
+    /// Like `authorize`. With UNTIL, for a page's catalog, the workload's readiness is waited for only until then
+    /// ([`readiness::Checks::ready_by`]). Session, permission and route are asked anew in any case.
+    async fn authorize_by(&self, binding: &Value, until: Option<Instant>) -> Result<(String, Instant)> {
+        self.delegated(binding, true, until).await
+    }
 
     /// Without ON_BEHALF the application can answer this request and nothing more: Identity gives it no delegation for
-    /// another application in exchange.
-    async fn delegated(&self, binding: &Value, on_behalf: bool) -> Result<(String, Instant)> {
+    /// another application in exchange. UNTIL is as for `authorize_by`.
+    async fn delegated(&self, binding: &Value, on_behalf: bool, until: Option<Instant>) -> Result<(String, Instant)> {
         let identity = &self.app.identity;
         let route = &binding["route"];
         let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
@@ -635,7 +641,7 @@ impl Access {
         let delegated = identity_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
             .bearer_auth(delegate).json(&wanted)).await?;
         let delegated = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
-        let ready = self.check_delegation(binding,delegated).await?;
+        let ready = self.check_delegation(binding,delegated,until).await?;
         Ok((delegated.to_owned(), ready))
     }
 
@@ -650,9 +656,9 @@ impl Access {
     }
 
     /// Permission, then the workload's readiness, then the route again. Returns when the readiness check began.
-    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<Instant> {
+    async fn check_delegation(&self,binding:&Value,delegated:&str,until:Option<Instant>) -> Result<Instant> {
         self.permitted(binding, delegated).await?;
-        let ready = self.workload_ready(binding).await?;
+        let ready = self.workload_ready_by(binding, until).await?;
         if self.route().await? != *binding {
             return Err(DENIED);
         }
@@ -670,11 +676,18 @@ impl Access {
     }
 
     /// When the shared check began that the bound workload still answers with its own identity.
-    async fn workload_ready(&self, binding: &Value) -> Result<Instant> {
+    async fn workload_ready(&self, binding: &Value) -> Result<Instant> { self.workload_ready_by(binding, None).await }
+
+    /// Like `workload_ready`, but waited for only until UNTIL ([`readiness::Checks::ready_by`]).
+    async fn workload_ready_by(&self, binding: &Value, until: Option<Instant>) -> Result<Instant> {
         let (workload, principal) = self.peer(binding)?;
         let app = self.app.clone();
         let subject = readiness::Subject::new(&principal, &workload);
-        self.app.readiness.ready(subject, move || async move { proven(&app, &workload, &principal).await }).await
+        let check = move || async move { proven(&app, &workload, &principal).await };
+        match until {
+            Some(until) => self.app.readiness.ready_by(until, subject, check).await,
+            None => self.app.readiness.ready(subject, check).await,
+        }
     }
 
     /// Whether the bound workload answers a new challenge with its own identity. This never uses a shared check.
