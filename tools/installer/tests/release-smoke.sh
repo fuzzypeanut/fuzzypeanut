@@ -19,7 +19,7 @@
 #                        there: the installation stays, and nothing below it (no network, mirror) runs
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
-# Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
+# Needs passwordless sudo for iptables, except with FP_TEST_CANDIDATE; with helm, kubectl on the PATH.
 set -Eeuo pipefail
 # Names the check that ended the run: most are bare tests, which fail without a message.
 trap 'printf "FAIL release-smoke.sh line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
@@ -195,6 +195,7 @@ started=$(date +%s)
 install_line() { curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash; }
 if [[ -n "${FP_TEST_CANDIDATE:-}" ]]; then
     candidate_installer
+    candidate_revision "$work/candidate.json"
     install_line() { FP_INSTALLER_DIR="$installer" bash <"$work/install.sh"; }
 fi
 run_withheld "$work/install.out" install_line
@@ -214,19 +215,21 @@ done
 while read -r app pinned; do
     [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
+# A file that belongs to a service's user. Read as the installer writes it, so that a candidate test needs no sudo.
+operator_file() { docker run --rm --network none --user 0 --entrypoint cat -v "$FP_HOME/runtime/operator:/operator:ro" "$browser_image" "/operator/$1"; }
 # The Registry trust file holds exactly INSTALLER's committed publisher keys (the signing key and any overlap
 # key, R-11), each active for org.fuzzypeanut.
 trusts_keys_of() {
     local committed trusted
     committed=$(jq -c '[.publisher, (.overlapPublishers // [])[]] | map({(.keyId): .publicKey}) | add' \
         "$1/tools/installer/official-release.json")
-    trusted=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" |
+    trusted=$(operator_file publisher-trust.json |
         jq -c 'with_entries(select(.value.status == "active" and .value.namespace == "org.fuzzypeanut")) | map_values(.public_key)')
     [[ "$(jq -S . <<<"$committed")" == "$(jq -S . <<<"$trusted")" ]] ||
         { echo "the trusted publisher keys $trusted are not $committed" >&2; exit 1; }
 }
 # The release can commit several keys (R-11). All that the installation trusts belong to the official publisher.
-publishers=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '[.[].publisher] | unique[]')
+publishers=$(operator_file publisher-trust.json | jq -r '[.[].publisher] | unique[]')
 [[ "$publishers" == org.fuzzypeanut ]] ||
     { echo "the installation trusts keys of other publishers than org.fuzzypeanut: $publishers" >&2; exit 1; }
 trusts_keys_of "$installer"

@@ -1,0 +1,83 @@
+The Office step with fewer processors than the test host has, on 2026-12-30. AMD64. Each run used the same host with 16 logical
+processors; "limited to N" means that the containers could run only on the first N of them: 2 = one core with two threads,
+4 = two cores with two threads each. Product: the code of main bda00a59 (1.0). Test script: that of pull request #318, local
+copy. In the runs marked "node port" the browsers reached the Shells through a port of the K3s node and the Service, as in a real
+installation, and not through kubectl port-forward. That change of the script was for these runs only. One run after the other, no other test beside them.
+
+Load, all at the same time, an edit about every two seconds for each editor, 300 s, one disconnection of every editor, all three
+applications restarted at half time:
+  full     6 members in each application; 17 edit, one only watches Spreadsheets  = 18 people
+  reduced  2 editors in each application, one more only watches Spreadsheets      =  7 people
+
+"Opened": when all members had the file open. "Edit to peer": outside the disconnection and the restart. "No answer": questions
+of the Shell to the platform that the browser gave up after 1.8 s; the Shell then loads the page again.
+D, S, P = Documents, Spreadsheets, Presentations. "Servers" = processors that the servers used while editing.
+
+1. ONLY THE SERVERS LIMITED, the browsers on other processors, as with people on their own computers
+
+Load     Target        Servers  Result  Used   Reloads D/S/P   Opened D/S/P        Edits D/S/P    Edit to peer, median D/S/P, longest
+full     Compose, 4    1st run  passed   -      0 /  1 /  0    3.8 / 1.5 /  6.5 s  853/704/843    1.3 / 2.0 / 2.8 s,  13.4 s  (*)
+full     Compose, 4    2nd      passed  3.62    0 /  2 /  0    3.4 / 1.5 /  6.1 s  854/699/839    1.4 / 2.1 / 3.1 s,  19.0 s
+full     Compose, 4    3rd      passed  3.60    1 /  0 /  0    3.7 / 1.5 /  6.6 s  855/706/841    1.3 / 2.0 / 2.9 s,  15.8 s
+full     K3s, 4        1st run  passed  3.69    0 /  0 /  0    3.4 / 1.4 /  6.1 s  856/705/838    1.5 / 2.2 / 3.5 s,  42.0 s  (node port)
+full     K3s, 4        2nd      passed  3.67    0 /  0 /  0    3.8 / 1.6 /  9.1 s  856/707/842    1.3 / 2.1 / 2.9 s,  15.4 s  (node port)
+full     K3s, 4        3rd      passed  3.69    0 /  0 /  0    3.4 / 1.7 /  6.6 s  858/704/826    1.5 / 2.2 / 3.5 s,  16.1 s  (node port)
+reduced  Compose, 2             passed  1.09    0 /  0 /  0    2.2 / 1.5 /  4.0 s  286/285/284    0.6 / 1.6 / 1.7 s,   3.7 s
+full     Compose, 2             FAILED  1.96   541 / 530 / 514  Presentations 78 s   45/ 64/ 18    see 3
+(*) from office-four-processors.txt; the processors used were not measured then.
+
+All four reloads with 4 processors came during the restart of the applications; none came from a missing answer. The Shell's
+question about the applications was answered after 0.27 to 0.31 s (median) and at most 1.25 s in the runs that measured it.
+No edit was lost and every check passed, the reopening after a second restart included.
+
+2. SERVERS AND BROWSERS TOGETHER on 4 processors, as on GitHub's runner
+
+Load     Target        Result  Reloads D/S/P    Why it failed
+full     Compose       passed   12 /   6 /   1   (*)
+full     Compose       FAILED    5 /   0 /   0   (*) one edit made while disconnected arrived after 56 s, limit 45 s
+full     K3s           FAILED    ? / 444 /   ?   through kubectl port-forward, as in the hosted jobs. Documents and Presentations stopped
+                                                 because the test's own reading of the file got no answer in 60 s
+full     K3s           FAILED  398 / 412 / 406   directly through a port of the node, without kubectl and the API server
+full     K3s           passed    4 /   0 /   0   port-forward again, ONLY the weight of the node's container changed, see below
+reduced  Compose       passed    0 /   0 /   0   with all 11 cases of the presenter windows; servers 1.04, browsers 0.88 processors
+
+Why K3s does so much worse than Compose here: when there are too few processors, Linux divides them by the weight of the containers.
+On Compose about 20 containers of the servers have weight 100 each. The K3s node in Docker is ONE container with weight 100 for all
+servers, beside one container with all browsers, also with weight 100. In the failed run with the node port the servers got 2.08
+processors and the browsers 1.85, about half each. In the last K3s run the node had weight 1134 (docker update --cpu-shares 20480),
+with the same port-forward and the same 4 processors as the first. That run passed. It is one run, and a narrow one: after the
+disconnection the slowest editor of Presentations was back after 42.6 s, with a limit of 45 s. It points to the weight as the main
+reason. One more difference: the databases held more data by then (Documents 116 MB, 9 MB before the first run).
+
+                         Reloads D/S/P    Edits D/S/P    Servers used  Shell's question answered, median / longest
+K3s, node weight 100     398 / 412 / 406   23/ 32/ 13        2.08      1.40 to 1.48 s / none in 1.8 s for 1,199 of them   (node port)
+K3s, node weight 1134      4 /   0 /   0  392/217/510        2.41      0.56 to 0.57 s / 1.25 s
+Compose                   12 /   6 /   1  349/209/503         -        -                                                   (*)
+
+The port-forward is not the cause: with and without it the run fails at weight 100, and with it the run passes at weight 1134.
+The chart sets no processor limit for PostgreSQL and the platform's services. Each of the three applications has a limit of 0.25
+processor. In the failed K3s run with the node port they stayed far below it. At full load with 4 processors for the servers,
+Documents worked close to it: about 0.21 on average and up to 0.25 in samples of 5 s; the other two stayed at 0.14 or below. More
+processors alone therefore do not give Documents more.
+
+3. THE RUN ON 2 PROCESSORS THAT FAILED
+
+1,585 reloads, 1,566 of them after a question without an answer in 1.8 s, none after a refusal. The servers used 1.96 of 2
+processors, PostgreSQL alone 926 CPU-seconds. So: too few processors, no answer in time, the page is loaded again, and loading
+all pages again is more work for the same processors.
+
+At the end the test found NOT EVERY EDIT ON THE SERVER. Six edits were not saved there. In Presentations this counts only the newest
+text of each editor: edit 3 of editor 1, edit 2 of editor 2 and edit 2 of editor 5 were not saved either, but the next edit had
+replaced them in the same text. Each was followed in the recorded data:
+  Spreadsheets  editor 4, edits 17 and 18    in the local draft of the browser; entered again 0.1 s before the end of the test
+  Presentations editor 0, edit 8             in the local draft
+                editor 2, edit 3             in the local draft
+                editor 5, edit 3             in the local draft
+                editor 1, edit 4             in the draft file that the member had downloaded. The member then chose "Discard local
+                                             draft", so it was no longer in the browser. The test did not get to enter it again. The
+                                             download is concluded from the order of the steps, the file was not kept.
+None of the six was confirmed as saved to the member before. They could still be recovered, but nobody opened the five drafts or
+the file at the end of the test. Real members would have to restore them or enter them again by hand. So this is no silent loss, but it is not "everything saved" either.
+
+NOT MEASURED: 3 processors, 8 to 17 people, more than 18 people, 4 GiB of memory at this load, ARM64, other applications under load
+at the same time.

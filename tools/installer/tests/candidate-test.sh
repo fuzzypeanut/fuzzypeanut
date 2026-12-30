@@ -21,10 +21,14 @@ check() {
         { cat "$work/log"; echo "FAIL $name: install.sh ran: $ran, exit $status" >&2; exit 1; }
     echo "PASS $name"
 }
-suite() { jq -n --arg digest "$1" '{installer: {"install.sh": $digest}}' >"$work/tree/suite.json"; }
+revision=$(git -C "$harness" rev-parse HEAD)
+suite() { jq -n --arg digest "$1" --arg revision "${2:-$revision}" '{revision: $revision, installer: {"install.sh": $digest}}' >"$work/tree/suite.json"; }
 suite "$(digest "$work/tree/install.sh")"
 check 'the install.sh that suite.json names runs' yes '' "$(digest "$work/tree/suite.json")"
 check 'another suite.json than the one asked for is refused before its install.sh runs' no 'does not have the digest' "sha256:$(printf '%064d' 0)"
+suite "$(digest "$work/tree/install.sh")" "$(printf '%040d' 0)"
+check 'the tests of another revision than the candidate are refused' no 'the revision of the candidate' "$(digest "$work/tree/suite.json")"
+suite "$(digest "$work/tree/install.sh")"
 echo '# changed' >>"$work/tree/install.sh"
 check 'an install.sh that suite.json does not name is refused before it runs' no 'is not the one that suite.json names' "$(digest "$work/tree/suite.json")"
 echo '{}' >"$work/tree/suite.json"

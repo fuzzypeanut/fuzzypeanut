@@ -3,6 +3,11 @@
 # of its suite.json, which the record in docs/releases/ names too. Compose and Restricted K3s, each a fresh host: the
 # release's own install.sh, every running image compared with suite.json, then the tests (candidate.sh).
 # Needs no secret and publishes nothing. It is evidence for the record; it decides nothing.
+#
+# The Office and presenter test here has a REDUCED LOAD: two editors in each application instead of six (five in
+# Spreadsheets). GitHub's runner is too small for the servers and 18 browsers. Everything else in the test is the same. It
+# does not pass gate G-5. The full load is required too: it runs on another machine, not on GitHub, on Compose and Restricted
+# K3s with the same candidate, and release-gates.py refuses a record without its output (docs/releases/README.md).
 name: Candidate qualification
 run-name: Candidate ${{ inputs.version }}
 on:
@@ -17,7 +22,7 @@ on:
         required: true
         type: string
       office:
-        description: Also sustained Office collaboration and the presenter windows (gate G-5)
+        description: Also Office collaboration at REDUCED load and the presenter windows. Gate G-5 needs the full load too, which does not run on GitHub
         type: boolean
         default: false
 permissions: {}
@@ -87,16 +92,21 @@ jobs:
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_TARGET: ${{ matrix.target }}
           FP_TEST_CANDIDATE: ${{ inputs.digest }}
+          FP_SUSTAIN_EDITORS: '2'
           FP_TEST_PHASES: ${{ inputs.office && 'caldav office presenter' || 'caldav' }}
         run: bash tools/installer/tests/release-smoke.sh
       - name: Name the candidate for the record
         env:
           REVISION: ${{ needs.candidate.outputs.revision }}
+          OFFICE: ${{ inputs.office }}
         run: |
           {
             grep '^CANDIDATE ' "$RUNNER_TEMP/evidence/release-smoke.txt"
             echo
             echo "Built from $REVISION. The tests are of the same revision."
+            echo
+            [[ "$OFFICE" != true ]] || echo 'The Office test had a REDUCED LOAD, two editors in each application.'
+            echo 'Gate G-5 is open until the full load has passed on another machine, on Compose and K3s (docs/releases/README.md).'
           } >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

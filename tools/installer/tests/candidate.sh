@@ -3,13 +3,23 @@
 # phases of qualify.sh that need no second installation. Sourced by release-smoke.sh when FP_TEST_CANDIDATE is set,
 # after it installed the release with its own install.sh and compared every running image with suite.json.
 # FP_TEST_PHASES (default caldav) are the phases of foundation-applications.sh; with office and presenter it also covers
-# the automated part of gate G-5.
+# the automated part of gate G-5, but only at full load (FP_SUSTAIN_EDITORS unset). GitHub's runner is too small for that, so
+# the full load runs on another machine, on both targets. Its output is office-TARGET.txt, which goes beside the record in
+# docs/releases/ as VERSION-office-TARGET.txt; release-gates.py refuses the record without it.
 
 # The release under test is the one asked for: FP_TEST_CANDIDATE is the digest of its suite.json.
 candidate_digest() {
     [[ "$FP_TEST_CANDIDATE" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'FP_TEST_CANDIDATE must be sha256: and 64 hexadecimal digits.' >&2; return 2; }
     [[ "sha256:$(sha256sum "$1" | cut -d' ' -f1)" == "$FP_TEST_CANDIDATE" ]] ||
         { echo "$1 does not have the digest $FP_TEST_CANDIDATE" >&2; return 1; }
+}
+# The tests are those of the revision that the release was built from, unchanged.
+candidate_revision() {
+    local changed
+    revision=$(jq -er '.revision | select(test("^[0-9a-f]{40}$"))' "$1") || { echo 'suite.json names no revision' >&2; return 1; }
+    [[ "$(git -C "$harness" rev-parse HEAD)" == "$revision" ]] || { echo "check out $revision, the revision of the candidate, to test it" >&2; return 1; }
+    changed=$(git -C "$harness/../../.." status --porcelain -- tools/installer/tests components/shell) || return 1
+    [[ -z "$changed" ]] || { printf 'the tests were changed:\n%s\n' "$changed" >&2; return 1; }
 }
 # install.sh of the release, kept in $work, is the one that the checked suite.json names: it runs before anything can verify it.
 candidate_installer() {
@@ -54,6 +64,7 @@ candidate() {
     FP_TEST_SUITE=$suite FP_TEST_KUBECONFIG=${KUBECONFIG:-} FP_TEST_KEEP=1 FP_TEST_PHASES=$phases FP_EVIDENCE=$evidence/applications \
         bash "$harness/foundation-applications.sh"
     [[ " $phases " != *' caldav '* ]] || pass "G-6, CalDAV ($target): shared-calendar writes passed on release $version"
+    candidate_revision "$FP_HOME/installers/$version/suite.json"
     # Nothing replaced the release or an image during the tests, which run the installer again.
     candidate_digest "$FP_HOME/installers/$version/suite.json"
     check_compose_images
@@ -61,4 +72,12 @@ candidate() {
     check_helm_images
     pass "every platform service and application still runs the image that release $version pins"
     printf 'CANDIDATE %s %s on %s: %s\n' "$version" "$FP_TEST_CANDIDATE" "$target" "accessibility $phases" | tee -a "$results"
+    if [[ " $phases " == *' office '* && " $phases " == *' presenter '* && -z "${FP_SUSTAIN_EDITORS:-}" ]]; then
+        {
+            tail -1 "$results"
+            printf 'REVISION %s\n' "$revision"
+            printf 'MACHINE %s, %s with %s logical processors, %s\n' "$([[ "${GITHUB_ACTIONS:-}" == true ]] && echo 'a GitHub runner' || echo 'not a GitHub runner')" "$(uname -m)" "$(nproc)" "$(date -u +%F)"
+            cat "$evidence/applications/qualification.txt"
+        } >"$evidence/office-$target.txt"
+    fi
 }
