@@ -100,6 +100,9 @@ Mail 1.0 connects to existing mail servers, and those have limits of their own. 
 | All documents of one member | 10 GiB, without their history. Deleted ones count | "The space for your documents is full, so no new one can be stored. Deleting documents does not free space. An administrator can raise the limit." |
 | Automatic history of all documents of one owner | 20 GiB together, see [below](#history-in-the-editors) | Nothing: the oldest versions give way |
 | One document | 24 MiB, of it 15 MiB of pictures | "This document is too large or too complex." |
+| One Word (DOCX) or OpenDocument (ODT) file to import | 16 MiB, and 48 MiB when it is unpacked. Only PNG and JPEG pictures are read, at most 128, with 160 million pixels together. One picture file in it can have 12 MiB | "DOCX packages must be 16 MiB or smaller.", for ODT the same with its name, or another message that names the reason. Nothing is stored |
+| What one import stores | About 4 MB of text and pictures together. Documents therefore gives large pictures fewer pixels. Their size on the page stays. One photo of 12 million pixels keeps about 1200x900 pixels. Ten in one file keep about 360x270 each and look soft. Keep the original file, or put many photos into several documents | "The pictures in this file were made much smaller to fit and may look blurred. Keep the original file." If it still does not fit: "This file has too much text or too many pictures. About 4 MB can be imported at a time, so divide the file and import its parts." |
+| One picture | 51 million pixels, and 10,000 pixels on each side. A file that a member inserts can have 15 MB | "Use PNG, JPEG, WebP, GIF or AVIF with at most 51 million pixels and 10,000 pixels on each side." |
 | Comments in one document | 100 discussions | "This document has reached its comment limit." |
 | Sharing one document | 100 people and 32 groups | "This document has reached its sharing limit." |
 
@@ -110,9 +113,11 @@ Mail 1.0 connects to existing mail servers, and those have limits of their own. 
 | All workbooks of one member | 10 GiB, without their history. Deleted ones count | "The space for your workbooks is full, so no new one can be stored. Deleting workbooks does not free space. An administrator can raise the limit." |
 | Automatic history of all workbooks of one owner | 20 GiB together, see [below](#history-in-the-editors) | Nothing: the oldest versions give way |
 | One sheet | 1,048,576 rows and 16,384 columns | |
-| One file to import | 12 MiB. Pictures in an Excel file count, although the import leaves them out | "The import exceeds the 12 MiB file limit." Nothing is stored. If the pictures make the file too large, remove them in the other program and import it again |
+| One file to import | 12 MiB, and an Excel file 48 MiB when it is unpacked. Pictures in an Excel file count, although the import leaves them out | "The import exceeds the 12 MiB file limit." or "Expanded XLSX exceeds the workbook import limit." Nothing is stored. If the pictures make the file too large, remove them in the other program and import it again |
 | One worksheet in an Excel file to import | 250,000 rows | "A worksheet has more than 250,000 rows or 16,384 columns. The file was not imported." |
-| One workbook | 24 MiB and 450,000 cells. With 400,000 cells and five members typing at once, a change reached the others after 4.7 seconds (median) and 16.7 seconds (95th percentile), measured on one development host | "This workbook exceeds the current storage limit." |
+| One workbook | 24 MiB and 450,000 cells. With 400,000 cells and five members typing at once, a change reached the others after 4.7 seconds (median) and 16.7 seconds (95th percentile), measured on one development host | "A workbook can have at most 450,000 cells with content or formatting." or "This workbook exceeds the current storage limit." |
+| One cell | 32,768 bytes of text, or a formula of 4,096 bytes. Letters with accents and other scripts take two or more bytes each | "A cell can have at most 32,768 bytes", with the size of the text |
+| Sheets in one workbook | 64 | "A workbook can have at most 64 sheets." |
 | Cells with formats or other details in one workbook | A limit on the memory that storing them takes: 450,000 cells with two format settings each fit, with three or more each they do not | "This workbook has too many cells with formats or other details to be stored. Remove some, or divide it into several workbooks." An earlier workbook above the limit can be opened, exported and made smaller, but not duplicated. An earlier version above the limit cannot be restored |
 | One change, for example a large paste | 2 MiB or 50,000 cells | "This edit is too large to save as one operation." |
 | Unfinished imports of one member | 2 | "Finish or cancel an existing workbook import." |
@@ -125,8 +130,10 @@ Mail 1.0 connects to existing mail servers, and those have limits of their own. 
 | --- | --- | --- |
 | All presentations of one member | 10 GiB, without their history. Deleted ones count | "The space for your presentations is full, so no new one can be stored. Deleting presentations does not free space. An administrator can raise the limit." |
 | Automatic history of all presentations of one owner | 20 GiB together, see [below](#history-in-the-editors) | Nothing: the oldest versions give way |
-| One file to import | 32 MiB, with its pictures. An exported file has no such limit, so a presentation with many photos can become a file that Presentations cannot import again | "This presentation file exceeds 32 MiB." Nothing is stored |
-| One slide | 3 MiB | "This presentation is too large or too complex." |
+| One file to import | 32 MiB with its pictures, and 96 MiB when it is unpacked. An exported file has no such limit, so a presentation with many photos can become a file that Presentations cannot import again | "This presentation file exceeds 32 MiB." or "The Office package is invalid or exceeds the import limits." Nothing is stored |
+| One slide | 2.6 MB of text and objects, without its pictures | "A slide can have at most 2.6 MB of text and objects. Pictures do not count." |
+| Slides in one presentation | 1,000 | "A presentation can have at most 1000 slides." |
+| One picture | 16 MiB | "Use a PNG, JPEG, GIF, WebP or BMP image up to 16 MiB." |
 | Comments on one slide | 200, with replies | The comment is refused |
 | Sharing one presentation | 100 people and 16 groups | "This presentation has reached its sharing limit." |
 
@@ -157,6 +164,8 @@ Give the installation at least **4 processors** for itself when up to 18 people 
 | 2 | 18: 17 editing, one watching | Did not work in one run, with Docker Compose: pages loaded again and again, and people could hardly edit |
 
 When there are too few processors, pages load again and again, and the latest edits may not be saved on the server. In the run that failed, six edits were not. They could still be recovered from the local draft in the browser or from a draft file that the member had downloaded, but a person would have had to restore them or enter them again.
+
+On an overloaded server, changes in Presentations can take about a minute to reach the other members, also those made while disconnected.
 
 More than 4 processors do not mean that more people can edit. Each of the three applications has a fixed limit of 0.25 processor, and Documents already worked close to it in this test.
 

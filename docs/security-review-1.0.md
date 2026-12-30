@@ -1,6 +1,6 @@
 # Security reviews before 1.0.0
 
-**AI agents made these reviews. No person has done a security review.** The agent that reviewed an application had not written it. The agents read the code and ran small checks of single functions. These are not penetration tests, and they do not replace a review by a person. Whether a person must review before 1.0.0 is for the owner to decide ([gate G-6](../prds/Todo/0061-foundation-release-qualification.md#security-and-operation-of-contacts-calendar-and-files-g-6-proposed)).
+**AI agents made these reviews. No person has done a security review.** The agent that reviewed an application had not written it. The agents read the code and ran small checks of single functions. These are not penetration tests, and they do not replace a review by a person. The owner decided on 2026-12-30 that 1.0.0 may be released for private networks without one. A person must review FuzzyPeanut before anybody runs it on the public internet ([gate G-6](../prds/Todo/0061-foundation-release-qualification.md#security-and-operation-of-contacts-calendar-and-files-g-6)).
 
 All reviews are from 2026-12-29. None found a way for a member to read or change data of another member or organization without the right to it. One finding concerned content that people with a share could still see in earlier versions; it is repaired. The other findings concern availability, limits, the removal of data, records of what happened, and second lines of defence.
 
@@ -20,7 +20,7 @@ The platform services were read only where an application depends on them. Known
 
 ## State of the findings
 
-The state is that of the commits pinned for 1.0.0 on 2026-12-29: Contacts `36cc937`, Calendar `6165327`, Files `d337bdf`, Documents `4db149f`, Spreadsheets `eea6bb0`, Presentations `d940005` and Mail `b1a87bd`. For this page an AI agent compared each finding with the changes and the code at these commits. That is not a second review of the whole application.
+The state is that of the commits pinned for 1.0.0 on 2026-12-30: Contacts `36cc937`, Calendar `6165327`, Files `d337bdf`, Documents `a9b3bf2`, Spreadsheets `26299b0`, Presentations `ca386d2` and Mail `b1a87bd`. For this page an AI agent compared each finding with the changes and the code at the commits pinned on 2026-12-29. Documents, Spreadsheets and Presentations changed once more after that. Of these last changes, only those in the services were compared with the findings, and none of them changes a state below. That is not a second review of the whole application.
 
 ### Important findings
 

@@ -1,6 +1,6 @@
 # PRD — Application and provider components in their own repositories
 
-Status: **R-1, R-3, R-7 and R-8 implemented; R-4 is [proven on AMD64 for all eight repositories](#r-4-by-repository-amd64), for `fp-auth` by its installation, which the owner still has to accept as the proof; R-2, R-5 and the official-source part of R-6 wait for publication under [PRD 0040](0040-official-container-distribution.md#owner-actions-manual). Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
+Status: **R-1, R-3, R-7 and R-8 implemented; R-4 is [proven on AMD64 for all eight repositories](#r-4-by-repository-amd64), for `fp-auth` by its installation, which the owner accepted as the proof on 2026-12-30; R-2, R-5 and the official-source part of R-6 wait for publication under [PRD 0040](0040-official-container-distribution.md#owner-actions-manual). Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
 
 **[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Use signed standalone Linux AMD64 artifacts for extraction and integration. Keep the historical ARM64 results separate from current qualification. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
 
@@ -105,7 +105,7 @@ Each step is its own reviewable change set, and this repository stays releasable
 
 - **D-1 Contacts.** Resolved 2026-12-10: Contacts moves.
 - **D-2 Template.** Resolved 2026-12-17: one template, with a provider option rather than a second template.
-- **D-3 Package hosting.** Resolved 2026-12-17: crates.io, npm and PyPI, but only at the official beta release. Until then only container builds are published, and moved components keep exact-commit Git pins.
+- **D-3 Package hosting.** Resolved 2026-12-17: crates.io, npm and PyPI, but only at the official beta release. Until then only container builds are published, and moved components keep exact-commit Git pins. *Added by the owner on 2026-12-30:* 1.0.0 does not wait for this. The SDKs and the design system may be published after it, and until then plugin authors take them from an exact commit of this repository.
 - **D-4 Repository creation and visibility.** Resolved 2026-12-17: the owner authorizes creating the component repositories in the `fuzzypeanut` organization and splitting their history into them.
 - **D-5 Cross-repository qualification.** Resolved 2026-12-17: a pinned suite manifest, plus a scheduled run against the latest platform release. Each compatibility bug becomes a regression test in every repository involved.
 
@@ -366,6 +366,6 @@ The `install` job installs the platform with its own installer, adds the reposit
 
 The three Office repositories share one such job, in `plugin-candidate.yml` and `tools/distribution/install-plugin.sh`. Those pull requests are merged, and the job also passed on `main` for Documents `935b71d`, Spreadsheets `4b542a1` and Presentations `8705e6a`.
 
-**Provisional, for the owner:** `fp-auth` is not a Registry package, so Registry admission and controller reconcile do not apply to it. Its R-4 check is the installer path it really uses: an `Install` workflow in its own repository runs the pinned platform's installer with that commit's `fp-auth`, then enrolls, signs in, opens every application and recovers the administrator in Chromium. [fp-auth pull request 7](https://github.com/fuzzypeanut/fp-auth/pull/7) added that workflow and is merged. It passed on `main` at `c86a038` on 2026-12-29 (AMD64). R-4 closes for `fp-auth` when the owner accepts this reading.
+**Accepted by the owner on 2026-12-30:** `fp-auth` is not a Registry package, so Registry admission and controller reconcile do not apply to it. Its R-4 check is the installer path it really uses: an `Install` workflow in its own repository runs the pinned platform's installer with that commit's `fp-auth`, then enrolls, signs in, opens every application and recovers the administrator in Chromium. [fp-auth pull request 7](https://github.com/fuzzypeanut/fp-auth/pull/7) added that workflow and is merged. It passed on `main` at `c86a038` on 2026-12-29 (AMD64). This closes R-4 for `fp-auth`.
 
 This repository's installer and qualification workflows install the pinned applications and `fp-auth` and sign in through Chromium. That covers the combination, not R-4, which asks each repository to prove it.

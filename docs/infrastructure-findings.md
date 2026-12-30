@@ -1,6 +1,6 @@
 # Vulnerability register of the infrastructure images
 
-Third-party images that an installation runs, scanned on 2026-12-28 for [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) (AMD64, high and critical). **Every finding here is open.** None is accepted, mitigated or marked not applicable, and none is suppressed. Only the owner can accept one ([proposal](#decision-for-the-owner)).
+Third-party images that an installation runs, scanned on 2026-12-28 for [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) (AMD64, high and critical). **Every finding here is open.** None is mitigated, marked not applicable or suppressed. On 2026-12-30 the owner accepted those of the PostgreSQL, Python and ORAS images for a limited time ([decision](#decision-of-the-owner)). Only the owner can accept one.
 
 [infrastructure-findings.tsv](infrastructure-findings.tsv) lists each finding by image digest, severity, advisory and package. The `Infrastructure findings` workflow scans the pinned images again weekly and when a pin changes. It fails on a finding that the list lacks and on a listed image that is no longer pinned. To add or remove rows, run `tools/distribution/scan-infrastructure.sh --write` and describe every new advisory below in the same pull request.
 
@@ -54,13 +54,19 @@ Five more are in libraries inside `pip`: setuptools CVE-2025-47273, msgpack CVE-
 
 CVE-2026-124747 is in Alpine's busybox, in the FTP resume of `wget`. The container runs only `/bin/oras`, as the operator's own user. Alpine has a fix (1.38.0-r12); no ORAS release contains it yet.
 
-## Decision for the owner
+## Decision of the owner
 
-Everything above blocks production release until the owner decides. The recommendation is one time-limited acceptance for the three digests other than VersityGW, which has its own decision.
+**Accepted on 2026-12-30 until fixed images exist, at most until 2027-03-31:** the findings of the PostgreSQL, Python and ORAS images above, with the digests and advisories that the [list](infrastructure-findings.tsv) had on that day.
 
-- **Accept until a fixed image exists, at most until 2027-03-31**, naming the advisories above. Take the libxml2 findings separately: they are the only ones that our use is known or likely to reach. Until they are fixed, approve only trusted plugins, because a plugin can run SQL on the shared server.
+- **Until they are fixed, approve only trusted plugins,** because a plugin can run SQL on the shared server. The libxml2 findings are the only ones that our use is known or likely to reach.
+- **A new high or critical finding is not covered.** It goes back to the owner, also shortly before a release.
+- **No check enforces the end date yet.** It is a dated task on the [owner checklist](owner-checklist.md#owner-acceptances-and-approvals). An automatic check can follow after 1.0.
+- **VersityGW is not part of this.** The owner approved an image of our own instead ([review](licenses/versitygw.md)).
+
+The other options were:
+
 - **Alternative for PostgreSQL: the Alpine image** of 18.7. On 2026-12-28 it had only the gosu findings and the busybox one. It uses another C library, so text sorts differently, and existing databases would need a dump and restore and a full qualification. It is not worth that for a denial of service that Debian plans to fix.
-- **Not possible today:** waiting for no findings at all. Neither Debian nor gosu has a fix to take.
+- **Waiting until there are no findings** was not possible. Neither Debian nor gosu has a fix to take.
 
 Debian plans to fix five of the libxml2 findings and the Python-binding one in a point release. CVE-2026-6653 has no announced date.
 
