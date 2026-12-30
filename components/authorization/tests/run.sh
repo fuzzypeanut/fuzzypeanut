@@ -49,3 +49,7 @@ docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e P
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \
     -v "$root/deps:/deps:ro" -v "$PWD/components/authorization/tests:/tests:ro" "$python" python -B /tests/application_access.py
+# Holds on a member's access (PRD 0103).
+docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \
+    -v "$root/deps:/deps:ro" -v "$PWD/components/authorization/tests:/tests:ro" "$python" python -B /tests/access_holds.py

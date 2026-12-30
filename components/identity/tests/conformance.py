@@ -48,7 +48,7 @@ def main():
         runtimefile.write_text(runtime)
         readiness_workload = "fp.workload." + sha256(suffix.encode()).hexdigest()
         signers = {name: Ed25519PrivateKey.generate()
-                   for name in ("native", "oidc", "edge", "server-admin", "org-admin", "untrusted", readiness_workload)}
+                   for name in ("native", "oidc", "edge", "server-admin", "org-admin", "untrusted", readiness_workload, "fp.authorization")}
         trust = {}
         signers["admin-edge"] = Ed25519PrivateKey.generate()
         for name, scopes in {
@@ -60,6 +60,7 @@ def main():
             "server-admin": ["identity:administer-server-provider-policy"],
             "org-admin": ["identity:administer-provider-policy"],
             readiness_workload: ["identity:workload-readiness"],
+            "fp.authorization": ["identity:project-sharing-account-names"],
         }.items():
             key = folder / f"{name}.pem"
             key.write_bytes(signers[name].public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
@@ -701,7 +702,19 @@ def main():
                 suspended_handle = recovered[2]["handle"]
                 operator("approve-provider", org, local)
                 assert mint(suspended_handle)[0] == 200
+
+                def projection(**extra):
+                    body = {"accountIds": [actor], **extra}
+                    now = int(time.time())
+                    proof = assertion("fp.authorization", "identity:project-sharing-account-names", sub="fp.authorization", iat=now, nbf=now, exp=now+5,
+                                      account_command_digest=encode(sha256(json.dumps(body).encode()).digest()).decode())
+                    status, _, reply = request("/internal/v1/identity/sharing/account-names", proof, body)
+                    assert status == 200, reply
+                    return [account.get("disabledCount") for account in reply["accounts"]]
+
+                assert projection() == [None] and projection(disabledCount=True) == [0]
                 operator("disable-user", actor)
+                assert projection(disabledCount=True) == []
                 assert lookup(suspended_handle)[0] == 401
                 assert mint(suspended_handle)[0] == 401
                 assert request(SESSIONS, issue(sub="replacement-subject"))[0] == 403
@@ -711,6 +724,8 @@ def main():
                     "enable-user", unbound], env=admin_env, capture_output=True)
                 assert no_recovery.returncode != 0
                 operator("enable-user", actor)
+                assert projection(disabledCount=True) == [1]
+                print("PASS an account that was disabled and enabled is told apart from one that never was")
                 assert lookup(suspended_handle)[0] == 401
                 assert mint(suspended_handle)[0] == 401
                 recovered = request(SESSIONS, issue(sub="replacement-subject"))

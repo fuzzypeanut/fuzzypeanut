@@ -71,17 +71,26 @@ impl Broker {
 
     /// Which of these accounts are enabled.
     pub(crate) async fn enabled(&self, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
-        Ok(self.accounts(ids, None, false, false).await?.into_iter().map(|entry| entry.id).collect())
+        Ok(self.accounts(ids, None, false, false, false).await?.into_iter().map(|entry| entry.id).collect())
     }
 
     /// The display names of those that are enabled, and nothing else about them.
     pub(crate) async fn display_names(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, String>> {
-        Ok(self.accounts(ids, None, false, false).await?.into_iter().map(|entry| (entry.id, entry.display_name)).collect())
+        Ok(self.accounts(ids, None, false, false, false).await?.into_iter().map(|entry| (entry.id, entry.display_name)).collect())
     }
 
-    async fn accounts(&self, ids: &[Uuid], query: Option<&str>, email: bool, username: bool) -> Result<Vec<AccountName>> {
+    /// Those that are enabled, with how often each was disabled before.
+    pub(crate) async fn disabled_counts(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, i64>> {
+        self.accounts(ids, None, false, false, true).await?.into_iter()
+            .map(|entry| Ok((entry.id, entry.disabled_count.context("Identity gave no number")?))).collect()
+    }
+
+    async fn accounts(&self, ids: &[Uuid], query: Option<&str>, email: bool, username: bool, disabled_count: bool)
+        -> Result<Vec<AccountName>> {
         if ids.is_empty() { return Ok(Vec::new()); }
-        let body = json!({"accountIds":ids,"query":query,"email":email,"username":username});
+        let mut body = json!({"accountIds":ids,"query":query,"email":email,"username":username});
+        // An Identity from before this field refuses it, so only the questions that need it send it.
+        if disabled_count { body["disabledCount"] = json!(true); }
         let bytes = serde_json::to_vec(&body)?;
         let now = Utc::now().timestamp();
         let proof = encode(&Header::new(Algorithm::EdDSA), &json!({
@@ -100,7 +109,7 @@ impl Broker {
     }
 
     async fn names(&self, ids: &[Uuid], query: Option<&str>, directory: &policy::SharingDirectory) -> Result<Vec<Recipient>> {
-        let accounts = self.accounts(ids, query, directory.show_email, directory.show_username).await?;
+        let accounts = self.accounts(ids, query, directory.show_email, directory.show_username, false).await?;
         Ok(accounts.into_iter().map(|entry| Recipient {
             kind: Kind::Account, id: entry.id.to_string(), display_name: entry.display_name,
             disambiguator: Some(if directory.show_username { entry.username } else { None }
@@ -116,7 +125,7 @@ struct AccountNames { accounts: Vec<AccountName> }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AccountName {
-    id: Uuid, display_name: String, email: Option<String>, username: Option<String>,
+    id: Uuid, display_name: String, email: Option<String>, username: Option<String>, disabled_count: Option<i64>,
 }
 
 /// One application's admission to the directory for one route and resource type. With `issuer`, it names one

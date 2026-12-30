@@ -51,7 +51,8 @@ An administrator opens the AI plugin's settings and adds a connection: name, add
 - **Inside or outside comes from the operator's list**, not from the name or the address. FuzzyPeanut cannot see whether a server passes requests on. The settings say so.
 - Address and service of a connection are fixed. A change makes a new connection, so nobody's approval moves to another destination.
 - For an outside connection, another model or key can mean another company or account. A change ends the members' confirmations and pauses the grants until an administrator confirms again. The same happens when a connection changes from inside to outside.
-- The [rules for addresses](#members-own-models-ac-03) below apply here too, except for the servers on the operator's list. A listed server has a name, a port and the addresses that the name may have. Any other answer is refused. A listed server may work without TLS only if the operator says so, and then it gets no key.
+- The [rules for addresses](#members-own-models-ac-03) below apply here too, except for the servers on the operator's list. A listed server has a name, a port and the addresses that the name may have. Any other answer is refused. A listed server that is inside may work without TLS only if the operator says so, and then it gets no key. One that is outside always needs TLS.
+- Before confirming a connection, an administrator sees its full address and can test it. The test sends a fixed sentence and the key, and no text of a member.
 - The key is sealed and never shown again. Members see name, host, model, and inside or outside. Whoever has a backup of the server also has what opens the key.
 
 ## Members' own models [AC-03]
@@ -110,13 +111,17 @@ A key must end with the access under which it was entered. Two things are easy t
 
 | Rule | How |
 | --- | --- |
-| No change is missed | The database keeps each changed policy in the transaction of the change, as long as somebody has a hold in that organization. Authorization goes through them in order before it answers, and by itself once a minute, and then deletes them. |
-| The operator's ceiling | It is a file and no part of the policy. Authorization checks all holds against it at each start. |
-| An interruption counts, even a short one | A hold that ended stays ended. This covers somebody who left and came back, was removed from a group and added again, or was switched off and on. |
+| No change is missed | The database keeps each changed policy in the transaction of the change, whoever makes it, as long as somebody has a hold in that organization. A change of the organization's name or appearance is none. Authorization compares each kept policy, in order, with the holds of **all** plugins in the organization and deletes it in the same transaction. It does so before it answers, and by itself once a minute. |
+| A long list of changes | It is worked off in parts, and each part is final. While something is left, there is no answer. |
+| A hold is opened while the policy changes | One waits for the other. A hold is opened under a lock on the policy, after the kept ones were compared. |
+| The operator's ceiling | It is a file and no part of the policy. Authorization checks all holds against it at each start, before it answers the first question. |
+| An interruption counts, even a short one | A hold that ended stays stored as ended, however late the plugin asks. It goes when the plugin's data is purged. This covers somebody who left and came back, was removed from a group and added again, or was switched off and on. |
 | The plugin was disabled or away | Nothing waits for it. Its first question tells everything. Disabling the plugin does not end a hold. |
-| Disabled account | Identity counts how often an account was disabled. The hold remembers the number. |
-| Restored backup | The hold also remembers the [mark of the data](#after-a-restored-backup). After a restore every hold has ended, because the data does not know what happened since the backup. |
+| Disabled account | Identity counts how often an account was disabled. The hold remembers the number from the same answer that said that the account is enabled. An account that no longer exists ends the hold. |
+| Restored backup | The hold also remembers the [mark of the data](#after-a-restored-backup). After a restore every hold has ended, because the data does not know what happened since the backup. Without a mark there is no answer. |
 | What a plugin learns | Only about its own organization, its own routes and permissions, and members that it names itself. A hold of another plugin is unknown to it, like one that never existed. |
+
+An answer that is being written with an own model asks at least every 2 seconds, as for the connection. For "unknown" the page says that the key cannot be used, and offers to enter it again or to delete it.
 
 This is a question for every plugin that keeps something for a member, not only for AI.
 
@@ -182,7 +187,7 @@ Example: suggesting a queue for mail to support@. Such work uses a **company mod
 - The answer is a proposal in the window. **Insert** or **Replace** is a click of the member, and the application then makes an ordinary change with that member's rights, which can be undone. Nothing is sent, deleted, shared or saved by the model.
 - Content is untrusted input, a document as much as a mail. It can contain instructions to the model. No filter reliably prevents that, so the protection is that the model can do nothing: it has no tools, no key, no access to other content, and its answer goes only to the member who asked.
 - The answer is shown and handed over as plain text. Links are not clickable, and nothing is loaded from elsewhere.
-- The AI plugin stores no prompts and no answers, except a job's result as above. Audit gets time, member or grant, application, connection, sizes and result. An outside service has its own rules for keeping data. The administrator can add a link to them.
+- The AI plugin stores no prompts and no answers, except a job's result as above. Audit gets time, member or grant, connection and result. It has no fields for the application and the sizes, so the plugin keeps these two in a table of its own. An outside service has its own rules for keeping data. The administrator can add a link to them.
 - Tools come later, each as an operation of 0100 with its own confirmation.
 
 ## Simple limits [AC-08]

@@ -24,41 +24,63 @@ pub(super) type Workloads = std::sync::Mutex<std::collections::HashMap<String, A
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Request {
-    organization_id: String,
-    action: String,
-    route_id: String,
-    capability_version: String,
-    member_ids: Vec<Uuid>,
+pub(super) struct Request {
+    pub organization_id: String,
+    pub action: String,
+    pub route_id: String,
+    pub capability_version: String,
+    pub member_ids: Vec<Uuid>,
+}
+
+/// A question of a workload with its own key, bound to the exact body, and its place among those that are open.
+pub(super) struct Question<'a> {
+    pub claims: trust::Claims,
+    pub enrolled: Option<trust::Enrolled>,
+    pub _places: (tokio::sync::SemaphorePermit<'a>, tokio::sync::SemaphorePermit<'a>, tokio::sync::OwnedSemaphorePermit),
+}
+
+pub(super) async fn question<'a>(app: &'a App, headers: &HeaderMap, bytes: &[u8]) -> Result<Question<'a>, Response> {
+    let unauthenticated = || failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
+    // Its own small share: these calls wait for Identity and must not use up what members' requests need.
+    let share = app.application_access.try_acquire().map_err(|_| unavailable())?;
+    let permit = app.capacity.try_acquire().map_err(|_| unavailable())?;
+    let (claims, enrolled) = match app.trust.verify_enrolled(&app.db, headers, APPLICATION_ACCESS_SCOPE).await {
+        Ok(Some((claims, enrolled))) if claims.iss == claims.sub => (claims, enrolled),
+        Ok(_) => return Err(unauthenticated()),
+        Err(_) => return Err(unavailable()),
+    };
+    let own = {
+        let mut workloads = app.application_access_workloads.lock().map_err(|_| unavailable())?;
+        workloads.entry(claims.iss.clone()).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(QUESTIONS_PER_WORKLOAD))).clone()
+    };
+    let own = own.try_acquire_owned().map_err(|_| unavailable())?;
+    if claims.command_digest.as_deref() != Some(URL_SAFE_NO_PAD.encode(Sha256::digest(bytes)).as_str()) {
+        return Err(unauthenticated());
+    }
+    Ok(Question { claims, enrolled, _places: (share, permit, own) })
+}
+
+/// The members and the route that a question names.
+pub(super) fn named(bytes: &[u8]) -> Option<Request> {
+    serde_json::from_slice::<Request>(bytes).ok().filter(|request| distinct(&request.member_ids))
+}
+
+/// One to 100 different IDs. Identity refuses the nil ID, which would then look like an outage.
+pub(super) fn distinct(ids: &[Uuid]) -> bool {
+    let distinct: HashSet<Uuid> = ids.iter().copied().collect();
+    !ids.is_empty() && ids.len() <= MAX_MEMBERS && distinct.len() == ids.len() && !distinct.contains(&Uuid::nil())
 }
 
 pub(super) async fn check(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
     let unauthenticated = || failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
     let invalid = || failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     let denied = || failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
-    // Its own small share: these calls wait for Identity and must not use up what members' requests need.
-    let Ok(_share) = app.application_access.try_acquire() else { return unavailable() };
-    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
     let Some(broker) = &app.sharing_broker else { return unavailable() };
-    let (claims, enrolled) = match app.trust.verify_enrolled(&app.db, &headers, APPLICATION_ACCESS_SCOPE).await {
-        Ok(Some((claims, enrolled))) if claims.iss == claims.sub => (claims, enrolled),
-        Ok(_) => return unauthenticated(),
-        Err(_) => return unavailable(),
+    let Question { claims, enrolled, _places } = match question(&app, &headers, &bytes).await {
+        Ok(question) => question,
+        Err(refusal) => return refusal,
     };
-    let own = {
-        let Ok(mut workloads) = app.application_access_workloads.lock() else { return unavailable() };
-        workloads.entry(claims.iss.clone()).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(QUESTIONS_PER_WORKLOAD))).clone()
-    };
-    let Ok(_own) = own.try_acquire() else { return unavailable() };
-    if claims.command_digest.as_deref() != Some(URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes)).as_str()) {
-        return unauthenticated();
-    }
-    let Ok(request) = serde_json::from_slice::<Request>(&bytes) else { return invalid() };
-    let distinct: HashSet<Uuid> = request.member_ids.iter().copied().collect();
-    // Identity refuses the nil ID, which would then look like an outage.
-    if distinct.is_empty() || distinct.len() > MAX_MEMBERS || distinct.len() != request.member_ids.len() || distinct.contains(&Uuid::nil()) {
-        return invalid();
-    }
+    let Some(request) = named(&bytes) else { return invalid() };
     let owner = match enrolled {
         Some(workload) if workload.organization_id == request.organization_id => workload.plugin_id,
         Some(_) => return denied(),
@@ -102,16 +124,10 @@ pub(super) fn valid_mark(mark: &str) -> bool {
 
 /// The mark of the installation's data (PRD 0103). It changes when older data is put back, which that data cannot say.
 pub(super) async fn data_mark(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
-    let unauthenticated = || failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
-    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
-    let (claims, enrolled) = match app.trust.verify_enrolled(&app.db, &headers, APPLICATION_ACCESS_SCOPE).await {
-        Ok(Some((claims, enrolled))) if claims.iss == claims.sub => (claims, enrolled),
-        Ok(_) => return unauthenticated(),
-        Err(_) => return unavailable(),
+    let Question { enrolled, _places, .. } = match question(&app, &headers, &bytes).await {
+        Ok(question) => question,
+        Err(refusal) => return refusal,
     };
-    if claims.command_digest.as_deref() != Some(URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes)).as_str()) {
-        return unauthenticated();
-    }
     let Ok(request) = serde_json::from_slice::<Organization>(&bytes) else {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     };

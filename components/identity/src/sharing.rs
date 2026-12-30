@@ -16,6 +16,9 @@ struct AccountNames {
     email: bool,
     #[serde(default)]
     username: bool,
+    /// How often each account was disabled before (PRD 0103).
+    #[serde(default)]
+    disabled_count: bool,
 }
 
 impl AccountNames {
@@ -66,9 +69,10 @@ pub(super) async fn account_names(
             ON CONFLICT DO NOTHING RETURNING 1
          )
          SELECT COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-               'id',id,'displayName',display_name,'email',email,'username',username))
+               'id',id,'displayName',display_name,'email',email,'username',username,
+               'disabledCount',CASE WHEN $8 THEN disabled_count END))
                     ORDER BY lower(display_name),id) FROM (
-               SELECT id,display_name, CASE WHEN $6 THEN directory_email END AS email,
+               SELECT id,display_name,disabled_count, CASE WHEN $6 THEN directory_email END AS email,
                       CASE WHEN $7 THEN directory_username END AS username
                FROM canonical_user WHERE enabled AND id=ANY($4)
                  AND ($5::text IS NULL OR strpos(lower(display_name),lower($5))>0
@@ -85,6 +89,7 @@ pub(super) async fn account_names(
     .bind(&request.query)
     .bind(request.email)
     .bind(request.username)
+    .bind(request.disabled_count)
     .fetch_optional(&app.db)
     .await;
     match result {
@@ -102,8 +107,8 @@ mod tests {
     fn projection_requires_a_bounded_unique_batch_of_canonical_ids() {
         let id = Uuid::new_v4();
         for account_ids in [vec![], vec![id, id], vec![Uuid::nil()], (0..101).map(|_| Uuid::new_v4()).collect()] {
-            assert!(!AccountNames { account_ids, query: None, email: false, username: false }.valid());
+            assert!(!AccountNames { account_ids, query: None, email: false, username: false, disabled_count: false }.valid());
         }
-        assert!(AccountNames { account_ids: (0..100).map(|_| Uuid::new_v4()).collect(), query: None, email: false, username: false }.valid());
+        assert!(AccountNames { account_ids: (0..100).map(|_| Uuid::new_v4()).collect(), query: None, email: false, username: false, disabled_count: false }.valid());
     }
 }

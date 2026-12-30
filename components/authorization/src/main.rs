@@ -1,4 +1,5 @@
 mod appearance;
+mod access_holds;
 mod admin;
 mod connections;
 mod group_membership;
@@ -46,6 +47,7 @@ struct App {
     service_workloads: application_access::Workloads,
     sharing_broker: Option<sharing::Broker>,
     data_mark: Option<String>,
+    unchecked_holds: access_holds::Unchecked,
 }
 
 fn identifier(value: &str) -> bool {
@@ -236,6 +238,8 @@ async fn main() -> Result<()> {
             ensure!(data_mark.as_deref().is_none_or(application_access::valid_mark), "FP_DATA_MARK must be 64 lowercase hexadecimal digits");
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await?;
             let records = db.clone();
+            let state = Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), service_gateway: tokio::sync::Semaphore::new(service_calls::GATEWAY), service_questions: tokio::sync::Semaphore::new(service_calls::QUESTIONS), service_workloads: Default::default(), sharing_broker: sharing::Broker::configured()?, data_mark, unchecked_holds: Default::default() });
+            tokio::spawn(access_holds::watch(state.clone()));
             let app = Router::new()
                 .route("/health/live", get(|| async { response(StatusCode::OK, json!({"status":"live"})) }))
                 .route("/health/ready", get(ready))
@@ -244,6 +248,8 @@ async fn main() -> Result<()> {
                 .route("/api/v1/authorization/settings/diagnosis/group-access", post(settings::group_access))
                 .route("/api/v1/authorization/sharing-directory", post(sharing::discover))
                 .route("/api/v1/authorization/application-access/check", post(application_access::check))
+                .route("/api/v1/authorization/access-holds", post(access_holds::open))
+                .route("/api/v1/authorization/access-holds/check", post(access_holds::check))
                 .route("/api/v1/authorization/data-mark", post(application_access::data_mark))
                 .route("/api/v1/authorization/group-membership/check", post(group_membership::check))
                 .route("/internal/v1/authorization/groups", get(admin::groups).post(admin::create).put(admin::set_membership).delete(admin::remove))
@@ -271,7 +277,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/service-grants/confirm", post(service_grants::confirm))
                 .route("/internal/v1/authorization/service-grants/withdraw", post(service_grants::withdraw))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), service_gateway: tokio::sync::Semaphore::new(service_calls::GATEWAY), service_questions: tokio::sync::Semaphore::new(service_calls::QUESTIONS), service_workloads: Default::default(), sharing_broker: sharing::Broker::configured()?, data_mark }));
+                .with_state(state);
             // The service answers without Audit. What it has to tell waits in the database.
             match service_records::Delivery::from_env()? {
                 Some(delivery) => { tokio::spawn(delivery.run(records.clone())); }

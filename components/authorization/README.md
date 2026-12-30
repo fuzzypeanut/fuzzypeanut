@@ -68,6 +68,10 @@ An application asks `POST /api/v1/authorization/application-access/check` which 
 
 `POST /api/v1/authorization/data-mark` tells an enrolled workload the value of `FP_DATA_MARK`, 64 lowercase hexadecimal digits that the installers change when they put older data back ([PRD 0103](../../prds/Todo/0103-ai-capability.md)). Without the variable the service answers 503 to this question only.
 
+## Holds on a member's access
+
+`access-holds` and `access-holds/check` tell an application whether a member's access lasted without a break ([PRD 0103](../../prds/Todo/0103-ai-capability.md)). A trigger copies each changed policy into `access_hold_policy` while somebody has an open hold in the organization. The service compares each copy with all open holds and deletes it, before it answers and once a minute. Ended holds stay in `access_hold`. Both operations need Identity and `FP_DATA_MARK`, and answer 503 without one of them or while copies are left.
+
 ## Records for Audit
 
 Authorization delivers the records about grants between applications and refused calls ([PRD 0100](../../prds/Todo/0100-application-services.md)) to Audit when `FP_AUDIT_ORIGIN`, `FP_AUDIT_CA_FILE`, `FP_AUDIT_ISSUER` and `FP_AUDIT_KEY_FILE` (an Ed25519 PKCS#8 PEM writer key that Audit trusts with `audit:write`) are set. A part of them is an error at the start. Without them, and while Audit is away, the records stay in `service_event` and nothing deletes them. A record that Audit itself refuses (HTTP 400, 409, 413 or 422) is set aside, so that the others go on. It stays in `service_event` with `refused_at` and `refusal`, the log names its ID and how many are set aside, and it is sent again after a day. A refused key or an absent Audit sets nothing aside: all records wait. During an update an Audit of the earlier release refuses the new fields, so the records of that time arrive a day later. The installers provide the writer key `owner-authorization-audit`.

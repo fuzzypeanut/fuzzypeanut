@@ -465,6 +465,16 @@ impl Policy {
     // An explicit refusal or a missing ceiling (None) must never fall
     // through to an application-specific grant. Some(false) is no grant.
     fn decision(&self, actor: Uuid, check: &Check, ceiling: &Scope) -> Option<bool> {
+        self.decide(actor, check, ceiling, self.entitlements.iter())
+    }
+
+    /// `permits` for many members. The rules, of which there can be 20,000, are searched once.
+    pub fn permitted(&self, members: impl Iterator<Item = Uuid>, check: &Check, ceiling: &Scope) -> HashSet<Uuid> {
+        let rules: Vec<_> = self.entitlements.iter().filter(|rule| rule.action == check.action && rule.resource == check.resource).collect();
+        members.filter(|member| self.decide(*member, check, ceiling, rules.iter().copied()) == Some(true)).collect()
+    }
+
+    fn decide<'a>(&self, actor: Uuid, check: &Check, ceiling: &Scope, rules: impl Iterator<Item = &'a Entitlement>) -> Option<bool> {
         let member = self.members.get(&actor)?;
         let action = &check.action;
         if check.organization_id != check.resource.organization_id { return None; }
@@ -472,7 +482,7 @@ impl Policy {
         // An account rule needs an action grant from the member's scopes or roles. A group rule is itself
         // the operator's grant of that exact action and resource to the group's current members.
         let mut allowed = false;
-        for rule in &self.entitlements {
+        for rule in rules {
             if rule.action != *action || rule.resource != check.resource { continue; }
             let by_group = rule.group_id.as_ref().is_some_and(|group| member.group_ids.contains(group));
             if rule.actor_id != Some(actor) && !by_group { continue; }
