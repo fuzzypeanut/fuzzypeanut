@@ -3,7 +3,9 @@
 # phases of qualify.sh that need no second installation. Sourced by release-smoke.sh when FP_TEST_CANDIDATE is set,
 # after it installed the release with its own install.sh and compared every running image with suite.json.
 # FP_TEST_PHASES (default caldav) are the phases of foundation-applications.sh; with office and presenter it also covers
-# the automated part of gate G-5.
+# the automated part of gate G-5, but only at full load (FP_SUSTAIN_EDITORS unset). GitHub's runner is too small for that, so
+# the full load runs on another machine, on both targets. Its output is office-TARGET.txt, which goes beside the record in
+# docs/releases/ as VERSION-office-TARGET.txt; release-gates.py refuses the record without it.
 
 # The release under test is the one asked for: FP_TEST_CANDIDATE is the digest of its suite.json.
 candidate_digest() {
@@ -61,4 +63,11 @@ candidate() {
     check_helm_images
     pass "every platform service and application still runs the image that release $version pins"
     printf 'CANDIDATE %s %s on %s: %s\n' "$version" "$FP_TEST_CANDIDATE" "$target" "accessibility $phases" | tee -a "$results"
+    if [[ " $phases " == *' office '* && " $phases " == *' presenter '* && -z "${FP_SUSTAIN_EDITORS:-}" ]]; then
+        {
+            tail -1 "$results"
+            printf 'MACHINE %s, %s with %s logical processors, %s\n' "$([[ "${GITHUB_ACTIONS:-}" == true ]] && echo 'a GitHub runner' || echo 'not a GitHub runner')" "$(uname -m)" "$(nproc)" "$(date -u +%F)"
+            cat "$evidence/applications/qualification.txt"
+        } >"$evidence/office-$target.txt"
+    fi
 }

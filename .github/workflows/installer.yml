@@ -287,8 +287,9 @@ jobs:
           FP_TEST_OFFLINE: '1'
         run: bash tools/installer/tests/qualify.sh
       # PRD 0061: only when started by hand, from the pinned sources. The images are built from this checkout, so a green run
-      # alone does not prove gate G-5 of PRD 0095. Uses the new installation that the offline case above leaves.
-      - name: Sustain Office collaboration and the presenter windows
+      # does not prove gate G-5 of PRD 0095. Nor does the load: the runner is too small
+      # for six members in each application. Uses the new installation that the offline case above leaves.
+      - name: Sustain Office collaboration at reduced load, and the presenter windows
         if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 60
         env:
@@ -296,6 +297,7 @@ jobs:
           FP_EVIDENCE: ${{ runner.temp }}/evidence/office
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_TEST_PHASES: office presenter
+          FP_SUSTAIN_EDITORS: '2'
           FP_TEST_KEEP: '1'
         run: bash tools/installer/tests/foundation-applications.sh
       - name: Collect diagnostics
@@ -635,7 +637,7 @@ jobs:
             --require-hashes -r /tests/requirements.lock --dest /wheels
           bash tools/installer/tests/replicas.sh
       # As in clean-install, on a new Restricted K3s node: replicas.sh removed its own.
-      - name: Sustain Office collaboration and the presenter windows
+      - name: Sustain Office collaboration at reduced load, and the presenter windows
         id: office
         if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 60
@@ -645,6 +647,7 @@ jobs:
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_TARGET: helm
           FP_TEST_PHASES: office presenter
+          FP_SUSTAIN_EDITORS: '2'
           FP_TEST_KEEP: '1'
         run: bash tools/installer/tests/foundation-applications.sh
       - name: Collect diagnostics

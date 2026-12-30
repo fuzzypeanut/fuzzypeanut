@@ -65,7 +65,7 @@ From [PRD 0061](0061-foundation-release-qualification.md), all on AMD64 and on t
 | G-2 | No open critical or high finding without a reviewed exception, infrastructure images included; VersityGW and Presentations advisories | CI; owner for exceptions |
 | G-3 | Automated accessibility checks, and the manual screen-reader reviews | CI; owner |
 | G-4 | Recovery and revocation with several replicas; production failure and recovery; supported workload credential provisioning | Engineering |
-| G-5 | Sustained collaboration in Documents, Spreadsheets and Presentations | Engineering |
+| G-5 | Sustained collaboration in Documents, Spreadsheets and Presentations at full load, on Compose and Restricted K3s. It runs outside GitHub, whose runner is too small, and its output is part of the record ([how](../../docs/releases/README.md#the-office-test-at-full-load-g-5)) | Engineering |
 | G-6 | Shared-calendar CalDAV writes on signed Compose and K3s; the security and operational qualification of Contacts, Calendar and Files | Engineering |
 | G-7 | OIDC browser cases and seven-application replacement parity on Restricted K3s | Engineering |
 | G-8 | The other items marked *release* on the [owner checklist](../../docs/owner-checklist.md) | Owner |
