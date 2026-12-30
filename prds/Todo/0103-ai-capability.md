@@ -101,12 +101,13 @@ The operator can take a service off the list on purpose or by mistake, and the p
 | The list | Keys of the members for the service |
 | --- | --- |
 | Permits other servers or public hosts, but no longer this service | Deleted after 24 hours |
-| Permits no server and no public host, as after `outside-access model-servers off` | Deleted after 30 days |
-| Missing or unreadable | Nothing is deleted. The plugin does not start with such a list, so it uses no key either. |
+| Empty (permits no server and no public host, as after `outside-access model-servers off`) or missing | Deleted after 30 days |
+
+Without a list, or with one that it cannot read, the plugin does not start. So it uses no key and also deletes none until it runs again. Then it does what the table says.
 
 - The time counts from the moment at which the plugin first saw the service missing. This moment is stored in the database, so a restart does not change it. If the list changes from one row to the other, the moment stays and the time of the new row applies.
 - Until then the member and the administrator see that the key is stored and not usable, and when it will be deleted. Both can delete it at once.
-- If the service comes back before that, the key works again only if the entry is the same one with the same address, the member's [hold](#a-hold-on-a-members-access) still stands, and own models were not switched off in between. The time then starts anew with the next absence.
+- If the service comes back before that, the key works again only if the entry is the same one with the same address, the member's [hold](#a-hold-on-a-members-access) still stands (the access was never lost), and own models were not switched off in between. The time then starts anew with the next absence.
 
 ### A hold on a member's access
 
@@ -209,7 +210,7 @@ Example: suggesting a queue for mail to support@. Such work uses a **company mod
 
 For each member and for the organization: requests at once, requests in a minute and requests in a day. For each request: size of the input and of the answer. For company models also a daily number of tokens for a member and for the organization. All have defaults, and the administrator can change them.
 
-Each grant has limits of its own for a minute and a day, and also the limits of one member. All jobs of applications together get at most half of each limit of the organization: at once, in a minute, in a day, and tokens. Half is rounded down, so with a limit of 1 at once no job runs, and the settings say so. Otherwise anybody who writes to support@ could use up everybody's day.
+Each grant has limits of its own for a minute and a day, and also the limits of one member. All jobs of applications together get at most half of each limit of the organization: at once, in a minute, in a day, and tokens. Half is rounded down, but is at least 1. So with a limit of 1 at once, a running job can take the only place, and the settings say so. Otherwise anybody who writes to support@ could use up everybody's day.
 
 Requests with a member's own model count for the limits of requests, but not for tokens, because the organization does not pay for them.
 
@@ -299,7 +300,7 @@ Tests use a small server that answers in a fixed way. In addition, each supporte
 | AC-05 | With no member signed in: a call with a grant works. Refused: no grant, another connection, a member's own model, another organization. Withdrawal and restart during a job, and an attempt to fetch it with another grant. A mail with hostile instructions gives one of the allowed labels or an error, and changes nothing. |
 | AC-06 | Pieces through the real Gateway. After Stop, closing the page, sign-out, withdrawn access, and a connection, service or application that was withdrawn during the answer, the recording server sees its connection closed, with the time. Each time limit. A repeated job start leads to one request. |
 | AC-07 | Documents with hostile instructions, HTML, links and picture addresses: nothing is run, loaded or changed without the click. Undo restores the text. Database, logs and Audit are searched for the text of a request. |
-| AC-08 | Many requests at once at the last free place, for member, grant and organization. A grant at its limit leaves members their part, and so do many grants together. A request with an own model counts as a request and uses no tokens of the organization. A service that reports nothing, or a wrong number. A restart in the middle. |
+| AC-08 | Many requests at once at the last free place, for member, grant and organization. A grant at its limit leaves members their part, and so do many grants together, except where the limit is 1. Odd limits and a limit of 1. A request with an own model counts as a request and uses no tokens of the organization. A service that reports nothing, or a wrong number. A restart in the middle. |
 | AC-09 | A member rewrites text in a signed installation, alone and while a second member edits the same passage, also in suggesting mode |
 | AC-10 | The record of one measured machine and model. The suite with the AI plugin and a model on another machine, on the 4 GiB host. |
 | AC-11 | 0060 and the index point here |
