@@ -169,7 +169,8 @@ case "${1:-}" in
       -v "$work/conformance:/deps" "$python" python -m pip install --disable-pip-version-check --no-cache-dir \
       --require-hashes -r /requirements.lock --target /deps
     docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/deps -v "$work/conformance:/deps:ro" \
-      -v "$PWD/contracts:/contracts:ro" "$python" python -B /contracts/conformance/validate.py
+      -v "$PWD/contracts:/contracts:ro" "$python" \
+      sh -ec 'python -B /contracts/conformance/validate.py; python -B /contracts/services/conformance/selftest.py'
     docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/work/components/sdk-python \
       -v "$PWD:/work:ro" -w /work "$python" python -B -m unittest discover -s components/sdk-python/tests -p test_wire.py
     mkdir -p "${RUNNER_TEMP:?}/fp-npm" "$work/packages"
