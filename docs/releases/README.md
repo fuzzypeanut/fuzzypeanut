@@ -26,6 +26,6 @@ The workflow [Candidate qualification](../../.github/workflows/candidate.yml), s
 
 ## Release notes for the next release
 
-What an operator must know before the update. Copy it into the notes of the release and then clear it here. A [draft of the notes for 1.0.0](1.0.0-notes.md) exists, with [the evidence for each statement](1.0.0-notes-evidence.md).
+What an operator must know before the update. Copy it into the notes of the release and then clear it here. The [notes for 1.0.0](1.0.0-notes.md) have [the evidence for each statement](1.0.0-notes-evidence.md) beside them.
 
-- The Registry now refuses a new package that does not declare its settings. An installation from a source that was confirmed before the update but not yet downloaded is refused afterwards if its package has no declaration. Packages that are already stored keep working and can be reinstalled.
+Nothing yet.

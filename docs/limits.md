@@ -2,7 +2,7 @@
 
 For administrators: how much FuzzyPeanut holds, what a member sees at each limit, and what you can change.
 
-> **Draft for 1.0.0.** Limits can still change until then. The commits are in [the evidence file](releases/1.0.0-notes-evidence.md#limits).
+These are the limits of 1.0.0. The commits are in [the evidence file](releases/1.0.0-notes-evidence.md#limits).
 
 A limit refuses only what goes beyond it. Data that is already stored stays, and can be read and deleted.
 

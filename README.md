@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <em>Development preview. Not production ready.</em>
+  <em>Version 1.0.0 for Linux AMD64, with Docker Compose or Kubernetes.</em>
 </p>
 
 ---
@@ -20,15 +20,13 @@ This repository holds a complete rewrite of the project. The earlier FuzzyPeanut
 
 ## Project status
 
-**FuzzyPeanut is a functional development preview, and production release is blocked.**
+**1.0.0 is the first stable release.** What it holds and what it cannot do yet is in the [release notes](docs/releases/1.0.0-notes.md) and the [limits](docs/limits.md).
 
-- Seven native applications run together in one signed-in workspace on a private development installation, and their main workflows are verified by automated browser and service tests.
+- Seven native applications run together in one signed-in workspace, and their main workflows are verified by automated browser and service tests.
 - The applications work together through optional, versioned capabilities. Files shows Documents, Spreadsheets and Presentations items in its folders. Mail attaches files and Office copies and saves attachments to Files. See [How the applications work together](#how-the-applications-work-together).
 - Each application is signed and installed through the platform's own registry and deployment controller, so applications are not hard-coded into the platform.
-- There is **no public installer yet.** Running the full workspace today means reproducing a developer deployment ([INSTALL.md](INSTALL.md)).
-- Security review, accessibility review, Office format fidelity, ARM64 qualification, capacity measurement and a straightforward installer are still open. See [Current limitations](#current-limitations).
-
-Do not use this preview for real email or for data you cannot afford to lose.
+- One command installs it on one Linux machine ([INSTALL.md](INSTALL.md)). Keep it on a trusted private network. Its certificates come from its own certificate authority.
+- Still open: a security review by a person, a review with screen readers, the open findings in images of other projects, more complete Office formats, and ARM64. See [Current limitations](#current-limitations). Make backups, and keep a copy of them on another machine.
 
 ## Screenshots
 
@@ -45,7 +43,7 @@ These come from the real workspace and its test environments. All data shown is 
 
 ## Applications
 
-These seven applications are integrated on `main` and run together in the development workspace. Each one owns its own database and signed package. Version numbers are development pre-releases.
+Each of the seven applications owns its own database and signed package. The versions are those of the source that this commit pins in [`compat/suite.json`](compat/suite.json). The packages of the first stable release have version 1.0.0.
 
 | Application | What works today | Not yet done |
 | --- | --- | --- |
@@ -107,21 +105,21 @@ These are FuzzyPeanut formats. Recipients who do not use FuzzyPeanut receive a J
 
 ## Quick start
 
-There is no one-command public installer yet. Today you can do the following:
+On a Linux AMD64 machine with Docker, one command installs the platform and all seven applications:
 
-1. **Read and build the code.** Every component builds and tests in containers. See the [developer guide](docs/developer-guide.md).
-2. **Run a component's test suite** against disposable PostgreSQL and fixtures, for example `bash tools/distribution/qualify-ci.sh service files` using the pinned standalone Files source.
-3. **Reproduce the private development workspace** on a Linux machine with Docker by following [INSTALL.md](INSTALL.md). It is a developer fixture with manual steps, not a finished installer.
+```bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh | bash
+```
 
-A reproducible one-command installation of the complete suite is the top-priority requirement ([PRD](prds/Todo/0051-installation-complete-suite.md)). A guided household installer and an offline appliance image follow on the [roadmap](ROADMAP.md).
+Read [INSTALL.md](INSTALL.md) first: it has the requirements, the way to check the download, and the installation from source. To build or test the code, see the [developer guide](docs/developer-guide.md). A guided household installer and an offline appliance image are on the [roadmap](ROADMAP.md).
 
 ## System requirements
 
-The only qualified environment so far is a **development** environment:
+These are the tested environments:
 
 - Linux on **AMD64**. [ARM64 builds and qualification are paused until stable 1.0](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).
-- Docker Engine with the Compose v2 plugin, run by a user who can use Docker.
-- Kubernetes testing used disposable K3s clusters with the **Restricted** Pod Security Standard and Helm.
+- Docker Engine 28 or later with the Compose v2 plugin, run by a user who can use Docker.
+- Or Kubernetes with one node and Helm. The tests use disposable K3s clusters with the **Restricted** Pod Security Standard.
 - A current Chromium- or Firefox-based browser.
 
 Measured memory and disk use is in [INSTALL.md](INSTALL.md#2-prerequisites). Raspberry Pi-class hardware is a design goal, not a qualified target.
@@ -178,16 +176,16 @@ Start with the [developer guide](docs/developer-guide.md).
 
 | Target | State |
 | --- | --- |
-| Docker Compose: private development workspace | Working. It runs all seven applications on loopback. [INSTALL.md](INSTALL.md) |
+| Docker Compose on one machine | Supported, with all seven applications. [INSTALL.md](INSTALL.md) |
 | Docker Compose: isolated qualification fixtures | Used by every application's signed qualification |
-| Kubernetes (Helm, Restricted Pod Security) | Infrastructure, Shell and application lifecycle qualified in disposable K3s clusters. There is no complete public chart for the whole workspace yet. |
-| Production installation, household installer, appliance image | Not available. On the roadmap. |
+| Kubernetes with one node (Helm, Restricted Pod Security) | Supported, with all seven applications, by the same installer. [INSTALL.md](INSTALL.md#14-kubernetes-and-helm) |
+| Household installer, appliance image | Not available. On the roadmap. |
 
 ## Current limitations
 
-- **Not production ready.** Security findings, product acceptance scenarios and release review are open.
-- **No public installer.** The development deployment requires manual, developer-level steps and uses a local development certificate authority.
-- **Development signing identity.** First-party packages use the official `org.fuzzypeanut` namespace, but each installation still signs them with its own local development publisher key until the official release key is published ([PRD 0040](prds/Todo/0040-official-container-distribution.md)).
+- **Private networks only.** Public exposure, public DNS and certificates of a public authority are not supported yet.
+- **Security review.** AI agents [reviewed the seven applications](docs/security-review-1.0.md). No person has done a security review. The images of other projects, such as PostgreSQL, have [open findings](docs/infrastructure-findings.md).
+- **Signing.** The packages of a published release are signed with the project's release key. An installation from source signs them with a key of its own.
 - **Office compatibility** is limited to tested subsets of DOCX, ODT, XLSX, CSV, PPTX and ODP, through each editor's own import and export. Copies sent through Files and Mail use FuzzyPeanut's native formats only ([details](#how-the-applications-work-together)).
 - **Mail** is currently a client for existing providers. OAuth sign-in for public providers is not implemented yet, and testing used a synthetic mail server. Integrated domain mail hosting is planned and will remain optional.
 - **Not tested:** ARM64 hardware, a power failure of the machine, and more members at once than in the tests (six in each of three editors).
@@ -197,9 +195,9 @@ Start with the [developer guide](docs/developer-guide.md).
 
 In order of priority:
 
-1. A reproducible one-command installation of the complete suite.
-2. Complete security, accessibility, backup and recovery qualification.
-3. Cross-application follow-ups: standard Office formats in attachments, picking up newly installed providers, and resuming transfers after a reload.
+1. Mail hosting for your own domain, as an option.
+2. The reviews and tests that are still [open](#current-limitations), and ARM64.
+3. Cross-application follow-ups: standard Office formats in attachments, and resuming transfers after a reload.
 4. Build a guided household installer.
 5. Add Notes, Wiki, Tasks, Chat, Photos, Forms, Whiteboard and PDF.
 6. Optional local-first AI.
@@ -222,7 +220,7 @@ FuzzyPeanut is free and open-source software under the [Apache License 2.0](LICE
 
 | Topic | Where |
 | --- | --- |
-| Install and operate the development workspace | [INSTALL.md](INSTALL.md) |
+| Install and operate FuzzyPeanut | [INSTALL.md](INSTALL.md) |
 | Developer guide | [docs/developer-guide.md](docs/developer-guide.md) |
 | Detailed status and evidence | [STATUS.md](STATUS.md) |
 | How the public history relates to development | [docs/source-history.md](docs/source-history.md) |

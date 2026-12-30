@@ -86,7 +86,7 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 | Loss of a service or the node | `helm-replicas`: writes in all seven applications while service replicas, storage, PostgreSQL and the node are lost; every acknowledged write exists exactly once. Files without its storage | |
 | Load | Contacts: 25,000 records. Files: a 256 MiB file and a folder of 5,000 items | A Calendar measurement in a hosted run |
 | Real clients | rclone for WebDAV | Thunderbird, Apple and DAVx5 ([owner checklist](../../docs/owner-checklist.md)) |
-| Security review | AI agents reviewed all seven applications. The written record is ready, and comes with the release texts of 1.0.0 if the owner agrees | The owner's decision whether a person must review |
+| Security review | [Reviews of all seven applications by AI agents](../../docs/security-review-1.0.md), with the points that are open | The owner's decision whether a person must review |
 
 ### Follow-ups after 1.0
 

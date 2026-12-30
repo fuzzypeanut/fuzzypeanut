@@ -135,4 +135,4 @@ The check needs PyYAML from `contracts/conformance/generator-requirements.lock`.
 
 ## Support window
 
-Not applicable yet: no stable (1.0) release exists. After the first stable release, `docs/contracts.md` requires the previous major to stay supported and verified for six months after its replacement ships.
+From the first stable release, 1.0.0, on, `docs/contracts.md` requires the previous major to stay supported and verified for six months after its replacement ships.

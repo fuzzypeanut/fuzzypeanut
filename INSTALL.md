@@ -1,13 +1,13 @@
-# Installing and operating FuzzyPeanut (development preview)
+# Installing and operating FuzzyPeanut
 
-> **Read this first.** FuzzyPeanut is a development preview. Production release is blocked. The installer described here installs the complete suite on one Linux machine with Docker Compose, either from a published development release or by building from source. It uses a local development certificate authority. Keep it on loopback or a trusted private network, keep data synthetic, and do not connect real email accounts.
+> **Read this first.** The installer described here installs the complete suite on one Linux machine with Docker Compose, either from a published release or by building from source. It uses a certificate authority of its own. Keep it on loopback or a trusted private network.
 
 One command installs the platform and all seven native applications: Contacts, Documents, Spreadsheets, Presentations, Files, Mail and Calendar. It then prints a one-time invitation for the first administrator.
 
-From a published development release, with no clone and no build ([section 3](#3-install)):
+From a published release, with no clone and no build ([section 3](#3-install)):
 
 ```bash
-curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh | bash
 ```
 
 From source, building every image on this machine:
@@ -18,15 +18,13 @@ cd fuzzypeanut
 bash tools/installer/suite.sh install
 ```
 
-> **No release is published yet.** The release workflow cannot publish until the project's one-time GitHub setup and release keys exist ([PRD 0040](prds/Todo/0040-official-container-distribution.md), owner actions). Until then the `curl` line fails to download, and installing from source is the only way.
-
 ## Contents
 
 1. [Qualified environments](#1-qualified-environments)
 2. [Prerequisites](#2-prerequisites)
 3. [Install](#3-install)
     - [Using an external identity provider](#using-an-external-identity-provider)
-4. [Trust the development certificate](#4-trust-the-development-certificate)
+4. [Trust the installation's certificate](#4-trust-the-installations-certificate)
 5. [Enroll the first administrator](#5-enroll-the-first-administrator)
 6. [The two Shells and remote access](#6-the-two-shells-and-remote-access)
     - [Clients that share one address](#clients-that-share-one-address)
@@ -41,7 +39,6 @@ bash tools/installer/suite.sh install
     - [Removing one organization's data for good](#removing-one-organizations-data-for-good)
 14. [Kubernetes and Helm](#14-kubernetes-and-helm)
 15. [The private development deployment](#15-the-private-development-deployment)
-16. [Development versus future production installation](#16-development-versus-future-production-installation)
 
 ## 1. Qualified environments
 
@@ -52,7 +49,7 @@ bash tools/installer/suite.sh install
 | Linux AMD64, Docker Engine with the containerd image store, Compose and buildx | Complete-suite install, enrollment, all seven applications, restart, Docker daemon restart, backup, removal and restore are qualified on every change by the `Complete-suite installer` workflow on clean GitHub-hosted AMD64 Ubuntu runners |
 | K3s with Restricted Pod Security and Helm, single node | The same complete-suite qualification with `FP_TARGET=helm`, on AMD64, by the same workflow's `helm` job ([section 14](#14-kubernetes-and-helm)) |
 | macOS, Windows, Docker Desktop, rootless Docker, Podman | Not tested |
-| Public exposure, public DNS, real certificates | Not supported in this preview |
+| Public exposure, public DNS, real certificates | Not supported |
 
 ## 2. Prerequisites
 
@@ -74,24 +71,24 @@ bash tools/installer/suite.sh install
 
 ## 3. Install
 
-### From a published development release
+### From a published release
 
-Each merge to `main` publishes a signed development release, not for production: every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Installing one needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes. Releases support Linux AMD64 (x86-64) only; ARM64 is not supported yet, and `install.sh` refuses such a machine before it downloads anything.
+A release consists of every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Stable releases are at `https://fuzzypeanut.github.io/fuzzypeanut/stable/`. Each merge to `main` also publishes a signed development release at `https://fuzzypeanut.github.io/fuzzypeanut/dev/`. It is for testing only, and gets no security fixes. Installing a release needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes. Releases support Linux AMD64 (x86-64) only; ARM64 is not supported yet, and `install.sh` refuses such a machine before it downloads anything.
 
 ```bash
-curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh | bash
 ```
 
 `install.sh` downloads the installer bundle, `fuzzypeanut-installer.tar.gz`, and verifies its signature with the FuzzyPeanut publisher key it carries. Nothing is unpacked or run unless the signature verifies. It then unpacks the bundle to `~/.local/share/fuzzypeanut-installer/<version>` (or `FP_INSTALLER_DIR`) and runs its `suite.sh install`. That installer installs its own release and no other:
 
 1. It downloads `suite.json` and `suite.sig` and verifies them with the publisher key. It refuses a `suite.json` of another version, one that names another installer bundle than its own, or one of another release channel.
-2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. The installer also checks that the index is the development source's. An expired index is refused.
+2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. The installer also checks that the index is the one of its own channel, stable or development. An expired index is refused.
 3. It fetches every platform, infrastructure and application image by digest, checks every blob against its digest, and loads the images into Docker's image store. Nothing pulls them again later, so running, `start`, `stop`, `backup`, `restore` and `reissue-certificates` need neither GitHub Pages nor GHCR.
 4. It installs the seven applications from the release's tree, copied to `FP_HOME/runtime/sources/official` as the **official** local directory source. The platform fetches, verifies, provisions and activates each one, trusting the release publisher key for the `org.fuzzypeanut` namespace.
 
 The rest of the installation is the same as from source, below. Run later commands with the unpacked installer, for example `bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh status`.
 
-**Verifying the files yourself.** If you do not want to pipe `curl` into `bash`, download `install.sh` and `install.sh.sig` (or the bundle and its `.sig`) from the same address, save the publisher public key printed in `install.sh` as `publisher.pem`, check its fingerprint against the one in `tools/installer/official-release.json` in the repository, and run, for each file:
+**Verifying the files yourself.** If you do not want to pipe `curl` into `bash`, download `install.sh` and `install.sh.sig` (or the bundle and its `.sig`) from the same address, save the publisher public key printed in `install.sh` as `publisher.pem`, check its fingerprint against `publisher.fingerprint` in `tools/installer/official-release-stable.json` in the repository (for a development release: `official-release.json`), and run, for each file:
 
 ```bash
 openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.sig -in install.sh
@@ -102,7 +99,7 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 | Variable | Meaning |
 | --- | --- |
 | `FP_MIRROR` | A mirror directory or an HTTPS copy of one; nothing else is contacted |
-| `FP_RELEASE_URL` | Where the release tree is served (default `https://fuzzypeanut.github.io/fuzzypeanut/dev/`) |
+| `FP_RELEASE_URL` | Where the release tree is served. The default is the address of the installer's own channel: `https://fuzzypeanut.github.io/fuzzypeanut/stable/`, or `…/dev/` for a development release |
 | `FP_IMAGE_REGISTRY` | A registry holding the release's images under the same digests (default `ghcr.io/fuzzypeanut`); a loopback registry is reached over plain HTTP |
 | `FP_INSTALLER_DIR` | Where `install.sh` unpacks the installer |
 
@@ -112,7 +109,7 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
-**Stable releases.** None has been published yet; `/stable/` will hold them from 1.0.0 on ([PRD 0095](prds/Todo/0095-stable-releases.md)). They are installed, updated and verified in the same way, with `https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh` and the keys in `tools/installer/official-release-stable.json`. A stable installation only updates to stable releases. An installation moves from development to stable with its data, once, by an `update` with the stable address:
+**From development to stable.** A stable installation only updates to stable releases. An installation moves from development to stable with its data, once, by an `update` with the stable address:
 
 ```bash
 curl -fsS https://fuzzypeanut.github.io/fuzzypeanut/stable/suite.json | jq -r .candidate.version        # made from this development release
@@ -126,7 +123,7 @@ FP_RELEASE_URL=https://fuzzypeanut.github.io/fuzzypeanut/stable/ \
 
 A refused installation stays as it is. After the step it follows stable releases, and its installer refuses development releases. Only `rollback` returns to the development release, from the backup made before the update; whatever was written since is lost.
 
-**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
+**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
 
 ### From source
 
@@ -209,7 +206,7 @@ With an external provider:
 - **Kubernetes:** the same variables work with `FP_TARGET=helm`. The chart value `identity.provider: oidc` then requires `oidcProviders` entries for both Shells ([section 14](#14-kubernetes-and-helm)).
 - Installing from a published release with `FP_IDENTITY=oidc` is not available yet, because releases don't carry the OIDC adapter image. Install from a clone.
 
-## 4. Trust the development certificate
+## 4. Trust the installation's certificate
 
 Both Shells use certificates issued by the installation's local CA, `runtime/development-ca.crt` in `FP_HOME`.
 
@@ -300,7 +297,7 @@ An update can also bring a route with a new permission that every member needs. 
 
 - **Databases.** One PostgreSQL instance on the persistent Compose volume, with a separate database and roles for each service and application.
 - **Files content.** A private S3-compatible provider (VersityGW) on an internal network and a persistent Compose volume. It publishes no host port, and browsers never receive its credentials. The default quota is 10 GiB per member. All limits of the applications are in [Limits](docs/limits.md).
-- **Mail.** Mail 1.0 connects to existing mail servers with IMAP and SMTP. By default it can reach no outbound host. `suite.sh outside-access mail-public-hosts on` allows public hosts ([below](#access-to-servers-outside)). Many public providers require OAuth, which is not implemented yet. Hosting mail for your own domain is not part of 1.0 and is planned next ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). **Development previews only: do not connect real email accounts.**
+- **Mail.** Mail 1.0 connects to existing mail servers with IMAP and SMTP. By default it can reach no outbound host. `suite.sh outside-access mail-public-hosts on` allows public hosts ([below](#access-to-servers-outside)). Many public providers require OAuth, which is not implemented yet. Hosting mail for your own domain is not part of 1.0 and is planned next ([PRD](prds/Todo/0058-integrated-mail-hosting.md)).
 - **A private mail server.** To offer a household IMAP/SMTP server, for example one on your own network or one whose certificate comes from your own certificate authority, describe it in a JSON file and run `bash tools/installer/suite.sh mail-servers FILE`. The command validates the list, replaces any earlier one, and restarts Mail. Members then pick the server by name when they connect an account.
 
   ```json
@@ -439,7 +436,7 @@ Content that was deleted during the backup can come back in the storage, where n
 
 ### Updating and rolling back
 
-To update a source installation, bring the checkout to the new release (for example `git pull`), then run the command below. A release installation runs `update` with its installer instead ([section 3](#from-a-published-development-release)); the steps are the same, except that step 2 downloads and verifies the new release's images by digest instead of building them.
+To update a source installation, bring the checkout to the new release (for example `git pull`), then run the command below. A release installation runs `update` with its installer instead ([section 3](#from-a-published-release)); the steps are the same, except that step 2 downloads and verifies the new release's images by digest instead of building them.
 
 ```bash
 bash tools/installer/suite.sh update
@@ -615,7 +612,7 @@ When no other organization uses the application or has kept its data, the deploy
 - Each application runs as one instance. The controller creates no more, the admission policy refuses a workload with another number, and there is no setting for it. Do not scale the applications by hand: Documents, Spreadsheets and Presentations each let PostgreSQL build one large content at a time, and the largest workbook can take about 1,170 MiB there. PostgreSQL's limit of 2560 MiB is fixed in the chart and meant for one instance of each ([Limits](docs/limits.md#memory-of-the-database)).
 - The controller can create and remove workloads, but it can read no Secret. It enrolls each workload into a credential Secret of its own and gives it egress to DNS, PostgreSQL, Authorization and Audit only. Files may also reach the bundled object storage. The secrets it generates, such as Mail's sealing key, live only in its `fp-generated-*` Secrets, so `backup` saves them, with the package store, and `restore` writes them back.
 - The fetcher reads local sources from the `sources` volume claim, a copy of `FP_HOME/runtime/sources`. To offer another local directory source, put it in `FP_HOME/runtime/sources/NAME` as on Compose, then run `suite.sh sync-sources`; the Administrative Shell then adds it as `file:///sources/NAME/`.
-- The kubelet runs each application by the digest reference its signed release approves. From a clone, the installer loads this checkout's images into the node and names each under that reference. From a published release ([section 3](#from-a-published-development-release)), it loads the verified platform, infrastructure, helper and application images under the exact references `suite.json` and the source index name, and the chart runs the platform by those references; a node image already holding other content under one of those names is replaced. A plugin from another source needs its image in the node or in a registry mirror the node uses.
+- The kubelet runs each application by the digest reference its signed release approves. From a clone, the installer loads this checkout's images into the node and names each under that reference. From a published release ([section 3](#from-a-published-release)), it loads the verified platform, infrastructure, helper and application images under the exact references `suite.json` and the source index name, and the chart runs the platform by those references; a node image already holding other content under one of those names is replaced. A plugin from another source needs its image in the node or in a registry mirror the node uses.
 
 Requirements:
 - Everything from [Prerequisites](#2-prerequisites) except the Compose plugin. From a clone, Docker still builds the images; a published release needs neither `git` nor buildx.
@@ -647,14 +644,3 @@ With `outside-access calendar-subscriptions` the chart's `fp-egress-profile-cale
 ## 15. The private development deployment
 
 `components/deploy/owner-dev.sh` operates the maintainers' long-running development workspace on ports 18443 and 18444. It predates the suite installer and drives some steps manually. See [components/deploy/owner-dev.md](components/deploy/owner-dev.md). New installations should use `tools/installer/suite.sh`.
-
-## 16. Development versus future production installation
-
-| | Development preview (today) | Production installation (future) |
-| --- | --- | --- |
-| Install | `suite.sh` source build on Docker Compose | Released images, guided installer, supported Helm release, appliance image |
-| Certificates | Local CA | Real certificates and DNS |
-| Publisher identity | Local key generated per installation | Release signing keys and published trust roots |
-| Mail | No outbound access unless enabled; no OAuth | Approved real providers |
-| Upgrade | Not yet automated | Qualified upgrade and rollback |
-| Status | Functional preview | Blocked pending security, accessibility, recovery and release qualification |
