@@ -249,6 +249,10 @@ Tests that the security review of the contracts asks for:
 
 Out of scope: a message broker, shared retries, events for many applications, calls between installations, provider addresses given by a user, and choosing a provider automatically when one fails.
 
+## When 0100 and 0102 are joined
+
+The installer's carry-over of permissions (0102, migration 0029 of Authorization) writes a row for Audit into `policy_operator_journal`: `event_id`, actor `fp.installer`, action `fp.permissions.replace`, target the plugin ID. The pairs of permissions stay in Authorization. Nobody delivers these rows yet. Whoever is joined second adds one migration with a number above 0029: `delivered_at`, `refused_at` and `refusal` in that table, and `service_events_waiting()`, `service_event_delivered` and `service_event_refused` for both tables. Rows without an `event_id` are older and are not delivered.
+
 ## Before 1.0.0
 
 **Done, checked on 2026-12-30.** Point 1 is on the main branch of Presentations: unknown objects are kept, and a file of a later version is refused (`src/model/serialize.ts`). Points 2 and 3 are in the [manifest contract](../../contracts/plugin-manifest.md#fields-added-later). The platform range stays unchecked, and the contract says so.
