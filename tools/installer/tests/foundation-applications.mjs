@@ -349,6 +349,58 @@ const created = async (api, plugin, title) => (await api('POST', plugin, '/resou
 // The editors look for a draft for up to 120 s while the service is away.
 const draftSearch = 125_000
 class Untaken extends Error {}
+// A workbook above 4 MiB is stored and read in parts, as its own frontend does.
+async function readWorkbook(api, id) {
+  const path = '/workbooks?id=' + id
+  const whole = await api('GET', 'spreadsheets', path, undefined, [200, 413])
+  if (whole) return whole
+  const parts = []
+  for (let part, next = ''; !part || part.nextOffset !== null; next = `&version=${part.revision}&offset=${part.nextOffset}`) {
+    part = await api('GET', 'spreadsheets', path + '&operation=chunk' + next)
+    parts.push(Buffer.from(part.contentChunk, 'base64url'))
+    if (part.nextOffset === null) return {...part, content: JSON.parse(Buffer.concat(parts).toString())}
+  }
+}
+async function storeWorkbook(api, content) {
+  const id = randomUUID(), bytes = Buffer.from(JSON.stringify(content)), size = 512 * 1024
+  const route = offset => `/workbooks?operation=import&id=${id}&offset=${offset}`
+  for (let offset = 0; offset < bytes.length; offset += size) {
+    await api('PUT', 'spreadsheets', route(offset), {data: bytes.subarray(offset, offset + size).toString('base64url')})
+  }
+  await api('POST', 'spreadsheets', route(bytes.length))
+  return id
+}
+// The application's own "Large dataset" example, 8 cells and 3 formulas in each row and a summary with 20 SUMIFS, SUMIF
+// and COUNTIF over whole columns, from column G, so that the members type beside it. The units of five rows come from the
+// members' counters, so each counter calculates a row and the whole summary again.
+function transactions(content, rows) {
+  const [sheet] = content.sheets
+  const regions = ['North', 'South', 'East', 'West', 'Central'], prices = [12.5, 24, 7.25, 3.4, 49.99, 18]
+  const products = ['Widget', 'Gadget', 'Doohickey', 'Sprocket', 'Gizmo', 'Thingamajig']
+  const date = {fmt: 'yyyy-mm-dd'}, money = {fmt: '$#,##0.00'}
+  const cells = ['Date', 'Region', 'Product', 'Units', 'Unit price', 'Revenue', 'Cost', 'Profit'].map((v, column) => [0, 6 + column, {v}])
+  for (let row = 1; row <= rows; row++) {
+    const at = row + 1, editor = row - 1000
+    cells.push([row, 6, {v: 45292 + (row * 37) % 730, s: date}], [row, 7, {v: regions[(row * 7) % 5]}], [row, 8, {v: products[(row * 11) % 6]}],
+      [row, 9, editor >= 0 && editor < 5 ? {f: `1+MOD(ROUND(${'ABCDE'[editor]}2/${100 ** editor},0),40)`} : {v: 1 + (row * 13) % 40}],
+      [row, 10, {v: prices[(row * 11) % 6], s: money}], [row, 11, {f: `J${at}*K${at}`, s: money}],
+      [row, 12, {f: `L${at}*0.62`, s: money}], [row, 13, {f: `L${at}-M${at}`, s: money}])
+  }
+  const data = `'${sheet.name}'!`, column = name => `${data}${name}:${name}`
+  const summary = [['Region', 'Revenue', 'Profit', 'Units', 'Orders', 'Avg order'].map(v => ({v})),
+    ...regions.map((v, index) => [{v}, ...[`SUMIFS(${column('L')},${column('H')},A${index + 2})`, `SUMIFS(${column('N')},${column('H')},A${index + 2})`,
+      `SUMIF(${column('H')},A${index + 2},${column('J')})`, `COUNTIF(${column('H')},A${index + 2})`, `B${index + 2}/E${index + 2}`].map(f => ({f}))]),
+    [{v: 'Total'}, ...['SUM(B2:B6)', 'SUM(C2:C6)', 'SUM(D2:D6)', 'SUM(E2:E6)', 'B7/E7'].map(f => ({f}))],
+    [{v: 'Check'}, {f: `SUM(${column('L')})`}, {f: 'B8=B7'}]]
+  const second = {...structuredClone(sheet), id: 'summary', name: 'Summary', cells: summary.flatMap((line, row) => line.map((cell, at) => [row, at, cell]))}
+  sheet.cells = cells
+  sheet.meta = {...sheet.meta, dims: {rows: rows + 200, cols: 26}}
+  content.sheets = [sheet, second]
+  const all = content.sheets.flatMap(({cells}) => cells)
+  measure(`the workbook has ${all.length} cells and ${all.filter(([, , cell]) => cell.f).length} formulas, ${JSON.stringify(content).length} bytes`)
+  return content
+}
+
 const adapters = {
   Documents: {
     plugin: 'documents', editors: 6,
@@ -426,6 +478,7 @@ const adapters = {
     async prepare(api) {
       const id = await created(api, 'spreadsheets', 'Sustained workbook')
       const {revision, content} = await api('GET', 'spreadsheets', '/workbooks?id=' + id)
+      if (process.env.FP_SUSTAIN_ROWS) return storeWorkbook(api, transactions({...content, title: 'Sustained workbook'}, Number(process.env.FP_SUSTAIN_ROWS)))
       const cells = []
       // The 12,000-row ledger of the Increment 1 measurement (60,000 cells, 24,000 formulas) from column G.
       for (let row = 0; row < 12000; row++) {
@@ -489,7 +542,7 @@ const adapters = {
       await page.getByRole('button', {name: 'Discard draft', exact: true}).click()
       return draft
     },
-    content: async (api, id) => JSON.stringify((await api('GET', 'spreadsheets', '/workbooks?id=' + id)).content),
+    content: async (api, id) => JSON.stringify((await readWorkbook(api, id)).content),
     // The next edit replaces the counter, so a draft with a newer counter and the formula of this edit has it too. So does
     // a draft with the next formula: it is typed after this counter. The next counter may then be there half typed, because
     // the application puts the text of an open cell in the draft when the page is replaced.
@@ -508,7 +561,7 @@ const adapters = {
       return written.filter(k => k <= newest)
     },
     async stored(api, id, counts) {
-      const {content} = await api('GET', 'spreadsheets', '/workbooks?id=' + id)
+      const {content} = await readWorkbook(api, id)
       const cells = new Map(content.sheets[0].cells.map(([row, column, cell]) => [`${row}:${column}`, cell]))
       const missing = []
       counts.slice(0, 5).forEach((count, index) => {
@@ -663,6 +716,8 @@ async function sustain(name, adapter, seconds, restart) {
   const drafts = Array.from({length: 6}, () => [])
   // When each member's page was covered: [from, to], without the end while it still is.
   const covers = Array.from({length: 6}, () => [])
+  // How often the pages ask whether they may still show the application.
+  const questions = {'/api/v1/registry/contributions': 0, '/api/v1/session/organizations': 0}
   try {
     const people = (await accounts()).slice(0, 6)
     const contexts = await Promise.all(people.map(person => newContext(browser, person)))
@@ -677,6 +732,10 @@ async function sustain(name, adapter, seconds, restart) {
         if (message.text() === 'fp-cover off') { covers[index].at(-1)?.push(Date.now()); log(`member ${index} page uncovered`) }
       })
       page.on('pageerror', error => log(`member ${index} page error: ${error.message}`))
+      page.on('request', request => {
+        const path = new URL(request.url()).pathname
+        if (path in questions) questions[path]++
+      })
       page.on('response', response => {
         if (response.status() >= 400 && response.url().includes('org.fuzzypeanut.' + adapter.plugin)) {
           log(`member ${index} HTTP ${response.status()} ${response.request().method()} ${new URL(response.url()).pathname.split('.').at(-1)}`)
@@ -750,7 +809,7 @@ async function sustain(name, adapter, seconds, restart) {
       }
     }
     const shown = page => page.evaluate(() => performance.timeOrigin)
-    const resume = async index => {
+    const deal = async index => {
       if (!interrupted[index]) return
       interrupted[index] = false
       const page = pages[index]
@@ -822,6 +881,13 @@ async function sustain(name, adapter, seconds, restart) {
         await page.keyboard.press('Escape').catch(() => {})
         throw error
       }
+    }
+    // One after the other for each member: a second reload must not let two of them type in the same page at once.
+    const dealing = pages.map(() => Promise.resolve())
+    const resume = index => {
+      const turn = dealing[index].then(() => deal(index))
+      dealing[index] = turn.catch(() => {})
+      return turn
     }
 
     await restart.arrive()
@@ -937,7 +1003,7 @@ async function sustain(name, adapter, seconds, restart) {
     const heap = await (await contexts[0].newCDPSession(pages[0])).send('Runtime.getHeapUsage')
     const result = {duration, members: 6, editors: adapter.editors, edits: edits.length, contentBytes: bytes, openMs,
       steadyMs: summary(times.steady), restartMs: summary(times.restart), awayMs: summary(times.away), recoveriesMs: recoveries.sort((a, b) => a - b), settledMs,
-      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, covers: covers.flat().length,
+      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, questions, covers: covers.flat().length,
       coveredMs: summary(covers.flat().map(([from, to = Date.now()]) => to - from)), untaken: untaken.length, late: late.length, recovered: recovered.length, divided: divided.length, lost: lost.length, vanished: vanished.length, restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
     measure(`${name} ${JSON.stringify(result)}`)
     await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, recovered, divided, lost, vanished, untaken, late, covers, replacements, events, saveStates, drafts, acknowledged,

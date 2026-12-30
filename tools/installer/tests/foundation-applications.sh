@@ -11,6 +11,8 @@
 #   FP_PROJECT, FP_APP_PORT, FP_ADMIN_PORT, FP_COMPOSE_OVERRIDE  as suite.sh reads them, to run beside other suites
 #   FP_TEST_K3S_NODE, FP_TEST_K3S_PORT  the node's container name and API port   default fp-ci-k3s, 6443
 #   FP_SUSTAIN_SECONDS     length of the sustained edit                         default 300
+#   FP_SUSTAIN_APPS        only these, such as Spreadsheets                    default all three
+#   FP_SUSTAIN_ROWS        rows of a large workbook, 8 cells each, instead of the usual 60,000 cells
 #   FP_TEST_PHASES         phases to run                                        default "caldav office presenter"
 #   FP_PRESENTER_CASES     cases of the presenter phase, such as "P6 P7"         default all
 #   FP_TEST_SUITE          suite.sh of a finished installation of a published release (candidate.sh); default this checkout's
@@ -41,7 +43,7 @@ browser() {
     shift
     browser_run --shm-size 2g -e "FP_APP_ORIGIN=https://fp-app.localhost:$FP_APP_PORT" \
         -e "FP_ADMIN_ORIGIN=https://fp-admin.localhost:$FP_ADMIN_PORT" -e FP_ORGANIZATION=household \
-        -e FP_SUSTAIN_SECONDS -e FP_SUSTAIN_APPS -e FP_PRESENTER_CASES -v "$work:/state" -v "$evidence:/evidence" \
+        -e FP_SUSTAIN_SECONDS -e FP_SUSTAIN_APPS -e FP_SUSTAIN_ROWS -e FP_PRESENTER_CASES -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/$script:/fixture-test/test.mjs:ro" -- /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 editors=(documents spreadsheets presentations)
