@@ -377,7 +377,7 @@ impl Prepared {
                 app.authority("check", &question),
                 sides(app, org, &self.pair, Some(self.installations)),
                 async { self.access.resolve().await.map_err(|status| if status == DENIED { failed("CALL_DENIED") } else { no_answer() }) },
-                async { self.access.workload_ready(&self.binding).await.map_err(|status| if status == DENIED { failed("CALL_DENIED") } else { no_answer() }) },
+                async { self.access.workload_ready(&self.binding, None).await.map_err(|status| if status == DENIED { failed("CALL_DENIED") } else { no_answer() }) },
             )?;
             if binding != self.binding || !serves(&now, self.kind, &self.access.method, &self.operation, &binding)? {
                 return Err(failed("CALL_DENIED"));
@@ -690,7 +690,7 @@ async fn prepare(app: &Arc<App>, caller: &Party, call: &Admitted, admission: &Va
         request["depth"] = answer["depth"].clone();
         delegated = Some(proof);
     }
-    let ready = access.workload_ready(&binding).await.map_err(|_| failed("PROVIDER_UNAVAILABLE"))?;
+    let ready = access.workload_ready(&binding, None).await.map_err(|_| failed("PROVIDER_UNAVAILABLE"))?;
     let issued = app.authority("issue", &request).await?;
     let token = text(&issued, "token")?.to_owned();
     let installations = sides.installations;

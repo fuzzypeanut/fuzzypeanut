@@ -191,7 +191,7 @@ impl Person {
         let binding = crate::within_limit(access.route()).await?;
         if !offers_route(offer, &binding) { return Err(conflict("INTERFACE_UNAVAILABLE")); }
         // The person asks about a destination and does not use the provider, so it gets nothing to act for them with.
-        let (proof, _) = crate::within_limit(access.delegated(&binding, false)).await.map_err(crate::plain)?;
+        let (proof, _) = crate::within_limit(access.delegated(&binding, false, None)).await.map_err(crate::plain)?;
         let (workload, _) = access.peer(&binding)?;
         let request = workload.peer.client.get(workload.peer.url(&access.path, None)).bearer_auth(proof)
             .header(header::ACCEPT, "application/json");
@@ -340,7 +340,7 @@ pub(crate) async fn providers(State(app): State<Arc<App>>, query: std::result::R
                 let path = offer["path"].as_str().filter(|path| canonical_path(path)).ok_or(UNAVAILABLE)?.to_owned();
                 let access = Access { app: person.app.clone(), org: person.organization.clone(), method: Method::GET, path,
                     handle: person.handle.clone(), capability: None };
-                let checked = timeout(CHECK_TIMEOUT, repeated(|| async {
+                let checked = timeout(CHECK_TIMEOUT, repeated(|_| async {
                     let binding = access.route().await?;
                     if !offers_route(&offer, &binding) { return Err(DENIED); }
                     access.authorize(&binding).await.map(|_| ())

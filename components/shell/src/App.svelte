@@ -58,7 +58,7 @@
   import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
-  import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
+  import {askForConfirmation, refreshCatalog} from './catalog-refresh'
   import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
   import {importApplication} from './application-module'
   import {applicationServices} from './application-services'
@@ -467,7 +467,7 @@
     async function refreshMembership() {
       try {
         const {organizations: allowed, organizationLabels: labels, multipleOrganizations} =
-          await retryTransportOnce(signal => discovery.organizations(signal), refreshSignal(controller.signal))
+          await askForConfirmation(signal => discovery.organizations(signal), controller.signal)
         if (controller.signal.aborted) return
         organizations = allowed
         organizationLabels = labels ?? {}
@@ -508,8 +508,7 @@
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refreshApplications() {
-      const refresh = await refreshCatalog(signal => discovery.applications(selected, signal),
-        refreshSignal(controller.signal), loaded)
+      const refresh = await refreshCatalog(signal => discovery.applications(selected, signal), controller.signal, loaded)
       if (controller.signal.aborted) return
       if (refresh.status === 'ready') {
         catalog = refresh.catalog.applications

@@ -39,9 +39,11 @@ impl Attempts {
     }
 
     /// Records an attempt that ended at `now`. Returns the pause that follows, if the outcome is a new one. An engine or a
-    /// Registry that did not answer in time says nothing about the application, so its pauses do not grow for that.
-    fn tried(&mut self, now: Instant, failure: Option<&'static str>) -> Option<Duration> {
-        let pause = if matches!(failure, Some("ADAPTER_UNAVAILABLE" | "HANDOFF_UNAVAILABLE")) {
+    /// Registry that did not answer in time says nothing about the application, so its pauses do not grow for that. They do
+    /// if the attempt `took` as long as the engine may work on a change, because the others wait for it each time.
+    fn tried(&mut self, now: Instant, took: Duration, failure: Option<&'static str>) -> Option<Duration> {
+        let silent = matches!(failure, Some("ADAPTER_UNAVAILABLE" | "HANDOFF_UNAVAILABLE"));
+        let pause = if silent && took < executor::CHANGE_LIMIT {
             INTERVAL
         } else {
             self.tries = self.tries.saturating_add(1);
@@ -140,13 +142,14 @@ impl Repairs {
                 continue;
             }
             if Instant::now() < attempts.next { continue; }
+            let began = Instant::now();
             let failure = match restart(install).await {
                 Ok(()) => None,
                 // The Pods of the removed workload are still ending; nothing was tried.
                 Err("ADAPTER_WORKLOAD_DELETING") => continue,
                 Err(error) => Some(error),
             };
-            if let (Some(pause), Some(error)) = (attempts.tried(Instant::now(), failure), failure) {
+            if let (Some(pause), Some(error)) = (attempts.tried(Instant::now(), began.elapsed(), failure), failure) {
                 eprintln!("{error} starting {plugin} ({request}) again; next attempt in {} seconds", pause.as_secs());
             }
         }
@@ -185,7 +188,7 @@ pub fn hold() -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::{Attempts, LONGEST, Repairs, STEADY, pause};
-    use crate::handoff::ActiveInstall;
+    use crate::{executor, handoff::ActiveInstall};
     use std::{cell::RefCell, sync::Arc, time::{Duration, Instant}};
 
     #[tokio::test]
@@ -223,7 +226,7 @@ mod tests {
         while now < start + Duration::from_secs(3600) {
             assert!(attempts.found(true));
             if now >= attempts.next {
-                attempts.tried(now, None);
+                attempts.tried(now, Duration::ZERO, None);
                 tries += 1;
             }
             assert!(attempts.found(false) && !attempts.steady(now));
@@ -236,13 +239,16 @@ mod tests {
 
     #[test]
     fn a_failure_is_reported_once_until_it_changes() {
-        let now = Instant::now();
+        let (now, brief) = (Instant::now(), Duration::from_secs(3));
         let mut attempts = Attempts::new(now);
-        assert_eq!(attempts.tried(now, Some("ADAPTER_START_FAILED")), Some(Duration::from_secs(10)));
-        assert_eq!(attempts.tried(now, Some("ADAPTER_START_FAILED")), None);
+        assert_eq!(attempts.tried(now, brief, Some("ADAPTER_START_FAILED")), Some(Duration::from_secs(10)));
+        assert_eq!(attempts.tried(now, brief, Some("ADAPTER_START_FAILED")), None);
         // Silence is reported as well, and does not make the pauses longer.
-        assert_eq!(attempts.tried(now, Some("ADAPTER_UNAVAILABLE")), Some(Duration::from_secs(10)));
-        assert_eq!(attempts.tried(now, Some("ADAPTER_CREATE_FAILED")), Some(Duration::from_secs(40)));
+        assert_eq!(attempts.tried(now, brief, Some("ADAPTER_UNAVAILABLE")), Some(Duration::from_secs(10)));
+        assert_eq!(attempts.tried(now, brief, Some("ADAPTER_CREATE_FAILED")), Some(Duration::from_secs(40)));
+        // Except after a change that the engine did not finish within its limit.
+        attempts.tried(now, executor::CHANGE_LIMIT, Some("ADAPTER_UNAVAILABLE"));
+        assert_eq!(attempts.next, now + Duration::from_secs(80));
         assert!(attempts.found(true) && !attempts.found(true));
     }
 }
