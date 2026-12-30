@@ -1,8 +1,12 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from 'svelte'
   import Button from './Button.svelte'
-  let { open = $bindable(false), title, children, footer }: {open?: boolean; title: string; children: Snippet; footer?: Snippet} = $props()
+  // focusHeading starts at the title and not at the first control: for a decision that must be read first.
+  let { open = $bindable(false), title, children, footer, focusHeading = false, describedBy }: {
+    open?: boolean; title: string; children: Snippet; footer?: Snippet; focusHeading?: boolean; describedBy?: string
+  } = $props()
   let dialog: HTMLDialogElement
+  let headingElement: HTMLHeadingElement
   const heading = $props.id()
   let previousFocus: HTMLElement | undefined
 
@@ -18,11 +22,12 @@
       const active = dialog.ownerDocument.activeElement
       previousFocus = active instanceof HTMLElement ? active : undefined
       dialog.showModal()
+      if (focusHeading) headingElement.focus()
     }
     if (!open && dialog.open) dialog.close()
   })
 </script>
-<dialog class="fp-dialog" bind:this={dialog} aria-labelledby={heading} onclose={() => {
+<dialog class="fp-dialog" bind:this={dialog} aria-labelledby={heading} aria-describedby={describedBy} onclose={() => {
     // Restore focus only if nothing else took it meanwhile, such as a view moving focus to its result.
     const active = dialog.ownerDocument.activeElement
     if (!active || active === dialog.ownerDocument.body || dialog.contains(active)) restoreFocus()
@@ -35,7 +40,7 @@
       dialog.close()
     }
   }}>
-  <h2 id={heading}>{title}</h2>
+  <h2 id={heading} bind:this={headingElement} tabindex={focusHeading ? -1 : undefined}>{title}</h2>
   {@render children()}
   {#if footer}
     <div class="fp-actions dialog-actions">{@render footer()}</div>

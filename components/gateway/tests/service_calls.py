@@ -359,9 +359,9 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         # A grant from the request in the page to its withdrawal, for people with the permission and without it
         people = [session(0), session(2)]
         def page(method, path, body=None, port=8446, member=0):
-            origin, cookie = ("https://administration.example", "__Host-fp_admin_session") if port == 8447 else ("https://localhost:8446", "__Host-fp_session")
+            origin = "https://administration.example" if port == 8447 else "https://localhost:8446"
             return ask(port, path, None, body if body is not None else b"", method, {"Host": origin.removeprefix("https://"), "Origin": origin,
-                       "Cookie": f"{cookie}={people[member]}", "X-FP-Organization": organization})
+                       "Cookie": f"__Host-fp_session={people[member]}", "X-FP-Organization": organization})
         base, administration = "/api/v1/services/grants", "/api/v1/admin/connections"
         status, found = page("GET", f"/api/v1/services/providers?consumer={plugins['courier']}&interface=fp.mail.receiver&major=1", member=1)
         assert status == 200 and [item["pluginId"] for item in found["providers"]] == [plugins["desk"], plugins["helpdesk"]], (status, found)
@@ -378,17 +378,20 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         status, requested = page("POST", base, wanted)
         assert (status, requested["state"], requested["createdBy"]) == (200, "requested", members[0]), (status, requested)
         assert page("POST", base, wanted) == (200, requested)
+        # The proof that the provider gets for its question about the destination opens nothing else, from either Gateway.
+        def given():
+            return desk.seen[-1][2]["Authorization"].removeprefix("Bearer ")
+        def onwards(proof):
+            return desk.services.call_for_member(proof, plugins["courier"], COURIER_TOOLS, 1, "POST", "/member/echo")
+        fails(Refused, "CALL_DENIED", onwards, given())
         path, revision = f"{administration}/{requested['grantId']}", {"revision": requested["revision"]}
         fails(Refused, "NOT_CONFIRMED", courier.services.call, requested["grantId"], "POST", "/deliveries")
         assert page("POST", path + "/confirm", revision)[0] == 404, "only the administrative Gateway confirms"
-        assert page("POST", path + "/confirm", revision, 8447, member=1)[0] == 403
+        refused = page("POST", path + "/confirm", revision, 8447, member=1)
+        assert refused[0] == 403, refused
         status, shown = page("GET", administration, port=8447)
         assert status == 200 and [item["destinationLabel"] for item in shown["connections"]] == ["Support"], (status, shown)
-        # The proof that the provider got for this question opens nothing else.
-        given = desk.seen[-1][2]["Authorization"].removeprefix("Bearer ")
-        def onwards(proof):
-            return desk.services.call_for_member(proof, plugins["courier"], COURIER_TOOLS, 1, "POST", "/member/echo")
-        fails(Refused, "CALL_DENIED", onwards, given)
+        fails(Refused, "CALL_DENIED", onwards, given())
         assert onwards(delegation(people[0], "desk")).json()["member"] == members[0]
         policy(1, desk_allowed=False)
         assert page("POST", path + "/confirm", revision, 8447)[0] == 403

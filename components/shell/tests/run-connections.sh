@@ -13,6 +13,6 @@ if [[ -z "$dist" ]]; then
 fi
 pictures=()
 if [[ -n "${FP_TEST_SCREENSHOTS:-}" ]]; then pictures=(-v "$FP_TEST_SCREENSHOTS:/pictures" -e FP_TEST_SCREENSHOTS=/pictures); fi
-docker run --rm --init --network none --cpus 2 --user "$(id -u):$(id -g)" -e HOME=/tmp "${pictures[@]}" -v "$dist:/dist:ro" \
+docker run --rm --init --network none --cpus 2 --memory 2g --user "$(id -u):$(id -g)" -e HOME=/tmp "${pictures[@]}" -v "$dist:/dist:ro" \
     -v "$PWD/components/shell/tests/connections.mjs:/fixture-test/connections.mjs:ro" --entrypoint timeout \
     "${FP_TEST_BROWSER_IMAGE:-fp-ci-browser:local}" 120 node connections.mjs

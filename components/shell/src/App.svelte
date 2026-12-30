@@ -1164,7 +1164,8 @@
     {:else if view === 'providers' && methods?.pluginAdministration}
       {#key organization}<CapabilityProviders {organization} />{/key}
     {:else if view === 'connections' && methods?.pluginAdministration}
-      {#key organization}<ApplicationConnections {organization} />{/key}
+      {#key organization}<ApplicationConnections {organization} actor={session?.actorId}
+        organizationName={Object.hasOwn(organizationLabels, organization) ? organizationLabels[organization] : organizationLabel(organization)} />{/key}
     {:else if view === 'accounts' && methods?.accountAdministration}
       <Accounts enrollmentAvailable={!!methods.invitations} resetAvailable={!!methods.localEnrollment}
         roleAdministrationAvailable={methods.accountRoleAdministration} providerStepUp={methods.administratorStepUp === 'provider'} />

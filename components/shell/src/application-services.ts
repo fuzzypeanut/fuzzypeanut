@@ -25,21 +25,31 @@ export function offered(offer: Offer, method: string, path: string): boolean {
   })
 }
 
-/** The answer with a body that fails once it is longer than LIMIT, also while it arrives. */
-export function limited(response: Response, limit: number): Response {
+/** The answer with a body that fails once it is longer than LIMIT, also while it arrives. FAILED makes the error. */
+export function limited(response: Response, limit: number, failed: (failure: unknown) => unknown = failure => failure): Response {
+  const tooLarge = () => new TypeError('The answer is too large')
   if (Number(response.headers.get('Content-Length')) > limit) {
     void response.body?.cancel().catch(() => {})
-    throw new TypeError('The answer is too large')
+    throw tooLarge()
   }
   if (!response.body) return response
+  const reader = response.body.getReader()
   let length = 0
-  const counted = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      length += chunk.byteLength
-      if (length > limit) throw new TypeError('The answer is too large')
-      controller.enqueue(chunk)
-    }
-  }))
+  const counted = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const {done, value} = await reader.read()
+        if (done) return controller.close()
+        length += value.byteLength
+        if (length > limit) throw tooLarge()
+        controller.enqueue(value)
+      } catch (failure) {
+        void reader.cancel().catch(() => {})
+        controller.error(failed(failure))
+      }
+    },
+    cancel: reason => reader.cancel(reason)
+  }, {highWaterMark: 0})
   return new Response(counted, {status: response.status, statusText: response.statusText, headers: response.headers})
 }
 
@@ -84,12 +94,11 @@ export function applicationServices({organization, consumer, signal}:
       if (!offered(offer, method, path.split('?')[0])) throw new ApiError(0, 'OPERATION_UNKNOWN')
       headers.set('X-FP-Organization', organization)
       const limit = typeof maxBytes === 'number' && maxBytes > 0 && maxBytes < answerLimit ? maxBytes : answerLimit
+      // The provider may have made the change, also when only a part of its answer arrived.
+      const failed = (failure: unknown) => method === 'GET' || ending.aborted ? failure : new ApiError(0, OUTCOME_UNKNOWN)
       try {
-        return limited(await fetch(address, {method, body, headers, signal: ending, credentials: 'same-origin', redirect: 'error', cache: 'no-store'}), limit)
-      } catch (failure) {
-        // The provider may have done it.
-        throw method === 'GET' || ending.aborted ? failure : new ApiError(0, OUTCOME_UNKNOWN)
-      }
+        return limited(await fetch(address, {method, body, headers, signal: ending, credentials: 'same-origin', redirect: 'error', cache: 'no-store'}), limit, failed)
+      } catch (failure) { throw failed(failure) }
     }
   })
 }

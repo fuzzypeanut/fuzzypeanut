@@ -105,6 +105,20 @@ test('a change without an answer is unknown, and a read is a plain failure', asy
   const {services} = gateway(t, () => { throw new TypeError('Failed to fetch') })
   await assert.rejects(services.request(tracker, wanted, 1, '/drafts', {method: 'POST'}), code('OPERATION_OUTCOME_UNKNOWN'))
   await assert.rejects(services.request(tracker, wanted, 1, '/destinations'), TypeError)
+  // The answer began and broke off, or is too long.
+  const change = async ({services}) => (await services.request(tracker, wanted, 1, '/drafts', {method: 'POST', maxBytes: 2})).text()
+  const read = async ({services}) => (await services.request(tracker, wanted, 1, '/destinations')).text()
+  const broken = gateway(t, () => {
+    let sent = false
+    return new Response(new ReadableStream({pull(controller) {
+      if (sent) return controller.error(new TypeError('network error'))
+      sent = true
+      controller.enqueue(new Uint8Array(1))
+    }}))
+  })
+  await assert.rejects(change(broken), code('OPERATION_OUTCOME_UNKNOWN'))
+  await assert.rejects(read(broken), TypeError)
+  await assert.rejects(change(gateway(t, () => new Response(new Uint8Array(3)))), code('OPERATION_OUTCOME_UNKNOWN'))
 })
 
 test('requests end with the mount', async t => {
@@ -128,8 +142,8 @@ test('the page says what a connection allows and why it does not work', () => {
   assert.match(stateText({state: 'requested', reason: 'NOT_CONFIRMED'}), /allows nothing yet/)
   assert.match(stateText({state: 'paused', reason: 'SET_ASIDE'}), /uninstalled/)
   assert.equal(stateText({state: 'paused', reason: 'constructor2'}), 'Paused')
-  assert.match(refusalText(403, undefined, true), /your own access to the destination/)
-  assert.doesNotMatch(refusalText(403, undefined, false), /destination/)
+  assert.match(refusalText(403, undefined, true), /your own access to this place/)
+  assert.doesNotMatch(refusalText(403, undefined, false), /place/)
   assert.match(refusalText(409, 'REVISION_CONFLICT', true), /changed meanwhile/)
   assert.match(refusalText(409, 'constructor', true), /was refused/)
 })

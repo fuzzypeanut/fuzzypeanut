@@ -18,9 +18,9 @@ const connection = (number, fields = {}, names = {}) => ({consumerName: 'Mail', 
     expiresAt: '2027-01-06T09:00:00Z', ...fields}})
 const world = {
   administration: true, forbidden: false, lost: 0, conflict: false, changes: [], calls: [], unknown: [],
-  connections: [connection(1, {directions: ['call', 'return']}), connection(2, {provider: second}, {destinationLabel: undefined}),
+  connections: [connection(1, {directions: ['call', 'return']}), connection(2, {provider: second, createdBy: id(9)}, {destinationLabel: undefined}),
     connection(3, {state: 'valid', reason: undefined, expiresAt: undefined, confirmedAt: '2026-12-29T09:00:00Z', lastSuccessAt: '2026-12-30T08:00:00Z'}),
-    connection(4, {state: 'paused', reason: 'SET_ASIDE', expiresAt: undefined, confirmedAt: '2026-12-28T09:00:00Z', lastFailureAt: '2026-12-30T08:00:00Z',
+    connection(4, {createdAt: '2026-12-28T08:00:00Z', state: 'paused', reason: 'SET_ASIDE', expiresAt: undefined, confirmedAt: '2026-12-28T09:00:00Z', lastFailureAt: '2026-12-30T08:00:00Z',
       lastFailureCode: 'PROVIDER_UNAVAILABLE'})]
 }
 const application = `export async function mount(root, context) {
@@ -44,6 +44,7 @@ function api(method, path, query, body, organization) {
   if (path === '/api/v1/session') return {actorId: account, expiresAt: '2027-12-30T00:00:00Z', displayName: 'Ada'}
   if (path === '/api/v1/auth/methods') return {local: true, federated: false, providers: [], administration: world.administration, pluginAdministration: true}
   if (path === '/api/v1/session/organizations') return {organizations: ['one'], multipleOrganizations: true, organizationLabels: {one: 'First'}}
+  if (path === '/api/v1/admin/audit/access') return 403
   if (path === '/api/v1/admin/connections') return world.forbidden ? 403 : {connections: world.connections}
   const change = /^\/api\/v1\/admin\/connections\/([0-9a-f-]+)(\/confirm)?$/.exec(path)
   if (change) {
@@ -53,7 +54,7 @@ function api(method, path, query, body, organization) {
     const item = world.connections.find(other => other.grant.grantId === grant)
     if (confirm) Object.assign(item.grant, {state: 'valid', reason: undefined, revision: 2, confirmedAt: '2026-12-30T10:00:00Z'})
     else world.connections = world.connections.filter(other => other !== item)
-    return world.lost-- > 0 ? 503 : {...item.grant, state: confirm ? 'valid' : 'withdrawn'}
+    return world.lost-- > 0 ? 503 : {grantId: grant, state: confirm ? 'valid' : 'withdrawn'}
   }
   if (path === '/api/v1/registry/contributions') return {applications: [{pluginId: mail, label: 'Mail', entryDigest: 'sha256:' + digest}], actions: [], points: {}}
   if (path === '/api/v1/services/providers') return {providers: [{pluginId: desk, name: 'Service desk', version: '1.0.0', path: receiver,
@@ -118,7 +119,12 @@ try {
   await requests.getByText(second, {exact: true}).waitFor()
   await requests.getByText('Name not available to you').waitFor()
   await requests.getByText('Service desk may also ask Mail for data and send data to it.').waitFor()
+  await requests.getByText('by you').waitFor()
+  await requests.getByText('by another account').waitFor()
+  await page.getByText('may reach which other one in the organization First.').waitFor()
   await confirmed.getByText('Paused: one of the two applications was uninstalled or installed again.').waitFor()
+  const names = await page.locator('main button[aria-label]').evaluateAll(list => list.map(button => button.getAttribute('aria-label')))
+  assert.equal(new Set(names).size, 6, 'every button has its own name')
   await accessible(page, 'list')
   await picture(page, 'list')
   for (const [name, mode] of [['dark', {colorScheme: 'dark'}], ['narrow', {viewport: {width: 320, height: 800}}]]) {
@@ -128,16 +134,26 @@ try {
     await accessible(other, name)
     await picture(other, name)
     assert.ok(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + ': the page itself does not scroll sideways')
+    const heights = await other.locator('main li button').evaluateAll(list => list.map(button => button.getBoundingClientRect().height))
+    assert.ok(heights.every(height => height < 60), name + ': no button breaks into several lines')
     await other.context().close()
   }
   console.log('PASS the page tells applications with one name apart and says what each connection allows; axe finds no fault, also dark and at 320 pixels')
 
   // With the keyboard, and with an answer that is lost once
   world.lost = 1
-  await requests.getByRole('button', {name: 'Review the connection from Mail to Service desk'}).first().focus()
+  const started = (where, name) => where.evaluate((dialog, text) => document.activeElement?.textContent === text && dialog.scrollTop === 0, name)
+  const arrived = async where => {
+    await page.waitForFunction(() => document.activeElement?.id === 'connections-heading')
+    console.log('  focus is on the heading after ' + where)
+  }
+  await requests.getByRole('button', {name: /^Review the connection from Mail .*\(org\.example\.desk\)/}).focus()
   await page.keyboard.press('Enter')
   const review = page.getByRole('dialog', {name: 'Confirm connection'})
-  await review.getByText('for the organization and not for a single person').waitFor()
+  await review.getByText('also when nobody is signed in').waitFor()
+  await review.getByText('This applies to the organization First.').waitFor()
+  assert.ok(await started(review, 'Confirm connection'), 'the dialog starts at its title, so that a second Enter confirms nothing')
+  await page.keyboard.press('Enter')
   await accessible(page, 'dialog')
   await picture(page, 'confirm')
   assert.equal(world.changes.length, 0, 'nothing happens before the confirmation')
@@ -145,30 +161,46 @@ try {
   await page.keyboard.press('Enter')
   await page.getByText(`Mail (${mail}) is connected to Service desk (${desk}).`).waitFor()
   assert.deepEqual(world.changes, [['POST', id(1), 1], ['POST', id(1), 1]], 'a lost answer repeats the same change')
+  await arrived('a confirmation')
 
-  await confirmed.getByRole('button', {name: 'Withdraw the connection from Mail to Service desk'}).last().click()
+  const withdraw = confirmed.getByRole('listitem').filter({hasText: 'Paused'}).getByRole('button', {name: /^Withdraw the connection from Mail /})
+  await withdraw.click()
   const ending = page.getByRole('dialog', {name: 'Withdraw connection'})
-  await ending.getByText('Mail can then no longer reach Service desk for this destination.').waitFor()
+  await ending.getByText('Mail can then no longer reach Service desk for this place.').waitFor()
   await picture(page, 'withdraw')
   await page.keyboard.press('Escape')
   await ending.waitFor({state: 'hidden'})
   assert.equal(world.changes.length, 2, 'leaving the dialog changes nothing')
+  // No answer at all: the button keeps the focus, and leaving shows what is true now.
+  world.lost = 100
+  await withdraw.click()
+  await ending.getByRole('button', {name: 'Withdraw connection'}).focus()
+  await page.keyboard.press('Enter')
+  await ending.getByText('Try again to check the same change.').waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Try again')
+  world.lost = 0
+  await page.keyboard.press('Escape')
+  await page.getByText('It is not known whether the change was made. The list shows the current state.').waitFor()
+  await withdraw.waitFor({state: 'detached'})
+  await arrived('an unconfirmed change')
 
   const reject = async () => {
-    await requests.getByRole('button', {name: 'Reject the connection from Mail to Service desk'}).click()
-    await page.getByRole('dialog', {name: 'Reject connection'}).getByRole('button', {name: 'Reject request'}).click()
+    await requests.getByRole('button', {name: 'Reject request for the connection from Mail to Service desk, place queue-1'}).click()
+    await page.getByRole('dialog', {name: 'Reject request'}).getByRole('button', {name: 'Reject request'}).click()
   }
   world.conflict = true
   await reject()
   await page.getByText('This connection changed meanwhile.').waitFor()
+  await arrived('a conflict')
   world.conflict = false
   await reject()
   await page.getByText(`The request to connect Mail (${mail}) to Service desk (${second}) is rejected.`).waitFor()
+  await arrived('a rejection')
   await requests.getByText('No application is waiting for a connection.').waitFor()
   world.forbidden = true
   await administration(page)
   await page.getByText('You do not have permission to manage connections between applications.').waitFor()
-  console.log('PASS confirm with the keyboard, repeat after a lost answer, leave, a conflict, reject, and a missing permission')
+  console.log('PASS confirm with the keyboard, repeat after a lost answer, leave, leave without an answer, a conflict, reject, and a missing permission')
 
   world.administration = false
   const member = await open()
