@@ -87,9 +87,15 @@ CHURN
         copies from copy_changes "$work/copies"
         if [[ $round == 1 ]]; then
             cp -r "$work/copies" "$work/lacking"
-            printf 'f 5 1 1 1 ./blobs/lost\0' >>"$work/lacking/.now"
+            { head -zn -1 "$work/copies/.now"; printf 'f 5 1 1 1 ./blobs/lost\0end\0'; } >"$work/lacking/.now"
             if copies from check_copies "$work/lacking" 2>"$work/out"; then broken 'a second copy that lacks a file was accepted'; fi
             grep -q '^5 ./blobs/lost' "$work/out" || broken 'the missing file is not named'
+            # A list that lost its end on the way, exactly after an entry, or everything.
+            for entries in -3 0; do
+                head -zn "$entries" "$work/copies/.now" >"$work/lacking/.now"
+                if copies from check_copies "$work/lacking" 2>"$work/out"; then broken 'a list that is not complete was accepted'; fi
+                grep -q 'list of the object storage is not complete' "$work/out" || broken 'the reason is not given'
+            done
             rm -rf "$work/lacking"
         fi
         copies from check_copies "$work/copies"
@@ -118,31 +124,21 @@ CHURN
     damaged 'a damaged archive' 'unexpected end of file'
     pass 'the copies give back every file, whatever was deleted, renamed or rewritten meanwhile, and damage is noticed'
 
-    # Backups of an earlier installer: tar's incremental archives and no list. New directories get the names and the inode
-    # numbers of deleted ones, for which tar's own restore fails or gives wrong content.
+    # A backup of an earlier installer: tar's incremental archives and no list. Files were changed, added and deleted
+    # between the two, but no directory, for which this form is not safe.
     docker stop "$project-storage" >/dev/null
-    earlier() {
+    mkdir "$work/earlier"
+    for archive in storage storage-changes; do
+        [[ $archive == storage ]] || docker run --rm --network none -v "$project-from_storage-data:/data" --entrypoint bash "$postgres_image" \
+            -euc 'rm /data/blobs/s1/object; echo later >/data/blobs/s2/later; echo changed >/data/blobs/s3/object'
         docker run --rm --network none -v "$project-from_storage-data:/data:ro" -v "$work/earlier:/snapshot" --entrypoint tar "$postgres_image" \
-            czf - --listed-incremental=/snapshot/.objects --no-check-device -C /data . >"$work/earlier/$1.tar.gz"
-    }
-    docker run --rm --network none -v "$project-from_storage-data:/data" --entrypoint bash "$postgres_image" -euc \
-        'rm -r /data/blobs/a*; echo odd >/data/blobs/$'"'"'b \\ c\303\244'"'"
-    for round in 1 2 3 4; do
-        mkdir "$work/earlier"
-        earlier storage
-        docker run --rm --network none -v "$project-from_storage-data:/data" --entrypoint bash "$postgres_image" -euc '
-            RANDOM=$1; mkdir -p /data/pool
-            for i in $(seq 1 40); do
-                name=/data/pool/$((RANDOM % 12))
-                if [[ -d $name ]]; then rm -r "$name"; else mkdir "$name"; echo "$1 $i" >"$name/object"; fi
-            done' bash "$round"
-        earlier storage-changes
-        copies from check_objects "$work/earlier" || broken 'a backup of an earlier installer was refused'
-        docker volume rm "$project-to_storage-data" >/dev/null
-        copies to restore_objects "$work/earlier"
-        same || broken 'the storage restored from an earlier backup differs'
-        docker run --rm --network none -v "$work:/work" --entrypoint rm "$postgres_image" -rf /work/earlier
+            czf - --listed-incremental=/snapshot/.objects --no-check-device -C /data . >"$work/earlier/$archive.tar.gz"
     done
+    copies from check_objects "$work/earlier" || broken 'a backup of an earlier installer was refused'
+    docker volume rm "$project-to_storage-data" >/dev/null
+    copies to restore_objects "$work/earlier"
+    same || broken 'the storage restored from an earlier backup differs'
+    docker run --rm --network none -v "$work:/work" --entrypoint rm "$postgres_image" -rf /work/earlier
     pass 'a backup of an earlier installer is restored'
     docker rm -f "$project-storage" >/dev/null
     docker volume rm "$project-from_storage-data" "$project-to_storage-data" >/dev/null

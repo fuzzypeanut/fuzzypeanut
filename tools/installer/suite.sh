@@ -1363,7 +1363,9 @@ list_objects='cd /data
 if [[ "$1" == settled ]]; then
     find . -mindepth 1 -type f ! -newerct "@$(($(date +%s) - 2))" -printf "%y %s %T@ %C@ %i %p\0" 2>/dev/null || [[ $? == 1 ]]
 else
+    # The last entry shows that nothing of the list was lost on its way.
     find . -mindepth 1 -printf "%y %s %T@ %C@ %i %p\0"
+    printf "end\0"
 fi'
 # files_in prints "SIZE PATH" of the files in an archive, and "d PATH" of its directories. tar writes a name with other
 # characters than printable ASCII, or with a backslash, in its own way. Such an unusual name never counts as copied by
@@ -1385,6 +1387,11 @@ keys() {
     awk '"'"'{ type = $1; size = $2; rest = $3 " " $4 " " $5; sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "")
         if (type == "f") print size " " $0 "\t" rest; else print type " " $0 }'"'"' | sorted
 }
+# The entries of the second list.
+now() {
+    [[ "$(tail -zn 1 /backup/.now | tr -d "\0")" == end ]] || { echo "The list of the object storage is not complete." >&2; exit 1; }
+    sed -z "\$d" /backup/.now
+}
 none() { if [[ -s "$2" ]]; then echo "$1:" >&2; head -5 "$2" >&2; exit 1; fi; }
 '
 # The first copy, into DIRECTORY, and the keys of what is proved to be in it (.copied).
@@ -1400,47 +1407,26 @@ copy_objects() {
 # The second copy, while nothing writes.
 copy_changes() {
     in_objects "$list_objects" all </dev/null >"$1/.now"
-    in_backup "$1" 'plain </backup/.now | keys | comm -23 - /backup/.copied | cut -f 1 | cut -d " " -f 2- | tr "\n" "\0"
-        unusual </backup/.now | sed -zE "s/^([^ ]+ ){5}//"' >"$1/.needed"
+    in_backup "$1" 'now | plain | keys | comm -23 - /backup/.copied | cut -f 1 | cut -d " " -f 2- | tr "\n" "\0"
+        now | unusual | sed -zE "s/^([^ ]+ ){5}//"' >"$1/.needed"
     in_objects 'cd /data; tar czf - --hard-dereference --no-recursion --null -T - || exit 1' <"$1/.needed" >"$1/storage-changes.tar.gz"
 }
 # Proves that the second archive holds every file that the first one was not proved to hold, and writes storage-files.gz:
 # TYPE SIZE PATH (the size of a file, otherwise 0).
 check_copies() {
     in_backup "$1" 'files_in /backup/storage-changes.tar.gz | { grep -v "^d " || [[ $? == 1 ]]; } | sorted >changes
-        plain </backup/.now | keys | comm -23 - /backup/.copied | { grep "^[0-9]" || [[ $? == 1 ]]; } | cut -f 1 | sorted | comm -23 - changes >missing
+        now | plain | keys | comm -23 - /backup/.copied | { grep "^[0-9]" || [[ $? == 1 ]]; } | cut -f 1 | sorted | comm -23 - changes >missing
         none "Not copied" missing
-        [[ "$({ grep -cF "\\" changes || [[ $? == 1 ]]; })" == "$(unusual_files </backup/.now)" ]]' ||
+        [[ "$({ grep -cF "\\" changes || [[ $? == 1 ]]; })" == "$(now | unusual_files)" ]]' ||
         fail 'The copies of the object storage are not complete, so this backup could not be restored. Run backup again.'
-    in_backup "$1" 'sed -zE "s/^([^f]) [0-9]+/\1 0/; s/^(. [0-9]+) [^ ]+ [^ ]+ [^ ]+ /\1 /" /backup/.now | sorted -z | gzip' >"$1/storage-files.gz"
+    in_backup "$1" 'now | sed -zE "s/^([^f]) [0-9]+/\1 0/; s/^(. [0-9]+) [^ ]+ [^ ]+ [^ ]+ /\1 /" | sorted -z | gzip' >"$1/storage-files.gz"
+    # As restore will check it, now that everything is written.
+    check_objects "$1" || fail 'The copies of the object storage are not complete, so this backup could not be restored. Run backup again.'
     rm -f "$1/.before" "$1/.now" "$1/.copied" "$1/.needed"
 }
-# The list of BACKUP, as in storage-files.gz. An earlier installer wrote none and let tar record deletions and renames
-# in the second archive. tar takes a new directory that got the inode number of a deleted one for that one, renamed, and
-# such a record can fail or do harm on restore. So the records are not used: the second archive also names the content of
-# every directory, which gives the list (with the size 0). It can also lack content of such a directory; then the backup
-# is refused. Unfinished uploads (.sgwtmp) may be missing. A name with a
-# line break or a tab, which Files never gives, is refused.
-objects_list() {
-    if [[ -f "$1/storage-files.gz" ]]; then gunzip -c "$1/storage-files.gz"; return; fi
-    in_backup "$1" 'names_in() {
-            tar tvzf "$1" --numeric-owner --quoting-style=literal | awk '"'"'/^[^d]/ { type = substr($0, 1, 1); sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "")
-                if (type == "l") sub(/ -> .*/, ""); if (type == "h") sub(/ link to .*/, ""); print $0 "\t" (type ~ /[-h]/ ? "f" : type) }'"'"'
-        }
-        { names_in /backup/storage-changes.tar.gz; names_in /backup/storage.tar.gz; } | sorted -s -u -t "$(printf "\t")" -k 1,1 >names
-        tar tvvzf /backup/storage-changes.tar.gz --incremental --numeric-owner --quoting-style=literal | awk '"'"'
-            /^d/ { sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, ""); directory = $0 }
-            /^T / { renamed[substr($0, 3)]; next }
-            # Unchanged, says tar, but in a directory that it took for a renamed one: whether the first archive has it is not known.
-            /^N / { path = directory; while (sub(/\/[^\/]*$/, "", path)) if (path in renamed) { print directory substr($0, 3) "\t?"; next } }
-            /^[YND] / { print directory substr($0, 3) "\t" substr($0, 1, 1) }'"'"' | sorted | join -t "$(printf "\t")" -a 1 - names |
-            awk -F "\t" '"'"'$2 == "D" { print "d 0 " $1; next } $2 != "?" && $3 != "" { print $3 " 0 " $1; next }
-                $1 !~ /\/\.sgwtmp\// { print "Not in the backup: " $1 >"/dev/stderr"; bad = 1 } END { exit bad }'"'"' | tr "\n" "\0"'
-}
-# Whether the archives of BACKUP give back what its list names, before anything is deleted for them.
+# Whether the archives of BACKUP give back what its list names. A backup of an earlier installer has no list.
 check_objects() {
-    [[ -f "$1/storage-changes.tar.gz" ]] || return 0
-    if [[ ! -f "$1/storage-files.gz" ]]; then objects_list "$1" >/dev/null; return; fi
+    [[ -f "$1/storage-files.gz" ]] || return 0
     in_backup "$1" 'gunzip -c /backup/storage-files.gz >list
         { grep -zEv "^[a-z] [0-9]+ \./." list || [[ $? == 1 ]]; } >wrong
         { grep -zE "/\.\.(/|$)" list || [[ $? == 1 ]]; } >>wrong
@@ -1459,18 +1445,24 @@ check_objects() {
 warm_objects='find /data -size +0 >/dev/null 2>&1 || true'
 read_objects() { in_objects "$warm_objects" </dev/null; }
 # unpack_objects BACKUP DIRECTORY [TAR OPTIONS...] restores the object store into DIRECTORY and proves it against the list:
-# the first archive, without what is not in the list, then the second. A backup from before consistent backups has one.
+# the first archive, without what is not in the list, then the second.
 unpack_objects() {
-    local source=$1 sizes=0
+    local source=$1 archive
     shift
+    if [[ ! -f "$source/storage-files.gz" ]]; then
+        # A backup of an earlier installer: tar's incremental archives. This can fail with "Cannot rename" (INSTALL.md).
+        for archive in "$source/storage.tar.gz" "$source/storage-changes.tar.gz"; do
+            [[ -f "$archive" ]] || continue
+            in_objects 'cd "$1"; shift; tar xzf - --listed-incremental=/dev/null "$@"' "$@" <"$archive"
+        done
+        return
+    fi
     in_objects 'cd "$1"; shift; tar xzf - "$@"' "$@" <"$source/storage.tar.gz"
-    [[ -f "$source/storage-changes.tar.gz" ]] || return 0
-    [[ ! -f "$source/storage-files.gz" ]] || sizes=%s
-    objects_list "$source" | in_objects 'export LC_ALL=C; cd "$1"; sed -zE "s/^(.) [0-9]+ /\1 /" | sort -z -S 64M >/tmp/listed
-        find . -mindepth 1 -printf "%y %p\0" | sort -z -S 64M | comm -z23 - /tmp/listed | sed -z "s/^. //" | xargs -0r rm -rf --' "$1"
+    in_objects 'export LC_ALL=C; cd "$1"; gunzip | sed -zE "s/^(.) [0-9]+ /\1 /" | sort -z -S 64M >/tmp/listed
+        find . -mindepth 1 -printf "%y %p\0" | sort -z -S 64M | comm -z23 - /tmp/listed | sed -z "s/^. //" | xargs -0r rm -rf --' "$1" <"$source/storage-files.gz"
     in_objects 'cd "$1"; shift; tar xzf - "$@"' "$@" <"$source/storage-changes.tar.gz"
-    objects_list "$source" | in_objects 'export LC_ALL=C; cd "$1"; sort -z -S 64M >/tmp/listed
-        find . -mindepth 1 \( -type f -printf "%y $2 %p\0" -o -printf "%y 0 %p\0" \) | sort -z -S 64M | cmp - /tmp/listed' "$1" "$sizes" ||
+    in_objects 'export LC_ALL=C; cd "$1"; gunzip >/tmp/listed
+        find . -mindepth 1 \( -type f -printf "%y %s %p\0" -o -printf "%y 0 %p\0" \) | sort -z -S 64M | cmp - /tmp/listed' "$1" <"$source/storage-files.gz" ||
         fail 'The restored object storage is not what the backup lists.'
 }
 restore_objects() {
@@ -1821,11 +1813,11 @@ backup() {
         guard_backup $$ 0
         say "The services continue after a pause of $paused_for s"
     fi
-    check_copies "$partial"
     say 'Copying the databases while the services run'
     finish_dump
     end_guard || true
     start_controllers
+    check_copies "$partial"
     # Packages are named by their digest, and nothing removes or changes one: these include all that the databases name.
     archive_packages "$partial"
     docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
@@ -1899,7 +1891,6 @@ check_backup() {
     local source=$1 revision=$2 tag
     [[ -f "$source/SHA256SUMS" ]] || fail "$source is not a complete backup. Nothing was changed."
     (cd "$source" && sha256sum --quiet -c SHA256SUMS) || fail 'The backup failed its checksum verification. Nothing was changed.'
-    check_objects "$source" || fail 'The storage in the backup is not complete. Nothing was changed.'
     tag=$(tar xzOf "$source/installation.tar.gz" tag 2>/dev/null) || fail 'The backup cannot be read. Nothing was changed.'
     [[ "$tag" == "$revision" ]] || fail "This backup belongs to revision $tag. Restore it with that revision's own installer. Nothing was changed."
     if [[ "$fp_source" == release ]]; then
@@ -1913,6 +1904,7 @@ check_backup() {
         # shellcheck disable=SC2046
         require_images "$tag" $(tar tzf "$source/installation.tar.gz" | sed -n 's|^state/workload-\([a-z-]*\)$|\1|p')
     fi
+    check_objects "$source" || fail 'The storage in the backup is not complete. Nothing was changed.'
 }
 
 restore() {
