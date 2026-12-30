@@ -8,8 +8,11 @@
     disabled?: boolean; restore?: boolean | null; replace?: boolean} = $props()
   const known = $derived(new Map(permissions.map(permission => [permission.id, permission])))
   const earlier = $derived(waiting.filter(item => item.pluginId === plugin))
-  const returning = $derived(earlier.filter(item => known.has(item.action)))
   const replacing = $derived(replacements(permissions))
+  const successors = $derived(new Map(replacing.map(item => [item.from, item.by.map(permissionLabel).join(' and ')])))
+  const returning = $derived(earlier.filter(item => known.has(item.action) || (replace && successors.has(item.action))))
+  // Yes is no answer any more once the new permissions are not given either.
+  $effect(() => { if (restore && !returning.length) restore = null })
 
   function holders(item: ApplicationActions['setAside'][number]) {
     const more = item.groupCount - item.groups.length
@@ -27,7 +30,8 @@
     <ul>
       {#each earlier as item (item.action)}
         <li>{known.has(item.action) ? permissionLabel(known.get(item.action)!) : item.action}: {holders(item)}{known.has(item.action)
-          ? '' : ' (this release does not have the permission)'}</li>
+          ? '' : successors.has(item.action) ? ` (becomes ${successors.get(item.action)})`
+            : ' (this release does not have the permission)'}</li>
       {/each}
     </ul>
     <label class="consent"><input type="radio" name={`earlier-${plugin}`} value={true} bind:group={restore} disabled={!returning.length}>

@@ -35,8 +35,9 @@ export function replacements(permissions: ReviewedPermission[]) {
  */
 export async function applyAccessReview(organization: string, plugin: string,
   answer: {replace: boolean; restore: boolean | null}, signal: AbortSignal): Promise<void> {
-  let {revision} = await administration.applicationActions(organization, signal)
-  if (answer.restore !== null) {
+  let {revision, setAside} = await administration.applicationActions(organization, signal)
+  // Saving again after only the first part succeeded goes on with the second.
+  if (answer.restore !== null && setAside.some(item => item.pluginId === plugin)) {
     ({revision} = await administration.decideSetAside(organization, plugin, answer.restore, revision, crypto.randomUUID(), signal))
   }
   if (answer.replace) await administration.replaceActions(organization, plugin, revision, crypto.randomUUID(), signal)

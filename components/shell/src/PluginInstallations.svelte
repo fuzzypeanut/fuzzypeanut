@@ -93,6 +93,7 @@
       if (!installed || scope.signal.aborted) return
       answered = {plugin,name:installed.name,permissions:installed.permissions}
       restore = null
+      replace = true
       answering = true
     } catch (failure) {
       if (scope.signal.aborted) return
@@ -107,7 +108,7 @@
     busy = true
     error = ''
     try {
-      await applyAccessReview(organization,answered.plugin,{replace:false,restore},scope.signal)
+      await applyAccessReview(organization,answered.plugin,{replace:replace && replacements(answered.permissions).length > 0,restore},scope.signal)
       answering = false
       answered = undefined
       await load()
@@ -128,7 +129,7 @@
       await administration.installPlugin(organization,confirmation,generation,requestId,scope.signal,operation)
       let unsaved = false
       const permissions = pkg.permissions ?? []
-      const changing = operation === 'upgrade' && replace && replacements(permissions).length > 0
+      const changing = (operation === 'install' || operation === 'upgrade') && replace && replacements(permissions).length > 0
       if (changing || (operation === 'install' && restore !== null)) {
         try {
           await applyAccessReview(organization,pkg.pluginId,
@@ -252,7 +253,7 @@
   {#if answered}
     <div class="fp-form">
       <AccessReview plugin={answered.plugin} name={answered.name} permissions={answered.permissions}
-        waiting={actions?.setAside} disabled={busy} bind:restore />
+        waiting={actions?.setAside} disabled={busy} bind:restore bind:replace />
       {#if error}<Status kind="error">{error}</Status>{/if}
       <div class="fp-actions"><Button primary onclick={saveAnswer} disabled={busy || restore === null}>Save</Button></div>
     </div>

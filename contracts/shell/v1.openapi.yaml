@@ -3068,6 +3068,7 @@ components:
                     id: {type: string}
                     name: {type: string, description: Short name for a list. Older packages have only a description}
                     description: {type: string}
+                    replaces: {type: array, items: {type: string}, description: The earlier permissions that it takes the place of}
                     routes: {type: array, items: {type: string}, description: The routes that the permission opens}
     ProviderReview:
       type: object

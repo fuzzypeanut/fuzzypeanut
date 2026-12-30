@@ -11,6 +11,7 @@ export type PermissionCatalog = {
       id: string
       name?: string
       description: string
+      replaces?: string[]
       routes: string[]
     }[]
   })[]

@@ -570,7 +570,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         (folder/"source-blobs").mkdir()
         # The catalog commands, the fetcher and the serving Registry resolve local sources under one root.
         os.environ["FP_SOURCES_ROOT"] = str(folder/"sources")
-        publish_second, activate_source, unstaged, prepare_admission, clean_source = prepare_source(folder, admin,
+        publish_second, activate_source, unstaged, prepare_admission, clean_source, publish_third = prepare_source(folder, admin,
             Path(database("registry","third","migration")).read_text(), folder/"sources")
         fetcher = stack.enter_context(subprocess.Popen(["/app/fp-registry", "watch-fetches"], env=dict(os.environ,
             FP_DATABASE_URL_FILE=database("registry","third","runtime"), FP_SOURCES_ROOT=str(folder/"sources"),
@@ -926,7 +926,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 pending.unlink()
                 execute()
         if test_source_install:
-            for command, execute in (("source-second-index", publish_second), ("source-activate", activate_source),
+            for command, execute in (("source-second-index", publish_second), ("source-third-index", publish_third), ("source-activate", activate_source),
                                      ("source-prepare-provider", prepare_admission), ("source-clean", clean_source)):
                 if (state/command).exists():
                     (state/command).unlink()
@@ -945,10 +945,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 with connect(Path(database("authorization","second","migration")).read_text()) as db:
                     snapshot = db.execute("""SELECT snapshot FROM organization_policy
                         WHERE organization_id='org-household'""").fetchone()[0]
-                assert snapshot["application_actions"] == {"org.example.notes":["org.example.notes.read"]}, snapshot
-                assert "org.example.notes.read" in snapshot["organization"]["allow"]
+                assert snapshot["application_actions"] == {"org.example.notes":["org.example.notes.view"]}, snapshot
+                assert "org.example.notes.view" in snapshot["organization"]["allow"]
                 assert [entry for entry in snapshot["entitlements"] if entry.get("groupId") == "household-members"] == [{
-                    "groupId":"household-members","effect":"allow","action":"org.example.notes.read",
+                    "groupId":"household-members","effect":"allow","action":"org.example.notes.view",
                     "resource":{"organizationId":"org-household","owner":"org.example.notes","type":"platform.route",
                                 "id":"notes","capabilityVersion":"1.0.0"}}], snapshot["entitlements"]
                 print("PASS members of the chosen group may open the installed plugin's route: action admitted, "
