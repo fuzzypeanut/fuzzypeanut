@@ -1497,7 +1497,7 @@ fn registry_admin(app: &App, organization: &str, path: &str, kind: &str, command
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
 enum ReleasePermissions {
     DecideSetAside { plugin: String, candidate: String, restore: bool },
-    ReplaceActions { plugin: String, candidate: String },
+    ReplaceActions { plugin: String, candidate: String, #[serde(default)] decline: bool },
 }
 
 impl ReleasePermissions {
@@ -1517,8 +1517,8 @@ impl ReleasePermissions {
                 json!({"kind":"decideSetAside","plugin":plugin,"actions":release["defined"],"restore":restore}),
             // A release without replacements has nothing to change.
             Self::ReplaceActions {..} if release["replacements"] == json!([]) => return Err(StatusCode::CONFLICT),
-            Self::ReplaceActions {plugin, ..} =>
-                json!({"kind":"replaceActions","plugin":plugin,"replacements":release["replacements"]}),
+            Self::ReplaceActions {plugin, decline, ..} =>
+                json!({"kind":"replaceActions","plugin":plugin,"replacements":release["replacements"],"decline":decline}),
         })
     }
 }
@@ -2154,7 +2154,10 @@ mod release_permission_tests {
         assert_eq!(answer(decide.clone(), &reviewed), Ok(json!({"kind":"decideSetAside","plugin":"org.example.notes",
             "actions":["org.example.notes.read"],"restore":true})));
         assert_eq!(answer(replace.clone(), &reviewed), Ok(json!({"kind":"replaceActions","plugin":"org.example.notes",
-            "replacements":replacements})));
+            "replacements":replacements,"decline":false})));
+        let mut declined = replace.clone();
+        declined["decline"] = json!(true);
+        assert_eq!(answer(declined, &reviewed).unwrap()["decline"], true);
         let mut other = reviewed.clone();
         other["candidate"] = json!("sha256:2");
         let mut unnamed = reviewed.clone();

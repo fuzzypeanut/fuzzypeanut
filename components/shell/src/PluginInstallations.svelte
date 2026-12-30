@@ -26,7 +26,7 @@
   let frontend = $state(false)
   let inputs = $state(false)
   let actions = $state<ApplicationActions>()
-  let offered = $state<{pluginId: string; name: string}[]>([])
+  let offered = $state<{pluginId: string; name: string; declined: boolean}[]>([])
   let restore = $state<boolean | null>(null)
   let replace = $state(true)
   let open = $state(false)
@@ -56,7 +56,7 @@
         ? unreplaced((await administration.accessPermissions(organization,scope.signal).catch(() => ({plugins:[]}))).plugins,current) : []
       if (!open) {
         actions = current
-        offered = lost.map(({pluginId,name}) => ({pluginId,name}))
+        offered = lost.map(({plugin:{pluginId,name},declined}) => ({pluginId,name,declined}))
       }
     } catch { /* Only those who may install plugins answer for earlier access. */ }
     if (failed && !busy) error = 'Plugin lifecycle status could not be loaded.'
@@ -138,6 +138,24 @@
     } finally { busy = false }
   }
 
+  async function decline() {
+    if (!answered || busy) return
+    busy = true
+    error = ''
+    try {
+      const {revision} = await administration.applicationActions(organization,scope.signal)
+      await administration.replaceActions(organization,answered.plugin,answered.candidate,revision,crypto.randomUUID(),scope.signal,true)
+      answering = false
+      answered = undefined
+      await load()
+    } catch (failure) {
+      if (scope.signal.aborted) return
+      error = failure instanceof ApiError && failure.status === 409
+        ? 'The release or the access changed meanwhile, so nothing was saved. Close this window and check the current state.'
+        : 'This could not be saved. Try again.'
+    } finally { busy = false }
+  }
+
   async function confirm() {
     if (!pending || busy) return
     const {pkg,operation,requestId,generation} = pending
@@ -185,10 +203,21 @@
   <Status kind="info">{name} is installed again. The access that people had before is still set aside.</Status>
   <div class="fp-actions"><Button disabled={busy} onclick={() => answer(plugin)}>Decide on earlier access to {name}</Button></div>
 {/each}
-{#each offered as {pluginId,name} (pluginId)}
+{#each offered.filter(item => !item.declined) as {pluginId,name} (pluginId)}
   <Status kind="info">{name} has new permissions in place of earlier ones. The people who had the earlier ones do not have the new ones.</Status>
   <div class="fp-actions"><Button disabled={busy} onclick={() => answer(pluginId)}>Give the new permissions of {name}</Button></div>
 {/each}
+{#if offered.some(item => item.declined)}
+  <details>
+    <summary>Declined new permissions</summary>
+    <p>People had earlier permissions of these plugins. An administrator decided not to give them the new ones.</p>
+    <div class="fp-actions">
+      {#each offered.filter(item => item.declined) as {pluginId,name} (pluginId)}
+        <Button disabled={busy} onclick={() => answer(pluginId)}>Give the new permissions of {name}</Button>
+      {/each}
+    </div>
+  </details>
+{/if}
 {#if packages.length}
   <Table caption="Available plugin releases" columns={['Plugin','Publisher','Release','Actions']} rows={packages}
     key={({pkg,operation}) => JSON.stringify([operation,pkg.pluginId,pkg.candidate,pkg.architecture])}>
@@ -283,9 +312,10 @@
     <div class="fp-form">
       <AccessReview plugin={answered.plugin} name={answered.name} permissions={answered.permissions}
         waiting={actions?.setAside} disabled={busy} bind:restore bind:replace />
-      {#if !asked}<p>This gives the new permissions to everyone who had the earlier one when the release changed, also to people from whom you took a new one away since. Close this window to change nothing.</p>{/if}
+      {#if !asked}<p>This gives the new permissions to everyone who had the earlier one when the release changed, also to people from whom you took a new one away since. If you choose not to give them, you find this again under Declined new permissions.</p>{/if}
       {#if error}<Status kind="error">{error}</Status>{/if}
-      <div class="fp-actions"><Button primary onclick={saveAnswer} disabled={busy || (asked ? restore === null : !replace)}>Save</Button></div>
+      <div class="fp-actions"><Button primary onclick={saveAnswer} disabled={busy || (asked ? restore === null : !replace)}>Save</Button>
+        {#if !asked && offered.some(item => item.pluginId === answered?.plugin && !item.declined)}<Button onclick={decline} disabled={busy}>Do not give them</Button>{/if}</div>
     </div>
   {/if}
 </Dialog>

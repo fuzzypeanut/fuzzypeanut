@@ -436,7 +436,7 @@ export interface ApplicationActions {
   groups: string[]
   /** Access that an uninstallation set aside and nobody answered for yet. */
   setAside: {pluginId: string; action: string; groups: string[]; groupCount: number; memberCount: number}[]
-  replaceable: {pluginId: string; action: string}[]
+  replaceable: {pluginId: string; action: string; declined: boolean}[]
 }
 
 /** One deployment-approved OIDC profile. `changed`: the disabled registration must be staged again. */
@@ -518,11 +518,11 @@ export const administration = {
     requestId: string, signal?: AbortSignal) =>
     shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
       body: {kind: 'decideSetAside', plugin, candidate, restore}}, {signal}),
-  /** Gives permissions of a new release to exactly the groups and members that have the earlier one. */
+  /** Gives permissions of a new release to exactly the groups and members that have the earlier one, or declines that. */
   replaceActions: (organization: string, plugin: string, candidate: string, revision: number, requestId: string,
-    signal?: AbortSignal) =>
+    signal?: AbortSignal, decline = false) =>
     shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
-      body: {kind: 'replaceActions', plugin, candidate}}, {signal}),
+      body: {kind: 'replaceActions', plugin, candidate, ...(decline ? {decline} : {})}}, {signal}),
   configuredProviders: async (organization:string, signal?:AbortSignal): Promise<ConfiguredProviderProfile[]> =>
     (await shell.listConfiguredProviderProfiles({organization}, {signal})).providers as ConfiguredProviderProfile[],
   changeConfiguredProvider: (organization:string, providerId:string, operation:'stage'|'activate', generation:number,

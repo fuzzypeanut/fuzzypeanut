@@ -148,7 +148,13 @@ pub enum AccessChange {
     DecideSetAside { plugin: String, actions: Vec<String>, restore: bool },
     /// A release that splits or renames permissions: the holders of each old one get the new ones. Only
     /// `admit_actions` accepts it.
-    ReplaceActions { plugin: String, replacements: Vec<Replacement> },
+    ReplaceActions {
+        plugin: String,
+        replacements: Vec<Replacement>,
+        /// Changes no access: the replacement is only not proposed any more.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        decline: bool,
+    },
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1082,7 +1088,7 @@ mod tests {
         assert!(!replace("org.fuzzypeanut.calendar.personal", "org.example.notes.read"));
         assert!(!replace("org.example.notes.use", "org.fuzzypeanut.calendar.personal"));
         for change in [AccessChange::DecideSetAside {plugin: notes.into(), actions: vec![], restore: true},
-            AccessChange::ReplaceActions {plugin: notes.into(), replacements: vec![]}] {
+            AccessChange::ReplaceActions {plugin: notes.into(), replacements: vec![], decline: false}] {
             let mut policy = household(json!(["members"]), json!([]));
             assert!(!policy.allows_access_change(Uuid::parse_str(MEMBER).unwrap(), "home", &change, &approved_ceiling()));
         }

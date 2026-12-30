@@ -1019,6 +1019,7 @@ export type ReadApplicationActionsResponse = {
   replaceable: {
     pluginId: string
     action: string
+    declined: boolean
   }[]
 }
 
@@ -1039,6 +1040,7 @@ export type AdmitApplicationActionsRequest = {
   kind: 'replaceActions'
   plugin: string
   candidate: string
+  decline?: boolean
 }
 
 export type AdmitApplicationActionsResponse = {

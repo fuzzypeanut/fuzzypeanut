@@ -13,6 +13,8 @@ CREATE TABLE permission_set_aside (
     item jsonb NOT NULL,
     -- uninstalled: an administrator decides at the next installation. release: a release no longer defines it.
     reason varchar(16) NOT NULL CHECK (reason IN ('uninstalled','release')),
+    -- An administrator decided not to give the permission that replaces this one. Nothing else depends on it.
+    declined boolean NOT NULL DEFAULT false,
     set_aside_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (organization_id,plugin_id,action,item)
 );
@@ -233,7 +235,7 @@ BEGIN
         ELSE
             IF event_kind='uninstalled' THEN
                 -- What an earlier release left behind is decided together with the rest.
-                UPDATE permission_set_aside SET reason='uninstalled' WHERE organization_id=org AND plugin_id=plugin;
+                UPDATE permission_set_aside SET reason='uninstalled',declined=false WHERE organization_id=org AND plugin_id=plugin;
             END IF;
             -- A rollback sets nothing aside: what only the newer release gave would come back at an unrelated rollback.
             IF event_kind<>'rolledBack' THEN
@@ -380,6 +382,15 @@ BEGIN
     IF current_revision<>expected OR command->>'kind'<>'replaceActions' OR plugin IS NULL OR plugin LIKE 'platform.%'
         OR jsonb_typeof(command->'replacements')<>'array'
         OR jsonb_array_length(command->'replacements') NOT BETWEEN 1 AND 64 THEN RETURN NULL; END IF;
+    -- No access changes, and the replacement stays possible: only the pages stop proposing it.
+    IF (command->>'decline')::boolean THEN
+        UPDATE permission_set_aside s SET declined=true WHERE s.organization_id=org AND s.plugin_id=plugin
+            AND s.reason='release' AND NOT s.declined
+            AND s.action IN (SELECT r->>'from' FROM jsonb_array_elements(command->'replacements') r);
+        IF NOT FOUND THEN RETURN NULL; END IF;
+        INSERT INTO access_change_receipt VALUES(org,who,request,command,expected,current_revision);
+        RETURN current_revision;
+    END IF;
     updated := current_policy;
     FOR replacement IN SELECT value FROM jsonb_array_elements(command->'replacements') LOOP
         old_action := replacement->>'from';

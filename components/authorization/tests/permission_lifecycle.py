@@ -400,11 +400,17 @@ def main():
                 assert review()["replaceable"] == []
                 assert report("uninstalled", [USE, SHARE])[0] == 200 and review()["replaceable"] == []
                 assert decide([USE, READ], True)[0] == 200 and held() == before - shares
-                assert review()["replaceable"] == [{"pluginId": PLUGIN, "action": SHARE}]
+                assert review()["replaceable"] == [{"pluginId": PLUGIN, "action": SHARE, "declined": False}]
                 assert review(OTHER_ORG)["replaceable"] == []
+                present, policy_ = held(), snapshot()
+                assert change({**renamed, "decline": True}, actor=anna)[0] == 403
+                assert change({**renamed, "decline": True})[0] == 200
+                assert change({**renamed, "decline": True})[0] == 409, "already declined"
+                assert held() == present and snapshot() == policy_, "declining changes no access"
+                assert review()["replaceable"] == [{"pluginId": PLUGIN, "action": SHARE, "declined": True}]
                 assert change(renamed)[0] == 200 and review()["replaceable"] == []
                 assert held() == before - shares | {("anna", READ), ("ben", READ)}
-                print("PASS a replacement that was not given after a yes is offered again, and only until it is given")
+                print("PASS a replacement that was not given after a yes is offered again until it is given, and can be declined and still given later")
 
                 def store(policy_):
                     stored("UPDATE organization_policy SET snapshot=%s::jsonb,revision=revision+1 WHERE organization_id=%s RETURNING 1",

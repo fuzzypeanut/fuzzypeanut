@@ -31,12 +31,17 @@ export function replacements(permissions: ReviewedPermission[]) {
 /** The earlier access was given again, but the new permissions that take its place were not. */
 export class ReplacementRefused extends Error {}
 
-/** The plugins that have permissions for people who lost an earlier one without getting the one that replaces it. */
+/**
+ * The plugins that have permissions for people who lost an earlier one without getting the one that replaces it.
+ * declined: an administrator decided not to give them.
+ */
 export function unreplaced<T extends {pluginId: string; permissions: ReviewedPermission[]}>(plugins: T[],
-  actions: Pick<ApplicationActions, 'setAside' | 'replaceable'>): T[] {
-  return plugins.filter(plugin => !actions.setAside.some(item => item.pluginId === plugin.pluginId)
-    && replacements(plugin.permissions).some(({from}) =>
-      actions.replaceable.some(item => item.pluginId === plugin.pluginId && item.action === from)))
+  actions: Pick<ApplicationActions, 'setAside' | 'replaceable'>): {plugin: T; declined: boolean}[] {
+  return plugins.filter(plugin => !actions.setAside.some(item => item.pluginId === plugin.pluginId)).flatMap(plugin => {
+    const earlier = new Set(replacements(plugin.permissions).map(item => item.from))
+    const lost = actions.replaceable.filter(item => item.pluginId === plugin.pluginId && earlier.has(item.action))
+    return lost.length ? [{plugin, declined: lost.every(item => item.declined)}] : []
+  })
 }
 
 /**

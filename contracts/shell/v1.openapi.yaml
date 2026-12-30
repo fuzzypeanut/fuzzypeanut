@@ -1943,10 +1943,11 @@ paths:
                     description: Permissions that a release withdrew from people who had them, without a confirmed replacement. If the installed release replaces one of them, replaceActions can still give the new ones.
                     items:
                       type: object
-                      required: [pluginId, action]
+                      required: [pluginId, action, declined]
                       properties:
                         pluginId: {type: string}
                         action: {type: string}
+                        declined: {type: boolean, description: An administrator decided not to give the replacement}
         '401': {description: Browser session required}
         '403': {description: platform.plugins.install required}
         '503': {description: Authorization unavailable}
@@ -1995,6 +1996,7 @@ paths:
                     kind: {const: replaceActions}
                     plugin: {type: string, maxLength: 128}
                     candidate: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The release that the administrator reviewed}
+                    decline: {type: boolean, description: 'Gives nothing. The permissions are marked as declined in replaceable, and a later command without this can still give them.'}
       responses:
         '200':
           description: The policy revision

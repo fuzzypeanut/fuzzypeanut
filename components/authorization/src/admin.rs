@@ -112,14 +112,15 @@ async fn set_aside(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
 
 /// The permissions that a release withdrew from people who had them, and that no replacement was confirmed for.
 async fn replaceable(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
-    let rows = sqlx::query_as::<_, (String, String)>("SELECT DISTINCT s.plugin_id,s.action FROM permission_set_aside s
+    let rows = sqlx::query_as::<_, (String, String, bool)>("SELECT s.plugin_id,s.action,bool_and(s.declined) FROM permission_set_aside s
         WHERE s.organization_id=$1 AND s.reason='release' AND s.item->>'kind' IN ('member','group','entitlement')
             AND NOT pg_is_in_recovery() AND NOT EXISTS (
             SELECT FROM permission_replacement r WHERE r.organization_id=s.organization_id AND r.plugin_id=s.plugin_id
                 AND r.from_action=s.action)
-        ORDER BY s.plugin_id,s.action LIMIT 512")
+        GROUP BY s.plugin_id,s.action ORDER BY s.plugin_id,s.action LIMIT 512")
         .bind(org).fetch_all(db).await?;
-    Ok(rows.into_iter().map(|(plugin,action)| json!({"pluginId":plugin,"action":action})).collect())
+    Ok(rows.into_iter().map(|(plugin,action,declined)|
+        json!({"pluginId":plugin,"action":action,"declined":declined})).collect())
 }
 
 pub async fn admit_actions(State(app): State<Arc<App>>, headers: HeaderMap,
@@ -137,7 +138,7 @@ pub async fn admit_actions(State(app): State<Arc<App>>, headers: HeaderMap,
     let (allowed, statement) = match &body.change {
         policy::AccessChange::DecideSetAside {plugin,actions,..} =>
             (Policy::allows_set_aside_decision(plugin,actions),"SELECT decide_set_aside($1,$2,$3,$4,$5,$6,$7)"),
-        policy::AccessChange::ReplaceActions {plugin,replacements} =>
+        policy::AccessChange::ReplaceActions {plugin,replacements,..} =>
             (policy.allows_replacement(&body.organization_id,plugin,replacements,&app.ceiling),
              "SELECT replace_permissions($1,$2,$3,$4,$5,$6,$7)"),
         change => (policy.allows_action_admission(&body.organization_id,change,&app.ceiling),
