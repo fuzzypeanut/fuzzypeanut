@@ -99,6 +99,11 @@ services:
       FP_SETTINGS_GATEWAY_ISSUER: owner-admin
       FP_INSTALLATION_CEILING_FILE: /run/fp/ceiling.json
       FP_GROUP_CHECK_POLICY_FILE: /run/fp/group-admission.json
+      # Records about grants between applications go to the ledger of their organization.
+      FP_AUDIT_ORIGIN: https://audit:8443
+      FP_AUDIT_CA_FILE: /run/fp/ca.crt
+      FP_AUDIT_ISSUER: owner-authorization-audit
+      FP_AUDIT_KEY_FILE: /run/fp/audit.key
     volumes: ["${FP_SECRETS_DIR}/authorization:/run/fp:ro"]
   audit:
     <<: *runtime

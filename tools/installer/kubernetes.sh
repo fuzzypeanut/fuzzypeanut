@@ -465,6 +465,11 @@ start_platform() {
         done
         mark audit-writers-registry
     fi
+    # Authorization writes the records about grants between applications (PRD 0100) since a later release.
+    if ! done_stage audit-writers-authorization; then
+        operator audit audit workload-key admit installer owner-authorization-audit /bootstrap/owner-authorization-audit.pub >/dev/null
+        mark audit-writers-authorization
+    fi
     if ! done_stage audit-settings-history; then
         operator audit audit workload-key admit installer owner-app /bootstrap/owner-app.pub >/dev/null
         mark audit-settings-history

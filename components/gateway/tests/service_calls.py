@@ -180,9 +180,13 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             await_ready(process, f"https://localhost:{port}/health/ready", tls)
             return process
 
-        registry = subprocess.Popen([registry_command, "serve-handoff"], env=dict(registry_runtime, FP_REGISTRY_LISTEN="127.0.0.1:8443"))
-        stack.callback(registry.wait)
-        stack.callback(registry.terminate)
+        def start_registry():
+            process = subprocess.Popen([registry_command, "serve-handoff"], env=dict(registry_runtime, FP_REGISTRY_LISTEN="127.0.0.1:8443"))
+            stack.callback(process.wait)
+            stack.callback(process.terminate)
+            return process
+
+        registry = start_registry()
 
         def resolve(plugin):
             path = f"/api/v1/plugins/{plugin}"
@@ -228,9 +232,10 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         members = [operator("create-user", f"Member {number}") for number in range(3)]
         for number, member in enumerate(members):
             operator("link", "live", f"member-{number}", member)
-        run(identity, 8444, FP_DATABASE_URL_FILE=database("second", "identity", "runtime"), FP_IDENTITY_LISTEN="127.0.0.1:8444",
+        start_identity = lambda: run(identity, 8444, FP_DATABASE_URL_FILE=database("second", "identity", "runtime"), FP_IDENTITY_LISTEN="127.0.0.1:8444",
             FP_WORKLOAD_TRUST_FILE=folder / "live-identity-trust", FP_DELEGATION_ISSUER="live-delegate",
             FP_DELEGATION_KEY_FILE=private_key(keys["delegate"], folder / "live-delegate.pem", Encoding.PEM))
+        identity_service = start_identity()
 
         # Authorization: the members' rights and the applications' keys, admitted as the deployment controller does it
         authorization, admin = "/app/fp-authorization", dict(os.environ, FP_DATABASE_URL_FILE=str(database("third", "authorization", "migration")))
@@ -262,9 +267,10 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             pem = application.key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
             assert state.execute("SELECT admit_controller_workload_key(%s,%s,'authorization:sharing-directory',%s,%s,'fixture')",
                                  (application.identity, "".join(pem.split()), organization, plugins[name])).fetchone() == ("ADMITTED",)
-        run(authorization, 8445, FP_DATABASE_URL_FILE=database("third", "authorization", "runtime"), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445",
+        start_authorization = lambda: run(authorization, 8445, FP_DATABASE_URL_FILE=database("third", "authorization", "runtime"), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445",
             FP_WORKLOAD_TRUST_FILE=folder / "live-authorization-trust", FP_INSTALLATION_CEILING_FILE=folder / "live-ceiling",
             FP_DELEGATION_ISSUER="live-delegate", FP_SETTINGS_GATEWAY_ISSUER="admin-gateway")
+        authorization_service = start_authorization()
 
         # The Gateway and the applications
         client = folder / "live-client.pem"
@@ -290,8 +296,9 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             server = stack.enter_context(application.server())
             Thread(target=server.serve_forever, daemon=True).start()
             stack.callback(server.shutdown)
-        gateway = stack.enter_context(service("/app/fp-gateway", dict(os.environ, FP_GATEWAY_CONFIG_FILE=str(folder / "live-gateway.json"),
+        start_gateway = lambda: stack.enter_context(service("/app/fp-gateway", dict(os.environ, FP_GATEWAY_CONFIG_FILE=str(folder / "live-gateway.json"),
             FP_GATEWAY_LISTEN="127.0.0.1:8446", FP_GATEWAY_SERVICES_LISTEN="127.0.0.1:8449")))
+        gateway = start_gateway()
         for _ in range(100):
             assert gateway.poll() is None
             try:
@@ -530,6 +537,47 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         assert peak() < 256, peak()
         assert helpdesk.services.call(mail_helpdesk, "GET", "/deliveries/1/parts/body?offset=0&length=9").body == b"the part."
         print("PASS live: calls over the limit are refused at once, members keep their share, and everything is free again afterwards")
+
+        # Each service ends without a warning and comes back. Nothing is granted while it is away.
+        def end(process):
+            process.kill()
+            process.wait(10)
+
+        def restarted(name, process, start):
+            of_member = delegation(session(0), "courier")
+            if name == "Identity":
+                # Its loss leaves calls by a grant alone; a member's call needs it.
+                end(process)
+                call = lambda: courier.services.call_for_member(of_member, plugins["desk"], TOOLS, 1, "POST", "/member/echo", body=b"x")
+            else:
+                running(lambda: end(process), f"the loss of {name}")
+                call = lambda: courier.services.call(tools, "POST", "/echo")
+            before = len(desk.seen)
+            try:
+                call()
+            except (Retry, Unavailable) as error:
+                print(f"live: without {name} the caller gets {error.kind} {error.code}")
+            else:
+                raise AssertionError(f"a call without {name}")
+            assert len(desk.seen) == before, "the provider got a request"
+            process, limit = start(), time.monotonic() + 15
+            while True:
+                try:
+                    courier.services.call(tools, "POST", "/echo")
+                    for_member("echo", session(0))
+                    break
+                except (Retry, Unavailable, OSError):
+                    assert process.poll() is None and time.monotonic() < limit, f"no call after the return of {name}"
+                    time.sleep(.2)
+            assert courier.services.grant_states([tools]).allows(tools)
+            print(f"PASS live: without {name} no call reaches a provider, and after its return calls work with the same grant")
+            return process
+
+        state.execute("DELETE FROM service_call_rate")
+        registry = restarted("the Registry", registry, start_registry)
+        authorization_service = restarted("Authorization", authorization_service, start_authorization)
+        gateway = restarted("the Gateway", gateway, start_gateway)
+        identity_service = restarted("Identity", identity_service, start_identity)
 
         # A disabled application, and a withdrawn key
         running(lambda: disable("desk"), "disabling the provider")

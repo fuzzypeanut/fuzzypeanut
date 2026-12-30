@@ -3151,4 +3151,7 @@ components:
         occurredAt: {type: string, format: date-time}
         applicationId: {type: string, description: Signed application ID for a settings disclosure}
         testId: {type: string, description: Setting whose diagnostic test disclosed the answer. Absent for a view of the settings}
+        consumer: {type: string, description: Calling application of a grant between applications}
+        provider: {type: string, description: Called application of a grant between applications}
+        code: {type: string, description: Why a call between applications was refused}
         requestId: {type: string}

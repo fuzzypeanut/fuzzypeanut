@@ -142,6 +142,9 @@ export type AuditRecord = {
   occurredAt: string
   applicationId?: string
   testId?: string
+  consumer?: string
+  provider?: string
+  code?: string
   requestId: string
 }
 

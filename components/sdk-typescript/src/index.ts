@@ -253,6 +253,10 @@ export interface AuditRecord {
   target: string
   outcome: 'success' | 'denied' | 'failure'
   requestId: string
+  /** The two applications of a grant, and why a call between applications was refused */
+  consumer?: string
+  provider?: string
+  code?: string
 }
 export interface AuditPage { items: AuditRecord[]; nextSequence: number | null }
 /** Application roles under the caller's application-access grant. Editing an assigned role affects its holders. */

@@ -38,7 +38,7 @@ interruption converges on the same state. Nothing here prints a secret.
   calendar-subscriptions SCOPE UID [add ORIGIN ADDRESS | remove ORIGIN]
                                 replace the calendar servers Calendar may subscribe to with the JSON on standard input,
                                 or add or remove one; prints their origins, addresses and ports
-  audit-writers                 Identity's, fp_auth's (when installed) and the Registry's Audit writer keys and Audit's trust in them,
+  audit-writers                 Identity's, fp_auth's (when installed), the Registry's and Authorization's Audit writer keys and Audit's trust in them,
                                 for installations created before those services wrote to Audit; keeps keys that exist
   provisioner                   the fp_provisioner password (operator/provisioner-password, for
                                 provision-provisioner.sh) and the controller's provisioner URL; makes the
@@ -799,7 +799,7 @@ def contacts_migration(scope, uid):
 def audit_writers():
     entries = json.loads((root / "audit" / "trust.json").read_text())
     for name, services in (("owner-identity", ("identity",)), ("owner-auth", ("fp-auth", "admin-auth")),
-                           ("owner-registry-audit", ("registry",))):
+                           ("owner-registry-audit", ("registry",)), ("owner-authorization-audit", ("authorization",))):
         private = operator / f"{name}.pem"
         if not private.exists():
             secure(private, openssl("genpkey", "-algorithm", "ED25519"), 0o600, -1, 0)

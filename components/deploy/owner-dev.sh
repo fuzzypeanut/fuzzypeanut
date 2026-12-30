@@ -109,7 +109,7 @@ build_image() {
     rm -f "$copy"
     return "$status"
 }
-# Identity's, fp_auth's and the Registry's Audit writer keys, and the app Gateway's reader key. An installation
+# Identity's, fp_auth's, the Registry's and Authorization's Audit writer keys, and the app Gateway's reader key. An installation
 # bootstrapped before they existed gains them here.
 # Audit accepts a writer only for a key admitted in its database as well as listed in its trust; admission is idempotent.
 audit_writers() {
@@ -117,7 +117,7 @@ audit_writers() {
         -v "$PWD/tools/installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py audit-writers
     dc up -d --wait postgres
     local key
-    for key in owner-identity owner-auth owner-registry-audit; do
+    for key in owner-identity owner-auth owner-registry-audit owner-authorization-audit; do
         operator audit audit workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub" >/dev/null
     done
     # The app Gateway reads a member's own Settings access (PRD 0066 S-9). Admit it once: Audit refuses a withdrawn

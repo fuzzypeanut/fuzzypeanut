@@ -190,6 +190,16 @@ def main():
             assert write({**event,"action":"settings.diagnosis"})[0] == 400
             assert write({**event,"applicationId":app})[0] == 400
             assert write({**event,"testId":app+".tags"})[0] == 400
+            # Grants between applications name their two sides, a refused call its code. No other action has these fields.
+            sides = {"consumer":"org.example.mail","provider":"org.example.desk"}
+            granted = {**make_event(org), "action":"fp.services.grant.confirm", **sides}
+            refused = {**make_event(org), "action":"fp.services.call", "outcome":"denied", "code":"GRANT_WITHDRAWN"}
+            for item in (granted, refused):
+                assert write(item)[0] == 201 and write(item)[0] == 200
+                assert write({**item,"action":"test.write","id":str(uuid4())})[0] == 400
+            assert write({**granted,"consumer":"org.example.other"})[0] == 409
+            assert write({**granted,"id":str(uuid4()),"provider":"not an identifier"})[0] == 400
+            print("PASS a grant record names both applications, and only a grant record")
             # A diagnostic test names its setting, for the member and the audit reader. A view names none.
             tested = str(uuid4())
             claims = {"scope":"audit:diagnosis","organization_id":"org-history","sub":actor,"target":member,

@@ -182,7 +182,8 @@ for service, runtime in (("identity","identity"),(auth_db,auth_dirs[0]),("author
 
 provider_key = OIDC_WORKLOAD if oidc else "fp.local.provider"
 for name in ("owner-app","owner-admin","owner-accounts","owner-registry","owner-controller",
-             "owner-activator","owner-delegate","owner-identity","owner-auth","owner-registry-audit",provider_key):
+             "owner-activator","owner-delegate","owner-identity","owner-auth","owner-registry-audit",
+             "owner-authorization-audit",provider_key):
     openssl("genpkey","-algorithm","ED25519","-out",f"operator/{name}.pem")
     openssl("pkey","-in",f"operator/{name}.pem","-pubout","-out",f"operator/{name}.pub")
     if name in ("owner-app","owner-admin","owner-accounts","owner-registry"):
@@ -204,6 +205,8 @@ if not oidc:
     copy("operator/owner-admin.pub","admin-auth/gateway.pub")
 # The Registry signs source and publisher-trust administration events with its own writer key (PRD 0031).
 copy("operator/owner-registry-audit.pem","registry/audit.key")
+# Authorization signs the records about grants between applications with its own (PRD 0100).
+copy("operator/owner-authorization-audit.pem","authorization/audit.key")
 if oidc:
     # The operator's IdP inputs (suite.sh preflight checked them): the adapters' profile catalog names the issuer,
     # the one approved address every IdP connection is pinned to, the client and, when given, its secret and CA.
@@ -256,7 +259,8 @@ trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-a
     "owner-delegate":["authorization:check"]})
 trust("audit",{"owner-admin":["audit:read","audit:diagnosis","audit:own-diagnoses"],
                "owner-app":["audit:own-diagnoses"],"owner-identity":["audit:write"],"owner-auth":["audit:write"],
-               "owner-registry-audit":["audit:write"],"owner-controller":["audit:workload-admission"]})
+               "owner-registry-audit":["audit:write"],"owner-authorization-audit":["audit:write"],
+               "owner-controller":["audit:workload-admission"]})
 actions=["platform.groups.create","platform.groups.remove","platform.groups.members.manage",
          "platform.groups.permissions.read","platform.audit.read","platform.organizations.profile.manage",
          "platform.organizations.members.add","platform.organizations.members.remove","platform.application-access.manage",

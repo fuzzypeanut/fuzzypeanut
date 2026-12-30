@@ -33,6 +33,13 @@ pub struct Event {
     // The declared setting whose diagnostic test was answered. Absent for a view of all settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub test_id: Option<String>,
+    // Only for grants and refused calls between applications (PRD 0100): the two sides and the code of the refusal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consumer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -49,6 +56,8 @@ impl Event {
             .into_iter().all(|value| identifier(value))
             && self.application_id.as_ref().is_none_or(|id| self.action == "settings.diagnosis" && identifier(id))
             && self.test_id.as_ref().is_none_or(|id| self.application_id.is_some() && identifier(id))
+            && [&self.consumer, &self.provider, &self.code].into_iter().flatten()
+                .all(|value| self.action.starts_with("fp.services.") && identifier(value))
     }
 
     fn payload(&self) -> Result<Value> {

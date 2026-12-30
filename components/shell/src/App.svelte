@@ -1186,7 +1186,9 @@
           {#snippet row(item)}
             <td class="fp-numeric"><time datetime={item.occurredAt}>{new Date(item.occurredAt).toLocaleString()}</time></td>
             <td><details class="fp-details"><summary>{item.actorId === session?.actorId ? 'You' : 'Actor details'}</summary>{item.actorId}</details></td>
-            <td title={item.action}>{readableLabel(item.action.replaceAll('.', ' '))}</td><td>{item.target === organization ? organizationLabel(item.target) : item.target}</td><td>{readableLabel(item.outcome)}</td>
+            <td title={item.action}>{readableLabel(item.action.replaceAll('.', ' '))}</td><td>{item.target === organization ? organizationLabel(item.target) : item.target}
+              {#if item.consumer && item.provider}<br><span class="fp-hint">{item.consumer} to {item.provider}</span>{/if}</td>
+            <td>{readableLabel(item.outcome)}{#if item.code}<br><code>{item.code}</code>{/if}</td>
           {/snippet}
         </Table>
         <Toolbar label="Audit pagination">

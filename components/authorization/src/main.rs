@@ -8,6 +8,7 @@ mod settings;
 mod application_access;
 mod service_calls;
 mod service_grants;
+mod service_records;
 mod sharing;
 mod trust;
 mod workload_keys;
@@ -231,6 +232,7 @@ async fn main() -> Result<()> {
             let settings_admin_organization = env::var("FP_SETTINGS_ADMIN_ORGANIZATION").ok();
             ensure!(settings_admin_organization.as_deref().is_none_or(identifier), "invalid settings organization");
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await?;
+            let records = db.clone();
             let app = Router::new()
                 .route("/health/live", get(|| async { response(StatusCode::OK, json!({"status":"live"})) }))
                 .route("/health/ready", get(ready))
@@ -266,6 +268,12 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/service-grants/withdraw", post(service_grants::withdraw))
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), service_gateway: tokio::sync::Semaphore::new(service_calls::GATEWAY), service_questions: tokio::sync::Semaphore::new(service_calls::QUESTIONS), service_workloads: Default::default(), sharing_broker: sharing::Broker::configured()? }));
+            // The service answers without Audit. What it has to tell waits in the database.
+            match service_records::Delivery::from_env()? {
+                Some(delivery) => { tokio::spawn(delivery.run(records.clone())); }
+                None => eprintln!("Audit delivery is not configured; records about grants stay in the database."),
+            }
+            tokio::spawn(service_records::prune(records));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }

@@ -24,7 +24,7 @@ pub(super) async fn record(State(app): State<Shared>, headers: HeaderMap) -> Res
     }
     let event = Event { id, organization_id:claims.organization_id, actor_id:claims.sub,
         action:"settings.diagnosis".into(), target:member, application_id:Some(plugin), test_id:claims.test_id,
-        occurred_at:instant, request_id:id.to_string(), outcome:ledger::Outcome::Success };
+        occurred_at:instant, request_id:id.to_string(), outcome:ledger::Outcome::Success, consumer:None, provider:None, code:None };
     match tokio::time::timeout(Duration::from_secs(3), ledger::append(&app.db, event, &claims.iss, claims.exp)).await {
         Ok(Ok(Append::Created(_) | Append::Replay(_))) => response(StatusCode::OK,json!({"id":id})),
         _ => unavailable(),
