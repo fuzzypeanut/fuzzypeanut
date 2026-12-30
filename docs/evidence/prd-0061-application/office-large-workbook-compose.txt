@@ -1,0 +1,16 @@
+PASS the first administrator enrolled in the Administrative Shell with the installer invitation, a password and an authenticator
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS six members enrolled with their invitations, joined the organization and signed in
+MEASURE database bytes before the sustained edit: documents=8902335 presentations=8844991 spreadsheets=9090751 
+MEASURE the workbook has 400053 cells and 150037 formulas, 16388570 bytes
+MEASURE the three workloads were replaced in 11268 ms
+MEASURE Spreadsheets {"duration":302,"members":6,"editors":5,"edits":684,"contentBytes":16391025,"openMs":8555,"steadyMs":{"samples":605,"p50":4690,"p95":16729,"p99":22636,"max":26843},"restartMs":{"samples":64,"p50":8358,"p95":20739,"p99":23509,"max":23509},"awayMs":{"samples":15,"p50":25120,"p95":37927,"p99":37927,"max":37927},"recoveriesMs":[13503,13509,14758,25258,26519],"settledMs":5263,"undelivered":0,"missing":0,"repeated":null,"reloads":0,"questions":{"/api/v1/registry/contributions":989,"/api/v1/session/organizations":1054},"covers":0,"coveredMs":{"samples":0,"p50":null,"p95":null,"p99":null,"max":null},"untaken":0,"late":0,"recovered":0,"divided":0,"lost":0,"vanished":0,"heapMiB":620,"trouble":{"Could not save":451},"statuses":["All changes saved","All changes saved","All changes saved","All changes saved","All changes saved","All changes saved"]}
+PASS Spreadsheets: 5 concurrent editors made 684 edits in 302 s; after 5 reconnects and a workload restart every edit reached every watching peer and storage
+MEASURE database bytes after the sustained edit: documents=8902335 presentations=8844991 spreadsheets=169432767 
+MEASURE postgres: 246.3 CPU-seconds, peak memory 2035.4 MiB
+MEASURE presentations: 0.3 CPU-seconds, peak memory 2.2 MiB
+MEASURE spreadsheets: 78.9 CPU-seconds, peak memory 106.9 MiB
+MEASURE documents: 0.3 CPU-seconds, peak memory 1.7 MiB
+MEASURE highest host load average while editing: 10.80
+PASS Spreadsheets reopened with every editor's final content after the workloads were replaced again
+PASS foundation application gates on compose

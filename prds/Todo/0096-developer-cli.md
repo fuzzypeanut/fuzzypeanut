@@ -41,7 +41,7 @@ One static binary, `fp`, tells an author offline whether the Registry will accep
 | C-8 | **Offline and unprivileged.** Slice 1 has no network code, no Docker access and no controller, Registry or operator credentials. It works in a container with no network, no capabilities, a read-only root and a non-root user. | 1 |
 | C-9 | **No keys.** No command reads, creates, prints or exports a private key. Slice 1 has no option that takes a key. It opens only the manifest, the files the manifest binds, and the template. | 1 |
 | C-10 | **Exit status.** 0 for accepted, 1 for refused, 2 for wrong usage. Results go to standard output, refusals and warnings to standard error. | 1 |
-| C-11 | **Location of rule refusals.** Refusals beyond the schema, such as `REFERENCE_UNKNOWN`, also name the JSON path. This changes the return type of the Registry's `manifest.rs`, which PR #259 also edits, so it follows that PR. | 2 |
+| C-11 | **Location of rule refusals.** Refusals beyond the schema, such as `REFERENCE_UNKNOWN`, also name the JSON path. This changes the return type of the Registry's `manifest.rs`, which PR #259 also edited. That PR merged on 2026-12-28. | 2 |
 | C-12 | **Package and conformance.** `fp plugin package` produces byte-identical packages for identical inputs, and `fp plugin check` runs the template's service and compatibility tests. | 3 |
 | C-13 | **Signing.** Signing asks an external signer for a signature over the canonical manifest. The key never enters `fp`. | 3 |
 | C-14 | **Local platform and install request.** Provision a disposable Compose or K3s platform and submit an ordinary install request to it. `fp` holds no controller privileges; an administrator approves the request as for any package. | 4 |
@@ -53,7 +53,7 @@ One static binary, `fp`, tells an author offline whether the Registry will accep
 | --- | --- | --- |
 | A-1 | C-1 | A test runs `fp plugin validate` and `fp-registry validate-local` on the same good and bad manifests. Verdict and code agree on each. |
 | A-2 | C-2 | Invalid JSON, a duplicate member, a file over 256 KiB, a schema error, and each rule code print the code, an explanation and, for schema errors, the path. Escape sequences in a manifest do not reach the terminal. |
-| A-3 | C-3, C-4 | A changed contract file, a missing contract, a contract behind a linked file or parent directory, a linked `plugin.json` and a bad extension point contract are refused. An unpackaged digest, a missing `main.js` and a missing `settings` list are not. |
+| A-3 | C-3, C-4 | A changed contract file, a missing contract, a contract behind a linked file or parent directory, a linked `plugin.json`, a bad extension point contract and a missing `settings` list are refused. An unpackaged digest and a missing `main.js` are not. |
 | A-4 | C-5 | For the three templates at pinned commits, each as application and as provider, `fp plugin new` and cookiecutter 2.6.0 produce identical trees, with default and with awkward answers. |
 | A-5 | C-1, C-5 | `fp plugin validate` accepts each project from A-4. |
 | A-6 | C-6, C-7 | Every answer that the templates' own check refuses is refused by `fp`. So are a changed hook, a symbolic link (also in place of the project or `hooks` directory), loops, macros, long or deep expressions, long answers and values, oversized templates, an existing destination and a link planted at the temporary name. After each refusal the output directory is unchanged. |
@@ -70,7 +70,7 @@ One static binary, `fp`, tells an author offline whether the Registry will accep
 | C-5 | A-4, A-5 | Implemented: `cases.py`, 12 projects against cookiecutter 2.6.0 |
 | C-6, C-7 | A-6 | Implemented: `cases.py`, refused answers, templates and destinations |
 | C-8, C-9 | A-7 | Implemented: `run.sh`, container flags and the lock file check |
-| C-11 | A-2, extended | Open, after #259 |
+| C-11 | A-2, extended | Open |
 | C-12 to C-15 | A-8 | Open, after 1.0 |
 
 `bash components/cli/tests/run.sh` runs all of it. The first complete local run passed on 2026-12-28 on AMD64.

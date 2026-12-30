@@ -16,7 +16,7 @@ FuzzyPeanut is a functional development preview, and production release is block
 
 ## In progress
 
-- **Cross-application follow-ups.** Standard Office formats (DOCX, XLSX, PPTX, PDF) in attachments once each passes fidelity and permission checks; picking up a provider installed after its consumer ([requirement](prds/Done/optional-capability-rebinding.md)); resuming transfers after a page reload; and investigating Gateway failure responses after a completed write.
+- **Cross-application follow-ups.** Standard Office formats (DOCX, XLSX, PPTX, PDF) in attachments once each passes fidelity and permission checks; resuming transfers after a page reload; and investigating Gateway failure responses after a completed write.
 - **Restricted Kubernetes qualification** of the Valkey default cache, the full transfer, mailbox and restart scenarios, and the visual and navigation release.
 
 ## Next: towards a release candidate
@@ -33,8 +33,7 @@ FuzzyPeanut is a functional development preview, and production release is block
 
 - **Household adoption.** A guided installer, an offline installation path and an appliance image for inexpensive hardware.
 - **More native applications.** Notes, Wiki, Tasks, Projects, Chat, Photos, Forms, Whiteboard and PDF.
-- **Files.** WebDAV, desktop sync, media previews and alternative storage providers.
-- **Calendar.** Room and equipment booking.
+- **Files.** Desktop sync.
 - **Integrated mail hosting** for your own domains, alongside external providers and never required ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). The project will dogfood the full suite, mail included, at `fuzzypeanut.org` once the production gates allow public exposure.
 - **Optional AI.** Local-first inference with explicit opt-in. Ordinary workflows never depend on it.
 - **Ecosystem.** Plugin developer tooling and independent plugin repositories, with no central marketplace requirement.

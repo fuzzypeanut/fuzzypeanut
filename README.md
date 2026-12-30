@@ -49,13 +49,13 @@ These seven applications are integrated on `main` and run together in the develo
 
 | Application | What works today | Not yet done |
 | --- | --- | --- |
-| **Contacts** (`1.0.0-dev.21`) | Personal and organization-shared address books, groups, labels, photos, bulk actions, CSV and vCard import/export with guided mapping, duplicate merge, CardDAV for connected devices, and recipient suggestions for Mail and Calendar | Direct import from Google, Microsoft and remote CardDAV servers; mobile sync client qualification |
-| **Calendar** (`1.0.0-dev.13`) | A schedule-first workspace with event creation up front, an invitations panel with pending responses, day, week, month and agenda views, multiple calendars, recurrence, search, individual and group sharing, event privacy, ICS import/export, subscriptions, CalDAV devices, and email invitations and replies sent through Mail | Room and equipment booking; broad client interoperability qualification |
-| **Mail** (`1.0.0-dev.7`) | A native client for your **existing** IMAP/SMTP provider: multiple accounts, conversations, full-text search, sanitized HTML with remote images blocked, rich compose, drafts, undo and scheduled send, rules, labels, snooze, and shared mailboxes. Attach files from Files and copies of Documents, Spreadsheets and Presentations items, and save received attachments to Files. | OAuth sign-in for public providers; public-provider interoperability testing. Mail hosting for your own domain is planned as an option ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). |
-| **Documents** (`1.0.0-dev.19`) | Rich-text editor, concurrent editing, suggesting mode with review, comments, version history, sharing, DOCX and ODT import/export within a tested subset, and PDF download. Documents can be created from and linked into Files folders. | Complete Office fidelity, advanced layout and pagination |
-| **Spreadsheets** (`1.0.0-dev.15`) | Formula engine, large-sheet loading, XLSX and CSV interchange, charts, sharing, cell and range comments, live co-editing, and recovery copies. Workbooks can be created from and linked into Files folders. | Broader formula and Office compatibility; sustained high-volume workloads |
-| **Presentations** (`1.0.0-dev.12`) | Slide editor and presenter, PPTX and ODP import/export, PDF export, sharing, comments and revision history. Decks can be created from and linked into Files folders. | Complete Office fidelity |
-| **Files** (`1.0.0-dev.6`) | Folders, resumable verified uploads, previews, trash, favorites, search including items shared with you, quotas, sharing with people and groups, Shared with me, version history and restore, and folder ZIP downloads. Office items appear in folders as links. Content is stored in S3-compatible storage. | Browser quota administration, WebDAV, desktop sync, media previews, alternative storage back ends |
+| **Contacts** (`1.0.0-dev.35`) | Personal and organization-shared address books, groups, labels, photos, bulk actions, CSV and vCard import/export with guided mapping, duplicate merge, CardDAV for connected devices, and recipient suggestions for Mail and Calendar | Direct imports from Google and Microsoft, and phones, are not tried with the real services and programs |
+| **Calendar** (`1.0.0-dev.27`) | A schedule-first workspace with event creation up front, an invitations panel with pending responses, day, week, month and agenda views, multiple calendars, recurrence, search, individual and group sharing, rooms and equipment, event privacy, ICS import/export, subscriptions, CalDAV devices, and email invitations and replies sent through Mail | Broad client interoperability qualification |
+| **Mail** (`1.0.0-dev.17`) | A native client for your **existing** IMAP/SMTP provider: multiple accounts, conversations, full-text search, sanitized HTML with remote images blocked, rich compose, drafts, undo and scheduled send, rules, labels, snooze, and shared mailboxes. Attach files from Files and copies of Documents, Spreadsheets and Presentations items, and save received attachments to Files. | OAuth sign-in for public providers; public-provider interoperability testing. Mail hosting for your own domain is planned as an option ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). |
+| **Documents** (`1.0.0-dev.26`) | Rich-text editor, concurrent editing, suggesting mode with review, comments, version history, sharing, DOCX and ODT import/export within a tested subset, and PDF download. Documents can be created from and linked into Files folders. | Complete Office fidelity, advanced layout and pagination |
+| **Spreadsheets** (`1.0.0-dev.22`) | Formula engine, large-sheet loading, XLSX and CSV interchange, charts, sharing, cell and range comments, live co-editing, and recovery copies. Workbooks can be created from and linked into Files folders. | Broader formula and Office compatibility; sustained high-volume workloads |
+| **Presentations** (`1.0.0-dev.18`) | Slide editor and presenter, PPTX and ODP import/export, PDF export, sharing, comments and revision history. Decks can be created from and linked into Files folders. | Complete Office fidelity |
+| **Files** (`1.0.0-dev.20`) | Folders, resumable verified uploads, previews, trash, favorites, search including items shared with you, storage limits that administrators set in the browser, sharing with people and groups, WebDAV, Shared with me, version history and restore, and folder ZIP downloads. Office items appear in folders as links. Content is stored in S3-compatible storage. | Desktop sync; WebDAV is not tried with Windows, macOS and GNOME |
 
 The platform beneath them provides:
 
@@ -91,7 +91,6 @@ These are FuzzyPeanut formats. Recipients who do not use FuzzyPeanut receive a J
 
 **Current limits:**
 
-- Install Documents, Spreadsheets and Presentations before Files and Mail. An application installed earlier does not pick up a provider added later until it is reinstalled ([requirement](prds/Done/optional-capability-rebinding.md)).
 - A transfer interrupted by reloading the page is cancelled, not resumed.
 - Under some conditions the Gateway can report a failure after a send or save has actually succeeded. Mail checks the outcome and tells you when it cannot confirm it. Sending the same draft again never sends it twice.
 
@@ -125,7 +124,7 @@ The only qualified environment so far is a **development** environment:
 - Kubernetes testing used disposable K3s clusters with the **Restricted** Pod Security Standard and Helm.
 - A current Chromium- or Firefox-based browser.
 
-Memory, CPU and storage requirements have not been measured for a full installation. Raspberry Pi-class hardware is a design goal, not a qualified target.
+Measured memory and disk use is in [INSTALL.md](INSTALL.md#2-prerequisites). Raspberry Pi-class hardware is a design goal, not a qualified target.
 
 ## Architecture
 
@@ -190,9 +189,8 @@ Start with the [developer guide](docs/developer-guide.md).
 - **No public installer.** The development deployment requires manual, developer-level steps and uses a local development certificate authority.
 - **Development signing identity.** First-party packages use the official `org.fuzzypeanut` namespace, but each installation still signs them with its own local development publisher key until the official release key is published ([PRD 0040](prds/Todo/0040-official-container-distribution.md)).
 - **Office compatibility** is limited to tested subsets of DOCX, ODT, XLSX, CSV, PPTX and ODP, through each editor's own import and export. Copies sent through Files and Mail use FuzzyPeanut's native formats only ([details](#how-the-applications-work-together)).
-- **Install order matters** for cross-application features: install the Office applications before Files and Mail.
 - **Mail** is currently a client for existing providers. OAuth sign-in for public providers is not implemented yet, and testing used a synthetic mail server. Integrated domain mail hosting is planned and will remain optional.
-- **Not yet measured:** ARM64 hardware, capacity, sustained load, and backup and restore of the whole installation.
+- **Not tested:** ARM64 hardware, a power failure of the machine, and more members at once than in the tests (six in each of three editors).
 - **Accessibility:** automated checks pass, but manual screen-reader review is open.
 
 ## Roadmap

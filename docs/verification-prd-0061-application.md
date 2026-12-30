@@ -11,8 +11,9 @@ Mail `96942a4`), except the three editors, which had these fixes, not pinned at 
 [Presentations #9](https://github.com/fuzzypeanut/presentations/pull/9) at `d5c2561`. Changes merged into those branches
 later, such as personal settings (PRD 0071), were not part of the runs.
 
-The pins of 2026-12-29 (Documents `c65a108`, Spreadsheets `5a5f7a7`, Presentations `989a276`) contain these fixes and the later
-ones named in this record. The Office and presenter tests have not run with them yet.
+On 2026-12-30 the Office and presenter tests passed on both targets with the pinned editors of 1.0 (Documents `4db149f`,
+Spreadsheets `eea6bb0`, Presentations `d940005`). Their results come first in the two sections below. The earlier runs
+follow, because they show which defects were found.
 
 ## Shared-calendar CalDAV writes
 
@@ -39,7 +40,7 @@ Checked through the Gateway, with connected-device passwords of six members:
 separate browsers, for 300 seconds. Every editor makes one edit about every two seconds. Six members on one file is twice
 the earlier three-browser Documents measurement, and eighteen open editors is a busy small organization on one host. The
 files are a 480-paragraph document of about 1.1 MB, a 60,000-cell ledger with 24,000 formulas, and a deck of 100 slides
-with 600 objects. Spreadsheets has five editors and one viewer.
+with 600 objects. One workbook may have up to 450,000 cells; a run with 400,053 follows below. Spreadsheets has five editors and one viewer.
 
 **Disturbances.** Every editor loses the application's route once for 9.5 seconds and edits meanwhile. At half time all
 three application workloads restart together. Afterwards they are replaced again and every file is reopened.
@@ -48,8 +49,62 @@ three application workloads restart together. Afterwards they are replaced again
 arrive without further input. When the Shell reloads a page, each edit that was not saved is in the local draft. The draft
 key survives the restarts. PostgreSQL does not crash.
 
-**Result: passed on both targets with these unmerged editor commits, and later on Compose with all but the last fix** ([below](#lost-edits-after-the-first-passes)).
-The gate stays open until it passes on both targets with the merged and pinned editors.
+**Result: passed on both targets on 2026-12-30 with the pinned editors**, one fresh installation each, on a development host
+with 16 logical processors (output: [Compose](evidence/prd-0061-application/office-presenter-compose.txt),
+[K3s](evidence/prd-0061-application/office-presenter-k3s.txt)). No edit was lost, and no page was loaded again. After the
+workloads were replaced once more, every file opened with its final content.
+
+| Target, application | Edits | Edit to peer, connected: p50 / p95 / p99 | Around the restart: p50 / p95 / p99 | Return after a disconnection |
+| --- | --- | --- | --- | --- |
+| Compose, Documents | 854 | 1.2 / 4.3 / 6.9 s | 1.2 / 3.4 / 5.3 s | 6.5 to 8.8 s |
+| Compose, Spreadsheets | 704 | 2.0 / 4.2 / 5.9 s | 2.0 / 4.0 / 6.2 s | 7.5 to 13.3 s |
+| Compose, Presentations | 837 | 2.9 / 8.7 / 12.1 s | 2.4 / 5.1 / 7.1 s | 11.0 to 15.3 s |
+| K3s, Documents | 858 | 0.8 / 1.8 / 2.9 s | 0.7 / 1.2 / 1.5 s | 6.0 to 7.3 s |
+| K3s, Spreadsheets | 707 | 1.7 / 2.4 / 3.2 s | 1.7 / 2.1 / 2.2 s | 9.0 to 10.3 s |
+| K3s, Presentations | 849 | 2.2 / 4.2 / 5.6 s | 2.5 / 4.2 / 4.6 s | 9.0 to 10.8 s |
+
+PostgreSQL used 597 CPU-seconds and at most 1,677 MiB with cache on Compose, and 584 CPU-seconds and 751 MiB on K3s. The
+highest load average was 31 and 20. On Compose the first minutes followed other work on the host, so its figures are not a
+comparison of the two targets.
+
+**Large workbook: passed on Compose on 2026-12-30** ([output](evidence/prd-0061-application/office-large-workbook-compose.txt)).
+Spreadsheets alone, with six members, five of them editing, in a workbook of 400,053 cells and 150,037 formulas (16.4 MB).
+It follows the application's own "Large dataset" example: 50,000 rows of transactions and a second sheet with 20 `SUMIFS`,
+`SUMIF` and `COUNTIF` over whole columns. Five rows depend on the members' counters, so typing one changes the summary.
+
+| Measurement | Result |
+| --- | --- |
+| Open for all six members | 8.6 s |
+| Edits | 684 in 302 s, none lost, no page loaded again |
+| Edit to peer, connected: p50 / p95 / p99 | 4.7 / 16.7 / 22.6 s |
+| Around the restart: p50 / p95 / p99 | 8.4 / 20.7 / 23.5 s |
+| Return after a disconnection | 13.5 to 26.5 s |
+| Peak memory | Spreadsheets service 107 MiB, PostgreSQL 2,035 MiB with cache (limit 2.5 GiB), one browser page 620 MiB of JavaScript memory at the end |
+| Database growth | 160 MB |
+
+So a workbook of this size works with several editors at once, but changes reach the others in seconds, not at once. The test
+checks the members' cells, not the results in the summary. K3s was not run with this size, nor were the other two editors at
+the same time. The test script for this run is `c8712ec` on the branch `test/large-workbook` (`FP_SUSTAIN_ROWS=50000`).
+
+**What ran.** The code of [platform #315](https://github.com/fuzzypeanut/fuzzypeanut/pull/315) at `eed06de`, with the test script of
+`75e3566`. The runs began before that commit existed, from a local one with the same components, pins and installer; a
+comparison showed no other difference than that script, one browser test and the API description in `contracts/shell`. The
+images are those that GitHub built, Shell and Gateway for #314 (run 52614193395) and all others for #315 (run 52640985545).
+
+**This step has not passed on GitHub's hosted runner, and has not run there with this code.** Run 52640985545 tested #315 with a change of the Shell that
+was then taken out, and failed on both targets in this step: a runner with about four processors also carries the 18
+browsers. On K3s and on Compose no edit was lost in Documents and Spreadsheets. Presentations gave no result: its page did
+not open within 90 seconds on either target. On four processors of the development host, stack and browsers together, that Shell loaded
+its pages again 326 and 307 times, and the test failed twice. The Shell of 1.0 did so 19 and 5 times. Edits
+reached the other members after 3 to 7 s (median) and after up to 66 s, and none was lost. Its first run passed. The second
+failed because one edit made while disconnected needed 56 s to arrive, and the test allows 45 s. With only the
+servers on those four processors and the browsers on the others, as with members on their own computers, the Shell of 1.0 passed
+its one run: 1 reload, 1.3 to 2.8 s (median), at most 13.4 s, and no edit lost ([figures](evidence/prd-0061-application/office-four-processors.txt)).
+
+### Earlier runs
+
+**Passed on both targets with the unmerged editor commits, and later on Compose with all but the last fix**
+([below](#lost-edits-after-the-first-passes)).
 
 What the runs show:
 
@@ -108,10 +163,23 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 
 ## Presenter and audience windows
 
-PRD 0016 left open: signed-in presenter and audience windows, reconnect and session expiry through the Shell. Run on
-2026-12-28 on local AMD64 Compose with `FP_TEST_PHASES=presenter`, one fresh installation, and Presentations `579f24b`
-([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the commit pinned then.
-The pin of 2026-12-29 contains that fix, but the test has not run with it. Restricted K3s has not run.
+PRD 0016 left open: signed-in presenter and audience windows, reconnect and session expiry through the Shell.
+
+**Result: all eleven cases passed on Compose and on Restricted K3s on 2026-12-30** with the pinned Presentations `d940005`, in
+the runs described [above](#sustained-office-collaboration). Time until each window had closed, presenter / audience:
+
+| Case | Compose | K3s |
+| --- | --- | --- |
+| P5 Network lost | 0.8 / 1.5 s | 0.8 / 1.8 s |
+| P6 Sign-out in another tab | 0.3 / 0.5 s | 0.3 / 0.5 s |
+| P7 Session expired | 0.5 / 0.7 s | 0.2 / 0.7 s |
+| P8 Sessions revoked by an administrator's authenticator reset | 0.5 / 0.5 s | 0.5 / 0.3 s |
+| P9 Application access withdrawn | 1.0 / 1.0 s | 0.5 / 0.3 s |
+| P10 Share withdrawn during a viewer's show | 0.3 / 1.0 s | 1.3 / 1.0 s |
+
+The first complete run was on 2026-12-28 on local AMD64 Compose with `FP_TEST_PHASES=presenter`, one fresh installation, and
+Presentations `579f24b` ([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the commit
+pinned then. The table of cases below describes it.
 
 **Pass condition.** Both windows show the same slide, animation step and black screen. After the end of access both drop the
 presentation within five seconds of the change ([PRD 0002](../prds/Done/0002-identity-authorization-audit.md)), do not show it
