@@ -826,9 +826,10 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
     id(org)?;
     id(plugin)?;
     let accepted = serde_json::from_str(accepted).map_err(|_| "INVALID_REQUEST")?;
-    let (generation, manifest, approval, trust) = sqlx::query_as::<_, (i64, Value, sqlx::types::Json<Approval>, Value)>("
-        SELECT o.generation,c.manifest,jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs),a.trust
+    let (generation, running, manifest, approval, trust) = sqlx::query_as::<_, (i64, Value, Value, sqlx::types::Json<Approval>, Value)>("
+        SELECT o.generation,r.manifest,c.manifest,jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs),a.trust
         FROM registry_approval p JOIN registry_organization o USING (organization)
+        JOIN registry_candidate r ON r.digest=p.candidate AND r.architecture=p.architecture
         JOIN registry_candidate c ON c.plugin=p.plugin AND c.architecture=p.architecture
         CROSS JOIN registry_authority a
         WHERE p.organization=$1 AND p.plugin=$2 AND c.digest=$3 AND c.architecture=$4 AND NOT pg_is_in_recovery()")
@@ -837,7 +838,7 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
     if generation != expected { return Err("STALE_GENERATION"); }
     if signature::verify(manifest.clone(), trust)? != digest { return Err("ARTIFACT_MISMATCH"); }
     version::check_sdks(&manifest)?;
-    crate::source_install::check_replacement(&manifest, approval.0, &accepted)?;
+    let grants = crate::source_install::check_replacement(&running, &manifest, approval.0, &accepted)?;
     // The candidate cannot run without these. `missing` are those that are disabled or not installed now.
     let requires: Vec<&str> = items(&manifest["dependencies"]).filter(|dependency| dependency["optional"] == false)
         .filter_map(|dependency| dependency["id"].as_str()).collect();
@@ -845,7 +846,7 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
         SELECT required FROM unnest($2::text[]) required WHERE NOT EXISTS (
             SELECT FROM registry_approval p WHERE p.organization=$1 AND p.plugin=required)")
         .bind(org).bind(&requires).fetch_all(db).await.map_err(unavailable)?;
-    Ok(json!({"candidate":digest, "requires":requires, "missing":missing}))
+    Ok(json!({"candidate":digest, "grants":grants, "requires":requires, "missing":missing}))
 }
 
 /// PRD 0102: what an update carries over from the release of PLUGIN that ORG approved to the staged candidate DIGEST. The

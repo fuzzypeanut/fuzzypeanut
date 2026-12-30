@@ -28,11 +28,11 @@ operator_inputs() { :; }
 prepare_image() { :; }
 sources() { echo '{"state":"staged","candidate":"new"}'; }
 controller() { echo HANDOFF_DENIED; return 1; }
-source_install() { step install; printf 'fence\nhost\nrequest\n' >"$state/workload-$1"; }
+source_install() { step "install $4"; printf 'fence\nhost\nrequest\n' >"$state/workload-$1"; }
 step() { echo "$*" >>"$base/log"; }
 registry() {
     case "$1" in
-      check-replacement) echo '{"requires":[],"missing":[]}' ;;
+      check-replacement) echo '{"grants":["successor"],"requires":[],"missing":[]}' ;;
       check-replacement-requirements | check-replacement-selections) ;;
       carried-permissions)
         [[ "$*" == "carried-permissions org $mail new amd64" ]] || return 1
@@ -62,7 +62,7 @@ docker() {
         "$*" == *'fuzzypeanut-registry:new carried-permissions /running.json ["g"] /release.json' ]] || { echo "unexpected: docker $*" >&2; return 1; }
     echo "$said"
 }
-mkdir -p "$store"
+mkdir -p "$store" "$base/.update-plan"
 jq -n --arg id "$mail" '{plugins: [{id: $id, versions: [{version: "2.0.0", manifest: {digest: "sha256:abc"}}]}]}' >"$store/index.json"
 jq -n '{activation: [{application: "files", version: "2.0.0", digest: "same"}, {application: "mail", version: "2.0.0", digest: "new"}]}' >"$base/plan.json"
 jq -n --arg use "$mail.use" '{groups: {members: {}, writers: {allow: [$use]}, others: {allow: ["x"]}},
@@ -98,27 +98,27 @@ run "$split" "$split"
 grep -qxF "    Mail: $mail.use becomes $mail.read and $mail.send. Who has it now keeps the same access: groups 2, members named singly 2." "$base/plan" ||
     { cat "$base/plan" >&2; exit 1; }
 ! grep -q 'becomes' "$base/out"
-expect 'the plan names the permissions and how many have them; the access is carried over once, before anything is retired' 'carry read,send;revoke;install' ''
-[[ -z "$(find "$base" -maxdepth 1 -name '.access-plan.*')" ]]
+expect 'the plan names the permissions and how many have them; the access is carried over once, before anything is retired' 'carry read,send;revoke;install ["successor"]' ''
+[[ -z "$(find "$base/.update-plan" -name 'access.*')" ]]
 
 run "$nothing" "$nothing"
 [[ ! -s "$base/plan" ]]
-expect 'a release that replaces nothing says nothing' 'revoke;install' ''
+expect 'a release that replaces nothing says nothing' 'revoke;install ["successor"]' ''
 
 run "$review" "$review"
 grep -q 'Mail: the new release replaces a permission.*under Manage plugins' "$base/plan"
-expect 'what needs a decision is left to an administrator, and the update goes on' 'revoke;install' mail
+expect 'what needs a decision is left to an administrator, and the update goes on' 'revoke;install ["successor"]' mail
 
 run "$review" "$split"
-expect 'more than the plan showed is not carried over' 'revoke;install' mail
+expect 'more than the plan showed is not carried over' 'revoke;install ["successor"]' mail
 
 answer='{"carried":false,"revision":null}'
 run "$split" "$split"
-expect 'what Authorization does not take over is left to an administrator' 'carry read,send;revoke;install' mail
+expect 'what Authorization does not take over is left to an administrator' 'carry read,send;revoke;install ["successor"]' mail
 
 answer='{"carried":true,"revision":2}' refusal=PERMISSIONS_PENDING
 run "$split" "$split"
-expect 'while a report to Authorization is on its way, nothing is carried over' 'revoke;install' mail
+expect 'while a report to Authorization is on its way, nothing is carried over' 'revoke;install ["successor"]' mail
 
 refusal=CATALOG_UNAVAILABLE
 if run "$split" "$split"; then echo 'FAIL a fault did not stop the update' >&2; exit 1; fi
@@ -130,4 +130,4 @@ expect 'a fault stops the update before anything is retired' 'carry read,send' '
 answer='{"carried":true,"revision":2}' database=''
 run "$split" "$split"
 [[ ! -s "$base/plan" ]] && grep -q "Mail: $mail.use becomes" "$base/out"
-expect 'without the database, and in a source checkout, the same lines appear before the change' 'carry read,send;revoke;install' ''
+expect 'without the database, and in a source checkout, the same lines appear before the change' 'carry read,send;revoke;install ["successor"]' ''

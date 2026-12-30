@@ -42,7 +42,7 @@ registry() {
       check-replacement)
         printf '%s\n' ${requires[$app]:-} | jq -Rnc --arg running "$(paste -sd' ' "$work/running")" '
             [inputs | select(. != "") | "org.fuzzypeanut." + .] as $requires |
-            {requires: $requires, missing: ($requires - ($running | split(" ") | map("org.fuzzypeanut." + .)))}' ;;
+            {grants: ["g"], requires: $requires, missing: ($requires - ($running | split(" ") | map("org.fuzzypeanut." + .)))}' ;;
       check-replacement-selections)
         # PRD 0054: once, with every package, after the announcement and before anything is retired.
         ! grep -q '^revoke' "$work/log" || { echo 'checked after a retirement' >&2; return 1; }

@@ -1106,8 +1106,9 @@ try:
     assert (plan["absent"], plan["generation"]) == ([dependent, "org.example.never"], revision), plan
     for item in (vault3, vault_reader3, vault_early):
         assert stage(item) == item.candidate
-    assert s.catalog("check-replacement", ORG, vault_id, vault3.candidate, "amd64", revision) == \
-        {"candidate": vault3.candidate, "requires": [], "missing": []}
+    # The permission that replaces an approved one is approved with it.
+    checked = s.catalog("check-replacement", ORG, vault_id, vault3.candidate, "amd64", revision)
+    assert checked == {"candidate": vault3.candidate, "grants": [f"{vault_id}.open"], "requires": [], "missing": []}, checked
     # PRD 0102: what the update may carry over, once Authorization knows every earlier event of the plugin.
     routes = [route["id"] for route in vault3.manifest["registrations"]["routes"]]
     carried = {"review": False, "replacements": [{"from": f"{vault_id}.read", "fromRouteId": route,
@@ -1126,14 +1127,13 @@ try:
     assert s.catalog("replace-disabled", ORG, reader_id, vault_reader3.candidate, "amd64") == \
         {"candidate": vault_reader3.candidate}
     # The disabled consumer requires the provider, which this update replaces.
-    grants = {item["pluginId"]: json.dumps(item["grants"]) for item in plan["retire"]}
     revision = s.catalog("revoke-approval", ORG, vault_id, revision)["generation"]
     s.catalog("uninstall-retain", ORG, vault_id, "update-vault", "compose", revision, error="DEPENDENCY_IN_USE")
     known = reported(vault_id)
     uninstall(vault_id, "update-vault", "--replacing")
     assert reported(vault_id) == known, "nobody loses access by a platform update"
-    operator_install(vault3, "--replacement", vault3.candidate, grants[vault_id])
-    # The permission that replaces an approved one is approved with it, and the Shell can still offer the replacement.
+    operator_install(vault3, "--replacement", vault3.candidate, json.dumps(checked["grants"]))
+    # The Shell can still offer the replacement.
     assert sql("SELECT grants FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, vault_id)) == \
         [([f"{vault_id}.open"],)]
     status, offered = post("catalog/permissions", {"release": vault_id}, "permission-catalog", ORG)
@@ -1167,7 +1167,7 @@ try:
     # The other way round: with its required provider disabled, a consumer cannot be installed again.
     revision = disable(vault_id)
     assert s.catalog("check-replacement", ORG, reader_id, vault_reader3.candidate, "amd64", revision) == \
-        {"candidate": vault_reader3.candidate, "requires": [vault_id], "missing": [vault_id]}
+        {"candidate": vault_reader3.candidate, "grants": [f"{reader_id}.read"], "requires": [vault_id], "missing": [vault_id]}
     s.catalog("replace-disabled", ORG, vault_id, vault_early.candidate, "amd64", error="INCOMPATIBLE_UPGRADE")
     s.catalog("replace-disabled", ORG, vault_id, vault2.candidate, "amd64", error="PUBLISHER_UNTRUSTED")
     # The consumer stays enabled without serving. That stops neither an unrelated installation nor its provider.

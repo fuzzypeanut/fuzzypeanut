@@ -120,14 +120,16 @@ fn named_alike(running: &Value, from: &str, release: &Value, action: &str) -> bo
 /// That decision as the installer reads it, with the approval GRANTS of RUNNING. `review`: the release replaces a permission
 /// and an administrator has to decide.
 pub fn carry_over(running: &Value, grants: &BTreeSet<String>, release: &Value) -> Value {
-    let carried = carried_replacements(running, grants, release, &succeeding_grants(release, grants));
+    let carried = carried_replacements(running, grants, release, &succeeding_grants(running, release, grants));
     serde_json::json!({"review":carried.is_none(), "replacements":carried.unwrap_or_default()})
 }
 
 /// What an update approves of RELEASE: the requests that were APPROVED before, and those for a permission of the plugin itself
 /// that replaces an approved one. That opens its routes and gives nobody access: Authorization decides that for each person.
-pub fn succeeding_grants(release: &Value, approved: &BTreeSet<String>) -> BTreeSet<String> {
-    let replaces = |id: &str| items(&release["permissions"]["definitions"]).filter(|definition| text(definition, "id") == id)
+/// One that RUNNING defines already is not new: if it was not approved, an administrator left it out, and people may have it.
+pub fn succeeding_grants(running: &Value, release: &Value, approved: &BTreeSet<String>) -> BTreeSet<String> {
+    let known = |id: &str| items(&running["permissions"]["definitions"]).any(|definition| text(definition, "id") == id);
+    let replaces = |id: &str| !known(id) && items(&release["permissions"]["definitions"]).filter(|definition| text(definition, "id") == id)
         .any(|definition| items(&definition["replaces"]).filter_map(Value::as_str).any(|earlier| approved.contains(earlier)));
     items(&release["permissions"]["requests"]).map(|request| text(request, "id"))
         .filter(|id| approved.contains(*id) || replaces(id)).map(str::to_owned).collect()
@@ -496,8 +498,12 @@ mod tests {
             "requests":[{"id":"org.example.mail.read"},{"id":"org.example.mail.log"},{"id":"org.example.mail.new"},{"id":"org.example.files.use"}],
             "definitions":[{"id":"org.example.mail.read","replaces":["org.example.mail.use"]},
                 {"id":"org.example.mail.log","replaces":["org.example.mail.audit"]},{"id":"org.example.mail.new"}]}});
+        let running = |defined: &str| json!({"permissions":{"definitions":[{"id":"org.example.mail.use"},{"id":defined}]}});
         let approved = ["org.example.mail.use", "org.example.files.use", "org.example.gone.use"].map(String::from).into();
-        assert_eq!(succeeding_grants(&release, &approved), ["org.example.mail.read", "org.example.files.use"].map(String::from).into());
+        assert_eq!(succeeding_grants(&running("org.example.mail.audit"), &release, &approved),
+            ["org.example.mail.read", "org.example.files.use"].map(String::from).into());
+        // The administrator left it out of the approval of the running release.
+        assert_eq!(succeeding_grants(&running("org.example.mail.read"), &release, &approved), ["org.example.files.use"].map(String::from).into());
     }
 
     #[test]

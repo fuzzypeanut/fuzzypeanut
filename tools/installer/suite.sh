@@ -2083,7 +2083,7 @@ refuse_inputs() {
 # describe_access APP DECISION: a line of the plan, nothing if no permission is replaced.
 describe_access() {
     if [[ "$(jq -r .review <<<"$2")" == true ]]; then
-        printf '    %s: the new release replaces a permission in a way that needs a decision. This update gives the new one to nobody. An administrator decides afterwards under Manage plugins.\n' "${1^}"
+        printf '    %s: the new release replaces a permission in a way that needs a decision. This update gives the new one to nobody, so the functions that need it stop for everybody until an administrator decides under Manage plugins.\n' "${1^}"
         return
     fi
     [[ "$(jq '.replacements | length' <<<"$2")" != 0 ]] || return 0
@@ -2102,7 +2102,8 @@ describe_access() {
 # answer, and a source checkout, which signs its packages during the update, see these lines there.
 plan_access() {
     local app version running package decision work shown=
-    work=$(mktemp -d "$home/.access-plan.XXXXXXXX")
+    # Beside the plan, so that the update or the next one removes it.
+    work=$(mktemp -d "$home/.update-plan/access.XXXXXXXX")
     for app in $(installed_apps); do
         version=$(jq -er --arg app "$app" '.activation[] | select(.application == $app) | .version' "$1")
         [[ "$(installed_version "$app")" != "$version" ]] || continue
@@ -2136,6 +2137,7 @@ carry_access() {
         grep -qw PERMISSIONS_PENDING "$errors" ||
             { cat "$errors" >&2; rm -f "$errors"; fail "$app: the permissions of the two releases could not be compared. No applications have been retired."; }
         decision='{"review":true,"replacements":[]}'
+        (( attempt > 1 )) || say "$app: waiting until Authorization has received every earlier report about its permissions"
         (( attempt == 15 )) || sleep 2
     done
     rm -f "$errors"
@@ -2156,6 +2158,7 @@ carry_access() {
         esac
     fi
     # administration_notice names it at the end of the update.
+    say "$app: nobody gets the new permission in this update. An administrator decides under Manage plugins"
     printf '%s\n' "$app" >>"$home/.undecided-access"
 }
 
@@ -2205,6 +2208,8 @@ replace_applications() {
         done <<<"$accepted"
         # The update is refused below; what the application requires is unknown.
         [[ -z "$unapproved" ]] || continue
+        # What the installation approves: decided here, while the Registry still knows the approved release.
+        approved[$app]=$(jq -ce .grants <<<"$checked")
         [[ "$(jq '.missing | length' <<<"$checked")" == 0 ]] || off[$plugin]=1
         while read -r original; do
             [[ -z "${off[$original]:-}" ]] || off[$plugin]=1

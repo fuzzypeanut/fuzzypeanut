@@ -76,7 +76,10 @@ disabled PLUGIN starts. It approves nothing.
 update may carry over from the approved release to a staged one that replaces a
 permission ([PRD 0102](../../prds/Todo/0102-plugin-permissions.md#updates-by-the-installer)).
 `carried-permissions RUNNING GRANTS_JSON RELEASE` answers the same from two
-manifest files. Both change nothing.
+manifest files. Both change nothing. `catalog check-replacement` returns as
+`grants` what the installation then approves: what was approved before, and a
+permission that replaces such a one and that the approved release does not
+define.
 
 An enabled plugin whose required provider is disabled or uninstalled stays
 enabled without serving, and serves again when the provider returns. It

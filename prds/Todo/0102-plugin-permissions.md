@@ -46,6 +46,7 @@ Everything else is left to an administrator: a permission that allows more, one 
 Open:
 
 - The owner has not confirmed that the installer may do this without an administrator, nor that an update which nobody watches may do it too. The decision is in one place, `carry_access` in `tools/installer/suite.sh`.
+- The owner has not confirmed that an update may succeed although a new required permission waits for an administrator. Nobody can use the functions behind it until then. Before this change such an update was rolled back.
 - Delivery to Audit. The rows have an `event_id` for it and must not be deleted. When this branch and [0100](0100-application-services.md) are joined, the later migration makes `service_events_waiting()` read them as well.
 - After a rollback, an earlier "no" to a replacement is forgotten with the restored database. A later update may then carry it over, which gives no more than the people have.
 - The rule compares routes. What an application allows inside a route is not visible to it, so the review of a split must check that.
