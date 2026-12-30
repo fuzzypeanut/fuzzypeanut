@@ -381,7 +381,7 @@ Instead of `add`, `calendar-subscriptions FILE` replaces the whole list, with at
 - `tls` is `true` unless you write `false`, which only a server inside may have. `ca` (PEM text) is for a certificate of your own authority.
 - `allowPublicHosts` lets an administrator also enter servers on the internet, always with TLS on port 443. It needs `installation`, the host names and public addresses of this installation, so that no connection leads back to it.
 
-The command is for the plugin `org.fuzzypeanut.ai`. Plugins of other publishers can ask for the same profile, `model-servers`. On Compose such a plugin gets the list when it is installed or enabled, and the command ends without a change while it runs: disable it, run the command, enable it again. On Kubernetes only `org.fuzzypeanut.ai` gets the list.
+The command is for the plugin `org.fuzzypeanut.ai`. Plugins of other publishers can ask for the same profile, `model-servers`. On Compose such a plugin gets the list when it is installed or enabled, and the command ends without a change while it runs: disable it, run the command, enable it again. This holds for `off` too: until then the access stays open. On Kubernetes only `org.fuzzypeanut.ai` gets the list.
 
 ## 9. Start, stop, status and health
 

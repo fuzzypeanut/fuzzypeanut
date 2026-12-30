@@ -58,7 +58,7 @@ textRequest?: {
 
 ### Both texts
 
-1 to 65,536 bytes in UTF-8, no control characters (U+0000 to U+001F and U+007F to U+009F) except line feed and tab, and no lone surrogates. The host turns other line ends into line feeds first. A text without a line feed is one paragraph, and the provider asks the model for one paragraph in return; a host that can hold only one turns line feeds of an answer into spaces. Characters that change the direction of text are allowed, because ordinary text uses them. The window shows each text in an area of its own, so that they do not change what stands around it, and makes them visible in both, as well as other invisible characters such as zero-width and tag characters.
+1 to 65,536 bytes in UTF-8, no control characters (U+0000 to U+001F and U+007F to U+009F) except line feed and tab, and no lone surrogates. The host turns other line ends into line feeds first. A text without a line feed is one paragraph, and the provider asks the model for one paragraph in return; a host that can hold only one turns line feeds of an answer into spaces. Characters that change the direction of text are allowed, because ordinary text uses them. The window shows each text in an area of its own, so that they do not change what stands around it, and makes them visible in both, as well as other invisible characters such as zero-width and tag characters. It may leave out the ones that ordinary writing needs, if each stands alone in its usual place: a joiner or non-joiner between two letters of a script that joins letters, a joiner or a variation selector (U+FE0F) in a picture character, and a soft hyphen between two letters.
 
 ## What this does not protect
 

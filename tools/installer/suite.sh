@@ -269,8 +269,10 @@ model_servers_used() { [[ -f "$state/model-servers.json" ]]; }
 model_network_free() {
     local host='' others plugins
     [[ ! -f "$state/workload-ai" ]] || host=$(sed -n 2p "$state/workload-ai")
-    plugins=$(docker ps -a --filter "network=${project}_models" --filter label=fuzzypeanut.io/execution --format '{{.Names}}' | grep -vxF "$host" || true)
-    [[ -z "$plugins" ]] || fail "Another plugin uses the model servers (container ${plugins//$'\n'/, }). Disable it in the Administrative Shell, \
+    plugins=$(docker ps -a --filter "network=${project}_models" --filter label=fuzzypeanut.io/execution --format '{{.Names}}') ||
+        fail 'Docker did not answer. Nothing was changed.'
+    plugins=$(grep -vxF "$host" <<<"$plugins" | grep . || true)
+    [[ -z "$plugins" ]] || fail "Another plugin, or an earlier version of AI that is still ending, uses the model servers (container ${plugins//$'\n'/, }). Try again in a moment. If it stays, disable it in the Administrative Shell, \
 run this command again, then enable it. Nothing was changed."
     [[ "$(docker network inspect "${project}_models" --format '{{.Internal}}' 2>/dev/null)" == "$([[ "$1" == 1 ]] && echo true || echo false)" ]] || return 0
     others=$(docker network inspect "${project}_models" --format '{{range .Containers}}{{println .Name}}{{end}}' | grep -vxF "$host" | grep . || true)
@@ -2917,7 +2919,12 @@ case "${1:-}" in
     follow_workloads
     scope=$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$app" </dev/null | tr -d '\r')
     if [[ "$app" == ai && "$fp_target" != kubernetes ]]; then
-        if [[ "$3" == off ]] && ! model_servers_used; then show_outside_access | grep "^$2 "; exit 0; fi
+        if [[ "$3" == off ]] && ! model_servers_used; then
+            # An interrupted first list can leave a network. Docker keeps it while a container uses it.
+            docker network rm "${project}_models" >/dev/null 2>&1 || true
+            show_outside_access | grep "^$2 "
+            exit 0
+        fi
         open=0
         [[ "$3" == off ]] || ! jq -e '.allowPublicHosts == true or (.servers // []) != []' "$3" >/dev/null 2>&1 || open=1
         model_network_free "$open"
