@@ -186,6 +186,7 @@ assert {name for name in a if a[name] != b[name]} == {"tools/installer/official-
 PYTHON
 pass 'packages differ only in version, key ID and signature; frontends are equal; the installer differs only in its release description and version'
 grep -q 'stable release' "$site/install.sh"
+grep -qF 'in tools/installer/official-release-stable.json.' "$site/install.sh"
 if grep -q 'not for production' "$site/install.sh"; then echo 'FAIL install.sh calls the stable release a development release' >&2; exit 1; fi
 
 # The site then holds both trees, and the development tree is unchanged (A-4). The next release is compared with 1.0.0.

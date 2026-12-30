@@ -41,7 +41,7 @@ The five seconds promise the following, counted from the commit of the withdrawa
 
 Clients that have not signed in have a small number of requests and connections of their own, so they do not take those of members. The numbers are in the [Gateway's README](../components/gateway/README.md). Four limits remain:
 
-- Clients behind one address, such as an office or a proxy, share the connections of that address until they have signed in, and its limit of 60 failed sign-ins in a minute. When it is crowded, a sign-in there can fail. A browser that a member has signed in on has a separate limit for that member's password sign-ins. These two sign-in limits take effect with the next version of fp-auth, which must be pinned before 1.0.0. Until then, all clients together have 60 sign-in attempts in a minute, and successful ones count too. FuzzyPeanut 1.0 has no setting for a trusted proxy.
+- Clients behind one address, such as an office or a proxy, share the connections of that address until they have signed in, and its limit of 60 failed sign-ins in a minute. When it is crowded, a sign-in there can fail. A browser that a member has signed in on has a separate limit for that member's password sign-ins. FuzzyPeanut 1.0 has no setting for a trusted proxy.
 - The limits for each address do not stop a client that has many addresses. It can stay below each of them and still take most of the places for clients that have not signed in. Members keep theirs: the Gateway remembers a confirmed session for 15 minutes for this purpose, and signing out ends that too. It still checks the access of every request.
 - The same holds for signing in at an external identity provider. The Gateway sends 16 of these requests at once to the adapters, eight of them from one address. While the provider is slow, two addresses can take all places for up to ten seconds at a time. Others wait up to five seconds and are then told to try again. Sessions that already exist are not affected.
 - Four signed-in members with many slow downloads can take all places for answers of applications. Other members then get an error until one of the downloads ends. For lists and settings of the platform itself it takes three members with two browsers each, and each place is free again after two and a half minutes at the latest (a refused or timed-out transfer holds its place a little longer while its queued pieces drain).
@@ -63,7 +63,7 @@ An application that works for a member without a request of theirs (Mail's synch
 
 Releases of Mail and Calendar that use SDK 0.1.0 or 0.1.1 do not ask. In them, Mail's background work ends only at the member's next refused request or 30 days after their last one, and Calendar's subscriptions are refreshed without a limit.
 
-Two cases are outside the limit: a message whose SMTP transmission has begun, and a disabled application while the deployment controller is down.
+Two cases are outside the limit: a message whose SMTP transmission has begun, and a disabled application while the deployment controller is down or gets no answer, or only errors, from the Registry. No member can reach the application then, because the Gateway asks the Registry for the route of every request and refuses it without an answer. The controller removes the application on its first pass that the Registry answers.
 
 ### Workload trust bundle lifecycle
 

@@ -10,18 +10,7 @@ execution_state() {
 }
 activated_installs() { repair_sql -c "SELECT count(*) FROM registry_runtime_activation WHERE request_id='$operation'"; }
 
-# Stops the activator in the middle of whatever it does.
-activator_task() {
-    local sandbox
-    sandbox=$(docker exec "$node" crictl pods --name '^native-activator$' --namespace fuzzypeanut-system -q)
-    docker exec "$node" crictl ps --pod "$sandbox" -q
-}
-activator() { # pause | resume
-    if [[ "$native_target" == kubernetes ]]; then
-        docker exec "$node" ctr -n k8s.io tasks "$1" "$(activator_task)"
-    elif [[ "$1" == pause ]]; then docker pause "$project-native-activator" >/dev/null
-    else docker unpause "$project-native-activator" >/dev/null; fi
-}
+activator() { native_watcher "$1" native-activator fuzzypeanut-system; } # pause | resume
 
 # What identifies the workload that runs now, empty if none does.
 workload_instance() {
@@ -75,12 +64,12 @@ late_answers_before_activation() {
     [[ "$(workload_instance)" == "$before" ]] || { echo 'FAIL a late answer cost the workload' >&2; return 1; }
     echo 'PASS the workload survived answers of the Registry that came late for six seconds'
 
-    # For longer than the controller waits: it removes the workload. A Pod that is ending still proves its readiness.
+    # However long the answers stay away, the workload goes on, and the installation becomes active with it afterwards.
     late_reports 25
     activator resume
     within 480 steadily_active
-    [[ "$(workload_instance)" != "$before" ]] || { echo 'FAIL a silent Registry did not end the workload' >&2; return 1; }
-    echo 'PASS after a removal without the Registry the installation became active and has its workload'
+    [[ "$(workload_instance)" == "$before" ]] || { echo 'FAIL a silent Registry cost the workload' >&2; return 1; }
+    echo 'PASS after a longer silence of the Registry the installation became active with the same workload'
 }
 active_with_workload() { [[ "$(activated_installs)" == 1 ]] && workload_there; }
 # For longer than a removed Pod takes to end.
@@ -126,11 +115,11 @@ missing_workload_comes_back() {
     echo 'PASS a hold keeps the controller from starting it, and ends with the command that took it'
 }
 
-# After the installation is disabled: the workload that was missing at that moment stays away.
+# After the installation is disabled and its workload removed: it stays away.
 no_workload_returns() {
     for _ in $(seq 1 30); do
         ! workload_there || { echo 'FAIL the workload of a disabled installation came back' >&2; return 1; }
         sleep 1
     done
-    echo 'PASS nothing started the missing workload of a disabled installation'
+    echo 'PASS nothing started the removed workload of a disabled installation'
 }

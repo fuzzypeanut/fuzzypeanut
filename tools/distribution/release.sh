@@ -258,14 +258,16 @@ admit() {
 }
 # bootstrap TEMPLATE: writes install.sh and signs it and the installer bundle.
 bootstrap() {
-    local file
+    local file description=official-release.json # the committed file with the key's fingerprint
+    [[ "$(jq -er .channel "$official")" == development ]] || description=official-release-stable.json
     py -c 'import sys; from pathlib import Path
-template, url, version, pem, notice, architectures = sys.argv[1:]
+template, url, version, pem, notice, architectures, description = sys.argv[1:]
 text = Path(template).read_text().replace("@FP_RELEASE_URL@", url).replace("@FP_RELEASE_VERSION@", version)
 text = text.replace("@FP_RELEASE_NOTICE@", notice).replace("@FP_RELEASE_ARCHITECTURES@", architectures)
+text = text.replace("@FP_RELEASE_DESCRIPTION@", description)
 sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip()))' \
         "$1" "$(jq -er .source.url "$official")" "$suite_version" "$out/publisher.pem" \
-        "$(jq -er .notice "$official")" "$release_arches" \
+        "$(jq -er .notice "$official")" "$release_arches" "$description" \
         >"$out/site/install.sh"
     for file in fuzzypeanut-installer.tar.gz install.sh; do
         bash tools/distribution/sign-suite-candidate.sh "$out/site/$file" "$keys/publisher/publisher.key" >"$out/site/$file.sig"

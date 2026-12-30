@@ -38,8 +38,8 @@ jobs:
         run: bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
   service:
     runs-on: ubuntu-24.04
-    # Mail runs the full replica and recovery suite. Match its standalone compatibility budget.
-    timeout-minutes: ${{ matrix.app == 'mail' && 60 || 30 }}
+    # Mail runs the full replica and recovery suite, which took up to 80 minutes in Mail's own workflow.
+    timeout-minutes: ${{ matrix.app == 'mail' && 120 || 30 }}
     strategy:
       fail-fast: false
       max-parallel: 5

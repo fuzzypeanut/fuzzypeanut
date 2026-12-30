@@ -38,24 +38,26 @@ service account token and CA only for Kubernetes API access. The managed
 plugin pods receive no service account token.
 
 On an unsuccessful reconcile, the adapter removes only objects labeled with
-that exact execution identity. There are two exceptions on Docker Compose,
-where it removes nothing: the engine did not answer in time
-(`ADAPTER_UNAVAILABLE`), and the workload's settings lack a database URL that
-can be restored (`DATABASE_PROVISIONING_FAILED`). In both cases the Registry
-confirmed the fence earlier in the same pass, and the next pass goes on from
-what is there. Before any other removal of a fence that the Registry has not
-denied, the controller withdraws its running report (handoff 1.16), so an
-installation whose workload goes is not activated. It repeats that for ten
-seconds if the Registry does not answer. An answer also confirms the fence: a
-Registry that was only slow costs no workload. One that stays silent does, and
-only an activation between its return and the controller's next pass can then
-find the old report; the repair below ends that state. Kubernetes foreground deletion retains the
+that exact execution identity. It removes nothing when the Registry did not
+answer (`HANDOFF_UNAVAILABLE`): a workload goes on running until the Registry
+denies its fence, which it does on the first pass after it is back if the
+approval was withdrawn in the meantime. While the Registry is away no new
+workload starts. There are two more exceptions on Docker Compose: the engine
+did not answer in time (`ADAPTER_UNAVAILABLE`), and the workload's settings
+lack a database URL that can be restored (`DATABASE_PROVISIONING_FAILED`). In
+both cases the Registry confirmed the fence earlier in the same pass. The next
+pass goes on from what is there. Any other failure removes the workload. If the
+Registry has not denied the fence, the controller first withdraws its running
+report (handoff 1.16), so an installation whose workload goes is not activated.
+It repeats that for ten seconds if the Registry does not answer, and then
+removes the workload without it; the repair below ends what an activation
+between the Registry's return and the controller's next pass can leave.
+Kubernetes foreground deletion retains the
 deny policy during Pod termination. These policies have a lifecycle tied to the
 dedicated namespace and must be removed by the operator after confirming their
 pods are gone. The controller reports terminal cleanup only after the adapter
 confirms workload removal and Registry confirms a stale or quarantined fence.
-A transient loss of Registry access can remove a workload without terminating
-the durable intent. Submission confirms the constrained runtime accepted the plan.
+Submission confirms the constrained runtime accepted the plan.
 A running observation records the exact runtime workload after checking its
 backend status. Kubernetes also checks Pod ownership through the ReplicaSet
 and Deployment, along with the exact reported image digest. Authenticated
