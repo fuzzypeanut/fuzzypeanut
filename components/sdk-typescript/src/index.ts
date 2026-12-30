@@ -15,6 +15,7 @@ export * as settings from './settings.js'
 export * as pluginSettings from './plugin-settings.js'
 export * as content from './content.js'
 export * as contentSources from './content-sources.js'
+export * as textAssistant from './text-assistant.js'
 
 export interface AuthenticationMethods {
   local: boolean
@@ -132,6 +133,16 @@ export interface MountContext {
     choose(choice: {reference: string; name: string; live: boolean}): void; cancel(): void}>
   /** The member opens the source of content, at the location /content-source. The reference is untrusted input. */
   contentSource?: Readonly<{reference: string}>
+  /**
+   * The assistant (contracts/text-assistant-v1.md). Only an action of the member may start it. Null without a proposal.
+   * The result is untrusted text. Absent when the Shell does not offer it.
+   */
+  textAssistant?: Readonly<{
+    open(pluginId: string, request: {text: string; use: 'replace' | 'insert'}, options?: {signal?: AbortSignal}): Promise<{text: string} | null>
+  }>
+  /** This application is the assistant in a dialog of the Shell, at the location /text-assistant. */
+  textRequest?: Readonly<{interface: 'fp.ai.text-generation'; major: 1; application: Readonly<{pluginId: string; name: string}>
+    text: string; use: 'replace' | 'insert'; finish(result: {text: string}): void; cancel(): void}>
   signal: AbortSignal
   request: <T>(relativePath: string, options?: RequestInit) => Promise<T>
 }

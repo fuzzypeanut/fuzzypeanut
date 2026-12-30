@@ -15,8 +15,10 @@
   import { mount as mountComponent, onMount, tick, unmount as unmountComponent, untrack } from 'svelte'
   import ContextualActions from './ContextualActions.svelte'
   import {actionsFor, prepareDispatch, providersFor, type ActionCatalog} from './contextual-actions'
-  import ContentPicker from './ContentPicker.svelte'
-  import {contentInterface, contentMajor, serviceProviders, validReference, type ContentChoice} from './content-picker'
+  import ApplicationDialog from './ApplicationDialog.svelte'
+  import {contentInterface, contentMajor, readChoice, serviceProviders, validReference, type ContentChoice} from './content-picker'
+  import type {MountContext} from '../../sdk-typescript/src/index'
+  import {assistantInterface, assistantMajor, readRequest, readResult, type AssistantRequest, type AssistantResult} from './text-assistant'
   import ApplicationNavigation from './ApplicationNavigation.svelte'
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
@@ -306,7 +308,7 @@
   })
   // The source of content that the member opens (PRD 0101). It is for the next mount only and stands in no address.
   let pendingSource: {organization: string; plugin: string; actor: string; reference: string} | undefined
-  let picking = false
+  let dialogOpen = false
 
   function catalogActions(result: {actions?: ContextualAction[]; points?: ActionCatalog['points']}): ActionCatalog {
     return Object.freeze({actions: Object.freeze([...result.actions ?? []]), points: Object.freeze({...result.points})})
@@ -680,25 +682,32 @@
         signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal})
     }
     // Both read the provider again, because its ID can come from a document that another member has written.
-    async function contentProvider(id: unknown, signal: AbortSignal) {
+    async function currentProvider(id: unknown, interfaceId: string, major: number, signal: AbortSignal) {
       if (typeof id !== 'string') return
       const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)])
       const [providers, current] = await Promise.all([
-        serviceProviders(org, plugin!, contentInterface, contentMajor, bounded), discovery.applications(org, bounded)])
+        serviceProviders(org, plugin!, interfaceId, major, bounded), discovery.applications(org, bounded)])
       const provider = providers.find(one => one.pluginId === id)
       const entry = current.applications.find(app => app.pluginId === id)?.entryDigest
       return provider && entry && /^sha256:[a-f0-9]{64}$/.test(entry) ? {provider, entry} : undefined
     }
     const refused = () => Promise.reject(new DOMException('The member has to start this', 'NotAllowedError'))
-    function pickContent(id: string, options?: {signal?: AbortSignal}): Promise<ContentChoice | null> {
-      if (picking || !currentMount() || !navigator.userActivation.isActive) return refused()
-      picking = true
+    interface Question<Result> {
+      heading: (provider?: string) => string; note?: string; failure: string; location: string; acting?: boolean
+      offer: (answer: (value: unknown) => void, cancel: () => void) => Partial<MountContext>
+      read: (value: unknown) => Result | undefined
+    }
+    // The page of a provider in a dialog above this application. One at a time, and only the member can start it.
+    function ask<Result>(id: string, interfaceId: string, major: number, options: {signal?: AbortSignal} | undefined,
+        question: Question<Result>): Promise<Result | null> {
+      if (dialogOpen || !currentMount() || !navigator.userActivation.isActive) return refused()
+      dialogOpen = true
       const signal = options?.signal instanceof AbortSignal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
       return new Promise(resolve => {
-        const dialog = mountComponent(ContentPicker, {target: document.body, props: {
-          signal,
+        const dialog = mountComponent(ApplicationDialog<Result>, {target: document.body, props: {
+          ...question, signal,
           find: async scope => {
-            const found = await contentProvider(id, scope)
+            const found = await currentProvider(id, interfaceId, major, scope)
             if (!found) return
             const {provider, entry} = found
             return {
@@ -712,19 +721,34 @@
             }
           },
           closing: ended => { closing = Promise.allSettled([closing, ended]) },
-          done: choice => {
-            picking = false
+          done: result => {
+            dialogOpen = false
             // The focus is back in the host before it goes on.
-            void tick().then(() => unmountComponent(dialog)).catch(() => {}).then(() => resolve(choice))
+            void tick().then(() => unmountComponent(dialog)).catch(() => {}).then(() => resolve(result))
           },
         }})
+      })
+    }
+    const pickContent = (id: string, options?: {signal?: AbortSignal}): Promise<ContentChoice | null> =>
+      ask(id, contentInterface, contentMajor, options, {
+        heading: name => name ? 'Choose content from ' + name : 'Choose content',
+        failure: 'The application could not offer its content.', location: '/content-picker', read: readChoice,
+        offer: (choose, cancel) => ({contentPicker: Object.freeze({interface: contentInterface, major: contentMajor, choose, cancel})}),
+      })
+    async function askAssistant(id: string, given: AssistantRequest, options?: {signal?: AbortSignal}): Promise<AssistantResult | null> {
+      const {text, use} = readRequest(given)
+      const application = Object.freeze({pluginId: plugin!, name: catalog.find(app => app.pluginId === plugin)?.label ?? plugin!})
+      return ask(id, assistantInterface, assistantMajor, options, {
+        heading: name => name ?? 'Assistant', note: 'Opened by ' + application.name + '.', acting: true,
+        failure: 'The application gave no usable text.', location: '/text-assistant', read: readResult,
+        offer: (finish, cancel) => ({textRequest: Object.freeze({interface: assistantInterface, major: assistantMajor, application, text, use, finish, cancel})}),
       })
     }
     async function openContent(id: string, reference: string): Promise<boolean> {
       if (!currentMount() || !navigator.userActivation.isActive) return refused()
       if (!validReference(reference)) return false
       try {
-        const found = await contentProvider(id, controller.signal)
+        const found = await currentProvider(id, contentInterface, contentMajor, controller.signal)
         if (!found || !currentMount()) return false
         navigate({organization: org, plugin: found.provider.pluginId, path: '/content-source'})
         pendingSource = {organization: org, plugin: found.provider.pluginId, actor: actor!, reference}
@@ -764,6 +788,7 @@
           },
           actions: Object.freeze({mount: mountActions, subscribeProviders}),
           content: Object.freeze({pick: pickContent, open: openContent}),
+          textAssistant: Object.freeze({open: askAssistant}),
           ...(source ? {contentSource: source} : {}),
           services: applicationServices({organization: org, consumer: plugin!, signal: controller.signal}),
           ...(action ? {action} : {}),

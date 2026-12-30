@@ -1,4 +1,4 @@
-// PRD 0101: the built Shell mounts the picker of one application for another one. The Gateway is simulated; the policy is
+// PRD 0101 and 0103: the built Shell mounts the picker of one application, or the assistant, for another one. The Gateway is simulated; the policy is
 // the one that components/gateway/src/browser.rs sends. FP_SHELL_DIST is the built Shell.
 // FP_CONTENT_MODULE can name the native module of a real provider, for the last test.
 import assert from 'node:assert/strict'
@@ -184,6 +184,65 @@ try {
     await until(async () => await page.evaluate(() => window.provider.location === '/content-source' && window.provider.source === undefined), 'the reference counts once')
     await close()
     console.log('PASS the reference of a source reaches its application once and stands in no address')
+  }
+  {
+    const text = 'A passage\nwith <b>two</b> lines', ask = 'fp.ai.text-generation'
+    const {page, server, problems, output, dialog, close} = await open({modules: {
+      [hostDigest]: `export async function mount(root, context) {
+        root.innerHTML = '<h1>Document</h1><button>Rewrite</button><button>Rewrite badly</button><output></output>'
+        const [rewrite, badly] = root.querySelectorAll('button'), show = (value) => { root.querySelector('output').textContent = value }
+        const open = (request) => context.textAssistant.open('${provider}', request).then((value) => show(JSON.stringify(value)), (error) => show(error.name))
+        context.textAssistant.open('${provider}', {text: 'a', use: 'replace'}).catch((error) => console.log('refused: ' + error.name))
+        rewrite.onclick = () => { void open({text: ${JSON.stringify(text)}, use: 'replace'}); context.content.pick('${provider}').catch((error) => { window.second = error.name }) }
+        badly.onclick = () => open({text: 'a' + String.fromCharCode(0), use: 'replace'})
+        return {unmount() {}}
+      }`,
+      [providerDigest]: `export async function mount(root, context) {
+        const asked = context.textRequest
+        window.provider = {keys: Object.keys(context), location: context.location, asked: JSON.parse(JSON.stringify(asked)), moved: context.navigate('/')}
+        root.innerHTML = '<h1>Assistant</h1><button>Send</button><button>Replace</button><button>Replace badly</button><button>Cancel</button>'
+        const [send, replace, badly, cancel] = root.querySelectorAll('button')
+        asked.finish({text: 'by itself'})
+        // A faulty module that gives a result long after the member's last action.
+        send.onclick = () => setTimeout(() => { asked.finish({text: 'too late'}); window.provider.late = true }, 6500)
+        replace.onclick = () => { asked.finish({text: 'Better'}); asked.finish({text: 'Second'}) }
+        badly.onclick = () => asked.finish({text: 'Better', html: '<b>'})
+        cancel.onclick = () => asked.cancel()
+        context.signal.addEventListener('abort', () => { window.provider.aborted = true })
+        return {unmount() { window.provider.unmounted = true }}
+      }`}})
+    await button(page, 'Rewrite badly').click()
+    await until(async () => await output.textContent() === 'TypeError', 'a text that the contract does not allow')
+    assert.equal(await dialog.count(), 0)
+    await button(page, 'Rewrite').click()
+    await page.getByRole('dialog', {name: 'Sheets of the house'}).waitFor()
+    await button(dialog, 'Send').waitFor()
+    await dialog.getByText('Opened by Documents.').waitFor()
+    await until(() => page.evaluate(() => window.second === 'NotAllowedError'), 'only one dialog of both kinds')
+    assert.deepEqual(server.asked.at(-1), [host, ask, '1', 'household'])
+    const seen = await page.evaluate(() => window.provider)
+    assert.deepEqual([seen.location, seen.moved, seen.asked], ['/text-assistant', false,
+      {interface: ask, major: 1, application: {pluginId: host, name: 'Documents'}, text, use: 'replace'}])
+    for (const absent of ['actions', 'action', 'content', 'services', 'textAssistant', 'contentPicker']) assert.ok(!seen.keys.includes(absent), absent)
+    assert.equal(await dialog.count(), 1)
+    await button(dialog, 'Send').click()
+    // Nothing may read the page in between, because that can count as an action of the member in the test browser.
+    await new Promise(resolve => setTimeout(resolve, 7500))
+    assert.equal(await dialog.count(), 1)
+    assert.equal(await page.evaluate(() => window.provider.late), true)
+    await button(dialog, 'Replace').click()
+    await until(async () => await output.textContent() === JSON.stringify({text: 'Better'}), 'the first result')
+    assert.equal(await dialog.count(), 0)
+    assert.deepEqual(await page.evaluate(() => [window.provider.aborted, window.provider.unmounted, document.activeElement.textContent]), [true, true, 'Rewrite'])
+    assert.ok(!(await page.evaluate(() => JSON.stringify([{...localStorage}, {...sessionStorage}, history.state, location.href]))).includes('passage'))
+    await button(page, 'Rewrite').click()
+    await button(dialog, 'Replace badly').click()
+    await dialog.getByText('The application gave no usable text.').waitFor()
+    await button(dialog, 'Close').click()
+    await until(async () => await output.textContent() === 'null', 'an unusable result is none')
+    assert.deepEqual(problems, [])
+    await close()
+    console.log('PASS the assistant gets the text and the name of the application, and gives back one text by an action of the member')
   }
 } finally {
   await browser.close()

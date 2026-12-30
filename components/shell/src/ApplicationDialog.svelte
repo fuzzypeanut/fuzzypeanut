@@ -1,12 +1,25 @@
-<script lang="ts">
-  // The dialog in which a member chooses content of another application (contracts/content-picker-v1.md).
-  import {onMount} from 'svelte'
+<script lang="ts" generics="Result">
+  // The dialog in which the page of another application answers the one that is open: the content picker
+  // (contracts/content-picker-v1.md) and the assistant (contracts/text-assistant-v1.md).
+  import {onMount, untrack} from 'svelte'
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import type {ApplicationModule, MountContext, MountHandle} from '../../sdk-typescript/src/index'
-  import {contentInterface, contentMajor, readChoice, type ContentChoice} from './content-picker'
 
-  let {signal, find, closing, done}: {
+  let {heading, note, failure, location, acting = false, offer, read, signal, find, closing, done}: {
+    /** The title, before and after the name of the provider is known. */
+    heading: (provider?: string) => string
+    /** Stands above the provider's area. */
+    note?: string
+    /** What the member reads when the provider does not keep the contract. */
+    failure: string
+    location: string
+    /** Whether the answer needs an action of the member at that moment. Otherwise any since the dialog opened is enough. */
+    acting?: boolean
+    /** The field of the mount context with which the provider answers. */
+    offer: (answer: (value: unknown) => void, cancel: () => void) => Partial<MountContext>
+    /** The checked answer, or undefined if it is none. */
+    read: (value: unknown) => Result | undefined
     /** Ends with the application that asked. */
     signal: AbortSignal
     /** The provider, read now. Undefined when this member can no longer use it. */
@@ -17,13 +30,13 @@
     } | undefined>
     /** Receives the teardown of the provider. */
     closing: (ended: Promise<unknown>) => void
-    done: (choice: ContentChoice | null) => void
+    done: (result: Result | null) => void
   } = $props()
 
   const id = $props.id()
   let dialog: HTMLDialogElement
   let place: HTMLElement
-  let title = $state('Choose content')
+  let title = $state(untrack(() => heading()))
   let phase = $state<'loading' | 'ready' | 'unavailable' | 'failed'>('loading')
   let mounted: MountHandle | undefined
   let host: HTMLElement | undefined
@@ -38,12 +51,12 @@
     mounted = undefined
     if (handle) closing(Promise.resolve().then(() => handle.unmount()))
   }
-  function finish(choice: ContentChoice | null) {
+  function finish(result: Result | null) {
     if (ended) return
     ended = true
     withdraw()
     if (dialog.open) dialog.close()
-    done(choice)
+    done(result)
   }
   function fail() {
     withdraw()
@@ -51,11 +64,11 @@
     // The focus can have been in the application that is gone now.
     if (!dialog.contains(document.activeElement)) dialog.querySelector<HTMLElement>('header button')?.focus()
   }
-  function choose(value: unknown) {
+  function answer(value: unknown) {
     // Without an action of the member in this dialog, the application decided and not the member.
-    if (ended || controller.signal.aborted || !acted) return
-    const choice = readChoice(value)
-    if (choice) return finish(choice)
+    if (ended || controller.signal.aborted || !acted || acting && !navigator.userActivation.isActive) return
+    const result = read(value)
+    if (result !== undefined) return finish(result)
     fail()
   }
 
@@ -64,16 +77,15 @@
       const provider = await find(controller.signal)
       if (controller.signal.aborted) return
       if (!provider) {phase = 'unavailable'; return}
-      title = 'Choose content from ' + provider.name
+      title = heading(provider.name)
       const module = await provider.load()
       if (controller.signal.aborted) return
       host = document.createElement('div')
       host.className = 'fp-app-host'
       place.append(host)
       const handle = await module.mount(host, {
-        ...provider.context, location: '/content-picker', signal: controller.signal, navigate: () => false,
-        contentPicker: Object.freeze({interface: contentInterface, major: contentMajor, choose,
-          cancel: () => { if (!controller.signal.aborted) finish(null) }}),
+        ...provider.context, location, signal: controller.signal, navigate: () => false,
+        ...offer(answer, () => { if (!controller.signal.aborted) finish(null) }),
       })
       if (typeof handle?.unmount !== 'function') throw new TypeError('Missing unmount callback')
       if (controller.signal.aborted) closing(Promise.resolve().then(() => handle.unmount()))
@@ -115,7 +127,8 @@
   <header><h2 id={id}>{title}</h2><Button onclick={() => finish(null)}>Close</Button></header>
   {#if phase === 'loading'}<Status kind="loading">Loading…</Status>
   {:else if phase === 'unavailable'}<Status kind="error">This application is no longer available.</Status>
-  {:else if phase === 'failed'}<Status kind="error">The application could not offer its content.</Status>{/if}
+  {:else if phase === 'failed'}<Status kind="error">{failure}</Status>{/if}
+  {#if note}<p class="fp-subtle">{note}</p>{/if}
   <div class="fp-app-root" bind:this={place}></div>
 </dialog>
 
