@@ -54,7 +54,7 @@ async function open(state = {}) {
   page.on('pageerror', error => problems.push(error.message))
   const server = {offered: true, applications: [
     {pluginId: host, label: 'Documents', entryDigest: 'sha256:' + hostDigest}, {pluginId: provider, label: 'Sheets', entryDigest: 'sha256:' + providerDigest}],
-    asked: [], modules: {...modules, ...state.modules}, calls: state.calls}
+    asked: [], loads: 0, silent: false, modules: {...modules, ...state.modules}, calls: state.calls}
   await page.route('https://workspace.test/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname
     const json = (value, status = 200) => route.fulfill({status, contentType: 'application/json', body: JSON.stringify(value)})
@@ -66,11 +66,13 @@ async function open(state = {}) {
     if (path === '/api/v1/registry/contributions') return json({applications: server.applications})
     if (path === '/api/v1/services/providers') {
       server.asked.push([url.searchParams.get('consumer'), url.searchParams.get('interface'), url.searchParams.get('major'), route.request().headers()['x-fp-organization']])
+      if (server.silent) return
       return json({providers: server.offered ? [{pluginId: provider, name: 'Sheets of the house', version: '1.0.0'}] : []})
     }
     if (path.startsWith('/api/v1/plugins/') && server.calls) return server.calls(route, url, json)
     if (path.startsWith('/api/')) return json({code: 'NOT_FOUND'}, 404)
     const file = path.startsWith('/assets/') || /\.\w+$/.test(path) ? path : '/index.html'
+    if (file === '/index.html') server.loads++
     const type = {js: 'text/javascript', css: 'text/css', html: 'text/html', svg: 'image/svg+xml'}[file.split('.').at(-1)] ?? 'application/octet-stream'
     return route.fulfill({contentType: type, headers: {'content-security-policy': policy}, body: await readFile(dist + file)})
   })
@@ -247,6 +249,58 @@ try {
     assert.deepEqual(problems, [])
     await close()
     console.log('PASS the assistant gets the text and the name of the application, and gives back one text by an action of the member')
+  }
+  // A provider that hangs. The Gateway keeps it in the list for up to five seconds and then leaves it out.
+  for (const [kind, start, failure] of [
+    ['picker', `context.content.pick('${provider}')`, 'The application could not offer its content.'],
+    ['assistant', `context.textAssistant.open('${provider}', {text: 'a', use: 'replace'})`, 'The application gave no usable text.'],
+  ]) {
+    const hanging = {[hostDigest]: `export async function mount(root, context) {
+        root.innerHTML = '<h1>Document</h1><label>Note <input></label><button>Start</button><output></output>'
+        const note = root.querySelector('input')
+        note.value = sessionStorage.getItem('note') ?? ''
+        const start = () => ${start}
+        // For open(). Reading the page after it was loaded again would count as an action of the member.
+        if (sessionStorage.getItem('note') === null) start().catch((error) => console.log('refused: ' + error.name))
+        root.querySelector('button').onclick = () => start().then((value) => { root.querySelector('output').textContent = String(value) })
+        return {async unmount() { const text = note.value; await new Promise(done => setTimeout(done, 200)); sessionStorage.setItem('note', text) }}
+      }`,
+      [providerDigest]: `export async function mount(root, context) {
+        root.innerHTML = '<h1>Provider</h1><button>Ask</button><p></p>'
+        root.querySelector('button').onclick = () => context.request('/hangs').catch((error) => { window.request = error.name })
+        root.querySelector('p').textContent = 'ready'
+        return {unmount() {}}
+      }`}
+    const {page, server, problems, output, dialog, close} = await open({modules: hanging, calls: () => {}})
+    const note = page.getByLabel('Note')
+    await note.fill('typed text')
+    // The question for the provider gets no answer.
+    server.silent = true
+    await button(page, 'Start').click()
+    await dialog.getByText(failure).waitFor({timeout: 8000})
+    await button(dialog, 'Close').click()
+    await until(async () => await output.textContent() === 'null', 'closed without a provider')
+    server.silent = false
+    // It hangs while its page is open: the member can leave, and the request ends.
+    await button(page, 'Start').click()
+    await button(dialog, 'Ask').click()
+    await page.waitForTimeout(4000)
+    assert.equal(await dialog.count(), 1)
+    await button(dialog, 'Close').click()
+    await until(() => page.evaluate(() => window.request === 'AbortError'), 'the request to the provider ended')
+    assert.deepEqual([server.loads, await note.inputValue(), problems], [1, 'typed text', []])
+    // The Gateway leaves it out while its page is open: the dialog ends, and the host can store before the page is loaded again.
+    await button(page, 'Start').click()
+    await dialog.getByText('ready').waitFor()
+    server.applications = server.applications.filter(one => one.pluginId !== provider)
+    await until(() => server.loads === 2, 'the page is loaded again')
+    await page.getByRole('heading', {name: 'Document'}).waitFor()
+    assert.equal(await dialog.count(), 0)
+    assert.equal(await note.inputValue(), 'typed text')
+    await page.waitForTimeout(4000)
+    assert.equal(server.loads, 2)
+    await close()
+    console.log(`PASS a provider that hangs holds neither the ${kind} open nor the text of its host back`)
   }
 } finally {
   await browser.close()
