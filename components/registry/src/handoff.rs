@@ -433,6 +433,9 @@ pub async fn serve() -> Result<(), &'static str> {
     if let Some(delivery) = crate::audit::Delivery::from_env()? {
         tokio::spawn(delivery.run(db.clone()));
     }
+    if let Some(delivery) = crate::permission_events::Delivery::from_env()? {
+        tokio::spawn(delivery.run(db.clone()));
+    }
     let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await
         .map_err(|_| "TLS_UNAVAILABLE")?;
     let listen: SocketAddr = env::var("FP_REGISTRY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into())
@@ -454,6 +457,7 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/capabilities/binding", post(crate::provider_admin::binding))
         .route("/internal/v1/registry/providers/administration", post(crate::provider_admin::administration))
         .route("/internal/v1/registry/catalog/administration", post(crate::catalog_admin::administration))
+        .route("/internal/v1/registry/catalog/permissions", post(crate::catalog_admin::permissions))
         .route("/internal/v1/registry/sources/administration", post(crate::source_admin::sources))
         .route("/internal/v1/registry/sources/install", post(crate::source_install::available)
             .layer(DefaultBodyLimit::max(96 * 1024)))

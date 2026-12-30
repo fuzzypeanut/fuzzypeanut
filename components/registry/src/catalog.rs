@@ -327,6 +327,9 @@ async fn approve(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64
         WHERE organization=$1 AND plugin=$2 AND confirmed_at IS NOT NULL AND completed_at IS NULL)")
         .bind(org).bind(&plugin).fetch_one(&mut *tx).await.map_err(unavailable)?;
     if purging { return Err("PURGE_PENDING"); }
+    let permissions: bool = sqlx::query_scalar("SELECT registry_permissions_pending($1,$2)")
+        .bind(org).bind(&plugin).fetch_one(&mut *tx).await.map_err(unavailable)?;
+    if permissions { return Err("PERMISSIONS_PENDING"); }
     check_release_change(&mut tx, org, &plugin, digest, arch, &manifest, operation).await?;
     if !matches!(operation, ReleaseApproval::Install) {
         sqlx::query("INSERT INTO registry_release_transition VALUES ($1,$2) ON CONFLICT DO NOTHING")

@@ -11,6 +11,8 @@ mod handoff;
 mod dependency;
 mod fetch;
 mod manifest;
+mod outbox;
+mod permission_events;
 mod signature;
 mod source;
 mod source_admin;
