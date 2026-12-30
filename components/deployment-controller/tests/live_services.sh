@@ -32,8 +32,9 @@ services_probe() {
     local from=$1
     shift
     if [[ "$native_target" == kubernetes ]]; then
-        local pod=(-n fp-workloads exec "deployment/fp-$workload_hash")
-        if [[ "$from" == outsider ]]; then pod=(-n default exec outsider); fi
+        # The outsider is asked before there is a workload.
+        local pod=(-n default exec outsider)
+        if [[ "$from" == workload ]]; then pod=(-n fp-workloads exec "deployment/fp-$workload_hash"); fi
         kube "${pod[@]}" -- python -c "$services_probe" "$@" 2>&1 | grep -v '^command terminated' || true
     else
         local container="$project-outsider"

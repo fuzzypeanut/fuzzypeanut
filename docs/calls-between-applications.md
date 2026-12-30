@@ -59,11 +59,11 @@ A declaration gives no right. It only opens the way to the Gateway for your work
 3. An administrator confirms it in the Administrative Shell, on the page "Connections between applications". Your page cannot do that and should say where it happens. A request ends after 7 days.
 4. Your backend asks `grant_states` and starts when the grant is `valid`.
 
-Compare the target of the grant with your own record before you use it. Do not try to repair a withdrawn connection: it never comes back, and a new one has a new ID.
+Use a grant only while it is `valid`, and compare its target with your own record first. Do not try to repair a withdrawn connection: it never comes back, and a new one has a new ID.
 
 | State | What to do |
 | --- | --- |
-| `requested` | Wait. Tell the member that a confirmation is missing. |
+| `requested` | Wait. Tell the member that a confirmation is missing. A call would get `Refused` with the code `NOT_CONFIRMED`, which means the same. |
 | `valid` | Work |
 | `paused` | Keep the work and ask again later. `reason` says why. |
 | `withdrawn`, `unknown` | Stop. Ask for a new connection. |
@@ -91,8 +91,12 @@ def deliver(job):
     except Unknown as error:
         return job.outcome_unknown(retry_pause(job.failures, error))  # it may have arrived
     except Refused as error:
+        if error.code == "NOT_CONFIRMED":
+            return job.wait_for_confirmation()
         return job.stop(error.code)
-    return job.answered(answer.status, answer.json())
+    if answer.status not in (200, 201):  # what the interface names as success
+        return job.failed_at_provider(answer.status)  # the body can be anything, also no JSON
+    return job.answered(answer.json())
 ```
 
 The answers of the platform have four kinds, and the kind decides what you do:
@@ -101,10 +105,10 @@ The answers of the platform have four kinds, and the kind decides what you do:
 | --- | --- | --- |
 | `Retry` | No | Try again, and wait longer each time |
 | `Unavailable` | No | Try again later |
-| `Refused` | No | Stop. The same request will not work. |
+| `Refused` | No | Stop. The same request will not work. Only `NOT_CONFIRMED` means: wait for the administrator. |
 | `Unknown` | Perhaps | Repeat only if the interface allows it, with the same operation ID. Otherwise show a person that the outcome is unknown. |
 
-Every other answer comes from the provider, with the status that it chose, also 404 or 503.
+Every other answer comes from the provider, with the status that it chose, also 404 or 503. Look at the status before you read the body, and expect a body that is not what the interface says.
 
 - Store the work and its ID **before** you call. A restart must not create a second ID for the same work.
 - The platform and the SDK repeat nothing.
@@ -130,21 +134,44 @@ def receive(request):
     if call.interface != "fp.mail.receiver" or call.major != 1 or call.grant is None or call.grant.direction != "call":
         return 403, None
     with handling(call):
-        return store(call.organization_id, call.grant.destination_id, request.body)
+        if not open_to_applications(call.organization_id, call.grant.destination_id):
+            return 404, None
+        return store(call.organization_id, call.caller_plugin_id, call.grant.destination_id, request.body)
 ```
 
-`request.operation` is the path below your offered route, with its query. `request.body` has the bytes exactly as they arrived.
+`request.operation` is the path below your offered route, with its query, and `request.body` is the body. Pass both exactly as they arrived. A path that your framework has decoded and put together again does not fit the token, and the answer is `Refused`.
 
 - **The verified answer is the only source** for the organization, the calling application, the member and the destination. A destination in the body or path decides nothing.
 - Every operation for applications needs the token. A member's ordinary request at such an operation gets 403.
 - With a member, `call.member_id` is set and there is no grant. Check the member's delegation as in every other request.
 - Everything in the body comes from outside, also when the caller is known. Check it like the input of a stranger.
-- The answer holds for 4 seconds. Before a lasting effect that comes later, ask `grant_states` and check `allows`.
-- Store the caller's operation ID together with the effect, in one transaction. A repeat with the same ID gives the first result and has no second effect.
+- Check at every call that the destination is still open to applications. A grant does not say so, because the people who manage the destination can close it without the administrator.
+- Store the caller's operation ID together with the effect, in one transaction, **for the organization and the calling application of the verified answer**. Two applications can send the same ID, and neither may get the result of the other. A repeat with the same ID and content gives the first result and has no second effect. The same ID with other content is a conflict.
 - Answer quickly and do long work afterwards. Do not call back while you answer if you can avoid it: that needs a second place, and there may be none.
-- `handling` names this call as the reason of the calls that you make inside it, so that two applications cannot call each other without end. A chain ends after three calls. Work that you store and do later needs a rule of its own against loops.
+- `handling` names this call as the reason of the calls that you make inside it, so that two applications cannot call each other without end. A chain ends after three calls. It reaches a function that you start with `asyncio.to_thread`, but not a thread of your own; use `handling` again there. Work that you store and do later needs a rule of its own against loops.
 
-If you offer an interface that is used by grant, you also answer `GET /destinations` and `GET /destinations/{destinationId}`, as [Destinations](../contracts/services/v1.md#destinations) describes. Return only what this member may open to other applications, and give each destination an ID that is never used again. Let the people who manage a destination close it for applications in your own settings.
+### Effects that take longer
+
+The verified answer holds for 4 seconds, and `call.current` says whether it still does. Finish the lasting effect within this time. If you cannot:
+
+- **By grant:** ask `grant_states` just before the effect and go on only if `allows` is true.
+- **For a member:** there is no grant to ask about. Check the member's access again just before the effect, as for any long work of a member, or do not have the effect.
+
+The verified answer does not say whether an application is disabled. If an effect must not follow a disabling, ask `grant_states` before it in any case, also within the 4 seconds. By grant, `allows` is false when either application is disabled. For a member, ask with an empty list: `application_active` then speaks for your own application only.
+
+### Destinations
+
+If you offer an interface that is used by grant, you also answer `GET /destinations` and `GET /destinations/{destinationId}`, as [Destinations](../contracts/services/v1.md#destinations) describes. Return only what this member may open to other applications, and give each destination an ID that is never used again. Answer the second one without a call to another application, because the member's delegation of this request cannot be used for one. Let the people who manage a destination close it for applications in your own settings.
+
+### Your return route
+
+If your application is the consumer and offers return operations, `returnRoute` is a door of its own, with the same check of the token. The grant proves only that this provider may call you, not that it may read what it names. So:
+
+- accept only the direction `return` and the interface that you declared;
+- look the record up with the organization, the grant, the calling application and the destination, all from the verified answer;
+- answer everything else with 404, whether the record exists or not.
+
+For a delivery, this means that a provider can read the parts of the messages that you delivered to it through this grant, and nothing else.
 
 ## From your page
 

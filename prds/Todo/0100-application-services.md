@@ -251,7 +251,7 @@ Out of scope: a message broker, shared retries, events for many applications, ca
 
 ## When 0100 and 0102 are joined
 
-The installer's carry-over of permissions (0102, migration 0029 of Authorization) writes a row for Audit into `policy_operator_journal`: `event_id`, actor `fp.installer`, action `fp.permissions.replace`, target the plugin ID. The pairs of permissions stay in Authorization. Nobody delivers these rows yet. Whoever is joined second adds one migration with a number above 0029: `delivered_at`, `refused_at` and `refusal` in that table, and `service_events_waiting()`, `service_event_delivered` and `service_event_refused` for both tables. Rows without an `event_id` are older and are not delivered.
+The installer's carry-over of permissions (0102, migration 0029 of Authorization) writes a row for Audit into `policy_operator_journal`: `event_id`, actor `fp.installer`, action `fp.permissions.replace`, target the plugin ID. The pairs of permissions stay in Authorization. Nobody delivers these rows yet. Whoever is joined second adds one migration with a number above 0029: `delivered_at`, `refused_at` and `refusal` in that table, and `service_events_waiting()`, `service_event_delivered` and `service_event_refused` for both tables. Rows without an `event_id` are older and are not delivered. A delivered row gives Audit its own organization and time. `service_records_prune` never deletes from `policy_operator_journal`: that table is the operators' record and stays.
 
 ## Before 1.0.0
 
