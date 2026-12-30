@@ -11,8 +11,9 @@ Mail `96942a4`), except the three editors, which had these fixes, not pinned at 
 [Presentations #9](https://github.com/fuzzypeanut/presentations/pull/9) at `d5c2561`. Changes merged into those branches
 later, such as personal settings (PRD 0071), were not part of the runs.
 
-The pins of 2026-12-29 (Documents `c65a108`, Spreadsheets `5a5f7a7`, Presentations `989a276`) contain these fixes and the later
-ones named in this record. The Office and presenter tests have not run with them yet.
+On 2026-12-30 the Office and presenter tests passed on both targets with the pinned editors of 1.0 (Documents `4db149f`,
+Spreadsheets `eea6bb0`, Presentations `d940005`). Their results come first in the two sections below. The earlier runs
+follow, because they show which defects were found.
 
 ## Shared-calendar CalDAV writes
 
@@ -48,8 +49,40 @@ three application workloads restart together. Afterwards they are replaced again
 arrive without further input. When the Shell reloads a page, each edit that was not saved is in the local draft. The draft
 key survives the restarts. PostgreSQL does not crash.
 
-**Result: passed on both targets with these unmerged editor commits, and later on Compose with all but the last fix** ([below](#lost-edits-after-the-first-passes)).
-The gate stays open until it passes on both targets with the merged and pinned editors.
+**Result: passed on both targets on 2026-12-30 with the pinned editors**, one fresh installation each, on a development host
+with 16 logical processors (output: [Compose](evidence/prd-0061-application/office-presenter-compose.txt),
+[K3s](evidence/prd-0061-application/office-presenter-k3s.txt)). No edit was lost, and no page was loaded again. After the
+workloads were replaced once more, every file opened with its final content.
+
+| Target, application | Edits | Edit to peer, connected: p50 / p95 / p99 | Around the restart: p50 / p95 / p99 | Return after a disconnection |
+| --- | --- | --- | --- | --- |
+| Compose, Documents | 854 | 1.2 / 4.3 / 6.9 s | 1.2 / 3.4 / 5.3 s | 6.5 to 8.8 s |
+| Compose, Spreadsheets | 704 | 2.0 / 4.2 / 5.9 s | 2.0 / 4.0 / 6.2 s | 7.5 to 13.3 s |
+| Compose, Presentations | 837 | 2.9 / 8.7 / 12.1 s | 2.4 / 5.1 / 7.1 s | 11.0 to 15.3 s |
+| K3s, Documents | 858 | 0.8 / 1.8 / 2.9 s | 0.7 / 1.2 / 1.5 s | 6.0 to 7.3 s |
+| K3s, Spreadsheets | 707 | 1.7 / 2.4 / 3.2 s | 1.7 / 2.1 / 2.2 s | 9.0 to 10.3 s |
+| K3s, Presentations | 849 | 2.2 / 4.2 / 5.6 s | 2.5 / 4.2 / 4.6 s | 9.0 to 10.8 s |
+
+PostgreSQL used 597 CPU-seconds and at most 1,677 MiB with cache on Compose, and 584 CPU-seconds and 751 MiB on K3s. The
+highest load average was 31 and 20. On Compose the first minutes followed other work on the host, so its figures are not a
+comparison of the two targets.
+
+**What ran.** The code of [platform #315](https://github.com/fuzzypeanut/fuzzypeanut/pull/315) at `eed06de`, with the test script of
+`75e3566`. The runs began before that commit existed, from a local one with the same components, pins and installer; a
+comparison showed no other difference than that script, one browser test and the API description in `contracts/shell`. The
+images are those that GitHub built, Shell and Gateway for #314 (run 52614193395) and all others for #315 (run 52640985545).
+
+**This step has not passed on GitHub's hosted runner, and has not run there with this code.** Run 52640985545 tested #315 with a change of the Shell that
+was then taken out, and failed on both targets in this step: a runner with about four processors also carries the 18
+browsers. No edit was lost there. On four processors of the development host, stack and browsers together, that Shell loaded
+its pages again 326 and 307 times, and the test failed twice. The Shell of 1.0 did so 19 times in its one run there, and the
+test passed: edits reached the other members after 3 to 7 s (median) and after up to 66 s, and none was lost. A small server whose
+members use their own computers was not measured.
+
+### Earlier runs
+
+**Passed on both targets with the unmerged editor commits, and later on Compose with all but the last fix**
+([below](#lost-edits-after-the-first-passes)).
 
 What the runs show:
 
@@ -108,10 +141,23 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 
 ## Presenter and audience windows
 
-PRD 0016 left open: signed-in presenter and audience windows, reconnect and session expiry through the Shell. Run on
-2026-12-28 on local AMD64 Compose with `FP_TEST_PHASES=presenter`, one fresh installation, and Presentations `579f24b`
-([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the commit pinned then.
-The pin of 2026-12-29 contains that fix, but the test has not run with it. Restricted K3s has not run.
+PRD 0016 left open: signed-in presenter and audience windows, reconnect and session expiry through the Shell.
+
+**Result: all eleven cases passed on Compose and on Restricted K3s on 2026-12-30** with the pinned Presentations `d940005`, in
+the runs described [above](#sustained-office-collaboration). Time until each window had closed, presenter / audience:
+
+| Case | Compose | K3s |
+| --- | --- | --- |
+| P5 Network lost | 0.8 / 1.5 s | 0.8 / 1.8 s |
+| P6 Sign-out in another tab | 0.3 / 0.5 s | 0.3 / 0.5 s |
+| P7 Session expired | 0.5 / 0.7 s | 0.2 / 0.7 s |
+| P8 Sessions revoked by an administrator's authenticator reset | 0.5 / 0.5 s | 0.5 / 0.3 s |
+| P9 Application access withdrawn | 1.0 / 1.0 s | 0.5 / 0.3 s |
+| P10 Share withdrawn during a viewer's show | 0.3 / 1.0 s | 1.3 / 1.0 s |
+
+The first complete run was on 2026-12-28 on local AMD64 Compose with `FP_TEST_PHASES=presenter`, one fresh installation, and
+Presentations `579f24b` ([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the commit
+pinned then. The table of cases below describes it.
 
 **Pass condition.** Both windows show the same slide, animation step and black screen. After the end of access both drop the
 presentation within five seconds of the change ([PRD 0002](../prds/Done/0002-identity-authorization-audit.md)), do not show it
