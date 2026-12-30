@@ -604,6 +604,12 @@ impl Access {
 
     /// The delegated proof, and when the readiness check that it rests on began.
     async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> {
+        self.authorize_by(binding, None).await
+    }
+
+    /// Like `authorize`. With UNTIL, for a page's catalog, the workload's readiness is waited for only until then
+    /// ([`readiness::Checks::ready_by`]). Session, permission and route are asked anew in any case.
+    async fn authorize_by(&self, binding: &Value, until: Option<Instant>) -> Result<(String, Instant)> {
         let identity = &self.app.identity;
         let route = &binding["route"];
         let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
@@ -616,7 +622,7 @@ impl Access {
                 "action":action,"resourceOwner":owner,"resourceType":"platform.route",
                 "resourceId":id,"capabilityVersion":"1.0.0"}))).await?;
         let delegated = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
-        let ready = self.check_delegation(binding,delegated).await?;
+        let ready = self.check_delegation(binding,delegated,until).await?;
         Ok((delegated.to_owned(), ready))
     }
 
@@ -631,7 +637,7 @@ impl Access {
     }
 
     /// Permission, then the workload's readiness, then the route again. Returns when the readiness check began.
-    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<Instant> {
+    async fn check_delegation(&self,binding:&Value,delegated:&str,until:Option<Instant>) -> Result<Instant> {
         let authority = &self.app.authorization;
         let decision = json_reply(authority.client.post(authority.url("/api/v1/authorization/check", None))
             .bearer_auth(delegated).json(&self.route_check(binding)?)).await?;
@@ -641,7 +647,11 @@ impl Access {
         let (workload, principal) = self.peer(binding)?;
         let app = self.app.clone();
         let subject = readiness::Subject::new(&principal, &workload);
-        let ready = self.app.readiness.ready(subject, move || async move { proven(&app, &workload, &principal).await }).await?;
+        let check = move || async move { proven(&app, &workload, &principal).await };
+        let ready = match until {
+            Some(until) => self.app.readiness.ready_by(until, subject, check).await?,
+            None => self.app.readiness.ready(subject, check).await?,
+        };
         if self.route().await? != *binding {
             return Err(DENIED);
         }
