@@ -97,8 +97,9 @@ browsers. On K3s and on Compose no edit was lost in Documents and Spreadsheets. 
 not open within 90 seconds on either target. On four processors of the development host, stack and browsers together, that Shell loaded
 its pages again 326 and 307 times, and the test failed twice. The Shell of 1.0 did so 19 and 5 times. Edits
 reached the other members after 3 to 7 s (median) and after up to 66 s, and none was lost. Its first run passed. The second
-failed because one edit made while disconnected needed 56 s to arrive, and the test allows 45 s. A small server whose
-members use their own computers was not measured ([figures](evidence/prd-0061-application/office-four-processors.txt)).
+failed because one edit made while disconnected needed 56 s to arrive, and the test allows 45 s. With only the
+servers on those four processors and the browsers on the others, as with members on their own computers, the Shell of 1.0 passed
+its one run: 1 reload, 1.3 to 2.8 s (median), at most 13.4 s, and no edit lost ([figures](evidence/prd-0061-application/office-four-processors.txt)).
 
 ### Earlier runs
 
