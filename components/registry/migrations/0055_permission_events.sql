@@ -85,6 +85,37 @@ CREATE TRIGGER registry_purge_permissions AFTER UPDATE OF confirmed_at ON regist
     FOR EACH ROW WHEN (OLD.confirmed_at IS NULL AND NEW.confirmed_at IS NOT NULL)
     EXECUTE FUNCTION registry_purge_permissions();
 
+-- Whether version A is newer than version B by the precedence of Semantic Versioning 2.0.0. Versions are admitted only
+-- in that form, and version_precedence has no build metadata.
+CREATE FUNCTION registry_version_newer(a text, b text) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE STRICT SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+    core_a numeric[] := string_to_array(split_part(a,'-',1),'.')::numeric[];
+    core_b numeric[] := string_to_array(split_part(b,'-',1),'.')::numeric[];
+    before_a text[] := string_to_array(substring(a FROM '-(.*)$'),'.');
+    before_b text[] := string_to_array(substring(b FROM '-(.*)$'),'.');
+    x text;
+    y text;
+BEGIN
+    IF core_a<>core_b THEN RETURN core_a>core_b; END IF;
+    -- A pre-release comes before its release.
+    IF before_a IS NULL OR before_b IS NULL THEN RETURN before_a IS NULL AND before_b IS NOT NULL; END IF;
+    FOR i IN 1..greatest(cardinality(before_a),cardinality(before_b)) LOOP
+        x := before_a[i];
+        y := before_b[i];
+        -- With the same beginning, the longer one is newer.
+        IF x IS NULL OR y IS NULL THEN RETURN y IS NULL; END IF;
+        CONTINUE WHEN x=y;
+        IF x ~ '^[0-9]+$' AND y ~ '^[0-9]+$' THEN RETURN x::numeric>y::numeric; END IF;
+        -- A number comes before a name.
+        IF x ~ '^[0-9]+$' OR y ~ '^[0-9]+$' THEN RETURN y ~ '^[0-9]+$'; END IF;
+        RETURN x COLLATE "C">y COLLATE "C";
+    END LOOP;
+    RETURN false;
+END;
+$$;
+REVOKE ALL ON FUNCTION registry_version_newer(text,text) FROM PUBLIC,fp_registry_runtime;
+
 -- A release became active. What earlier releases defined and this one does not is withdrawn. If it is older than the
 -- release that ran before it in the same installation, the change is a rollback and returns what that one set aside.
 CREATE FUNCTION registry_release_permissions() RETURNS trigger
@@ -111,7 +142,7 @@ BEGIN
         WHERE starts_with(definition->>'id',NEW.plugin||'.');
     SELECT coalesce(array_agg(a),'{}') INTO gone
         FROM unnest(registry_defined_permissions(NEW.organization,NEW.plugin,current_generation)) a WHERE a<>ALL(held);
-    IF before.version_precedence>active.version_precedence THEN
+    IF registry_version_newer(before.version_precedence,active.version_precedence) THEN
         PERFORM registry_report_permissions(NEW.organization,NEW.plugin,'rolledBack',
             registry_installation(NEW.organization,NEW.plugin),gone,held);
     ELSIF cardinality(gone)>0 AND before.digest IS DISTINCT FROM active.digest THEN

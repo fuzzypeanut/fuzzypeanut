@@ -237,6 +237,10 @@ with tempfile.TemporaryDirectory() as work:
         revision = intent["generation"] + 1
         approval = root / "retained-approval.json"
         approval.write_text(json.dumps({"grants":intent["grants"],"frontend":browser}))
+        with connect(url) as db:
+            # TEST ADAPTER: this fixture has no Authorization that confirms the end of the access (PRD 0102).
+            assert db.execute("UPDATE registry_permission_event SET delivered_at=clock_timestamp() WHERE organization=%s "
+                              "AND delivered_at IS NULL", (org,)).rowcount >= 1
         assert catalog("approve", org, intent["candidate"], intent["architecture"], revision,
                        approval)["generation"] == revision + 1
         catalog("intent", org, intent["candidate"], intent["architecture"], revision + 1, "live-reinstall")

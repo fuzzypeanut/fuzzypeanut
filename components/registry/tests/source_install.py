@@ -60,8 +60,9 @@ def pem(key, path):
 
 
 def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False,
-            key_id=KEY_ID, settings=(), configuration=False, defines=()):
+            key_id=KEY_ID, settings=(), configuration=False, defines=(), named=None):
     def mutate(manifest):
+        manifest["permissions"]["definitions"][0].update(named or {})
         manifest["permissions"]["definitions"] += [
             {"id": f"{plugin}.{name}", "description": f"Fixture permission {name}"} for name in defines]
         if settings is None:
@@ -503,7 +504,7 @@ try:
     print("PASS progress is read by request ID and reaches active after the (test adapter) activation")
 
     # Upgrade: a new index revokes the installed version and offers 1.1.0.
-    notes2 = package("org.example.notes", "1.1.0")
+    notes2 = package("org.example.notes", "1.1.0", named={"name": "Read notes", "replaces": ["org.example.notes.use"]})
     write_index([notes, notes2, heavy, forged, withdrawn], serial=2,
                 revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
     # Harness marker: the hourly refresh limit is moved back instead of waiting an hour.
@@ -753,9 +754,34 @@ try:
     print("PASS after a retained uninstall, the Available view offers the plugin again and its reinstallation is "
           "approved, given an intent and activated; the earlier intents stay")
 
+    # PRD 0102 PP-01: the permissions of the installed plugins, also of a disabled one, and of no uninstalled one.
+    def permissions(plugin):
+        status, answer = post("catalog/permissions", {}, "permission-catalog", ORG)
+        assert status == 200, answer
+        return next((item for item in answer["plugins"] if item["pluginId"] == plugin), None)
+    described = {"pluginId": "org.example.notes", "name": notes2.manifest["name"], "version": "1.1.0", "state": "active",
+                 "permissions": [{"id": "org.example.notes.read", "name": "Read notes", "description": "Read calendars",
+                                  "routes": [route["id"] for route in notes2.manifest["registrations"]["routes"]]}]}
+    assert permissions("org.example.notes") == described, permissions("org.example.notes")
+    assert post("catalog/permissions", {}, "catalog-admin", ORG)[0] == 403
+    assert post("catalog/permissions", {}, "permission-catalog", "another-org")[0] == 403
+    # The confirmed release says from its signed package which permission replaces which.
+    status, release = post("catalog/permissions", {"release": "org.example.notes"}, "permission-catalog", ORG)
+    assert (status, release) == (200, {"defined": ["org.example.notes.read"], "replacements": [
+        {"from": "org.example.notes.use", "action": "org.example.notes.read", "routeId": route}
+        for route in described["permissions"][0]["routes"]]}), release
+    assert post("catalog/permissions", {"release": "org.example.absent"}, "permission-catalog", ORG)[0] == 404
+    assert post("catalog/permissions", {"release": "org.example.notes"}, "catalog-admin", ORG)[0] == 403
     generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
     s.catalog("revoke-approval", ORG, "org.example.notes", generation)
+    assert permissions("org.example.notes") == {**described, "state": "disabled"}
+    status, view = post("catalog/install", {"operation": "enable"}, "catalog-install", ORG)
+    [listed_] = [item["permissions"] for item in view["packages"] if item["pluginId"] == "org.example.notes"]
+    assert listed_ == [{"id": "org.example.notes.read", "optional": False, "description": "Read calendars", "name": "Read notes",
+                        "replaces": ["org.example.notes.use"], "routes": described["permissions"][0]["routes"]}], listed_
+    print("PASS the permissions of installed and disabled plugins are listed with their names and routes, for one organization")
     uninstall("org.example.notes", "notes-purged")
+    assert permissions("org.example.notes") is None
     owner = Ed25519PrivateKey.generate()
     public = s.encoded(owner.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
     assert s.catalog("purge", "bind-owner", ORG, "registration", "org.example.notes", "notes-scope", public) == \
@@ -1315,6 +1341,13 @@ try:
     running = run_change("rollback", legacy, running)
     read, share = "org.example.legacy.read", "org.example.legacy.share"
     assert reported("org.example.legacy") == [("released", 1, [share], []), ("rolledBack", 1, [], [read, share])]
+    # Upgrade or rollback is told by the precedence of the versions, not by their text.
+    ascending = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",
+                 "1.0.0-dev.9", "1.0.0-dev.10", "1.0.0-rc.1", "1.0.0-rc-1", "1.0.0", "1.8.0", "1.9.0", "1.10.0", "2.0.0-1", "2.0.0"]
+    order = sql("SELECT a,b,registry_version_newer(a,b) FROM unnest(%s::text[]) a, unnest(%s::text[]) b", (ascending, ascending))
+    assert len(order) == len(ascending) ** 2
+    assert all(newer == (ascending.index(a) > ascending.index(b)) for a, b, newer in order), order
+    print("PASS a change of the release is an upgrade or a rollback by the precedence of Semantic Versioning")
     unaffected()
     disable_legacy()
     run_change("enable", legacy, running)

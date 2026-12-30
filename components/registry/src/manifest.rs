@@ -98,6 +98,23 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
             return Err("NAMESPACE_VIOLATION");
         }
     }
+    // A permission can take the place of earlier ones of this plugin. One that the package still defines is not replaced.
+    let defined = unique(&permissions["definitions"], "id")?;
+    for replaced in items(&permissions["definitions"]).flat_map(|definition| items(&definition["replaces"])) {
+        let replaced = replaced.as_str().unwrap_or_default();
+        if !replaced.starts_with(&owned) {
+            return Err("NAMESPACE_VIOLATION");
+        }
+        if defined.contains(replaced) {
+            return Err("DUPLICATE_ID");
+        }
+    }
+    // Authorization takes at most 64 replacements, one for each route that a replacing permission opens, in one change.
+    let replacements: usize = items(&permissions["definitions"]).map(|definition| items(&definition["replaces"]).count()
+        * items(&value["registrations"]["routes"]).filter(|route| route["permission"] == definition["id"]).count()).sum();
+    if replacements > 64 {
+        return Err("REPLACEMENT_LIMIT");
+    }
     // Settings can refer to private application records without publishing a resource capability.
     for setting in items(&value["settings"]) {
         unique(&setting["test"]["inputs"], "id")?;
@@ -287,6 +304,15 @@ mod tests {
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app", json!(["HEAD"]))), Err("ROUTE_CONFLICT"));
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app", json!(["POST"]))), Ok(()));
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.other/admin", json!(["GET"]))), Err("ROUTE_CONFLICT"));
+    }
+
+    #[test]
+    fn a_permission_replaces_only_earlier_ones_of_its_plugin() {
+        let manifest = |replaced: &str| json!({"id":"org.example.app","permissions":{"definitions":[
+            {"id":"org.example.app.read","replaces":[replaced]},{"id":"org.example.app.send","replaces":[replaced]}]}});
+        assert_eq!(validate(&manifest("org.example.app.use")), Ok(()));
+        assert_eq!(validate(&manifest("org.example.other.use")), Err("NAMESPACE_VIOLATION"));
+        assert_eq!(validate(&manifest("org.example.app.send")), Err("DUPLICATE_ID"));
     }
 
     #[test]

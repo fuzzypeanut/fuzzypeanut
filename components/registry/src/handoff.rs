@@ -435,6 +435,8 @@ pub async fn serve() -> Result<(), &'static str> {
     }
     if let Some(delivery) = crate::permission_events::Delivery::from_env()? {
         tokio::spawn(delivery.run(db.clone()));
+    } else {
+        eprintln!("Registry reports no permission events: FP_AUTHORIZATION_ORIGIN is not set. A plugin that was uninstalled cannot be installed again.");
     }
     let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await
         .map_err(|_| "TLS_UNAVAILABLE")?;

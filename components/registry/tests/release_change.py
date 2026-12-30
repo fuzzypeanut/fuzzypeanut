@@ -118,6 +118,10 @@ def verify_release_change(folder, template, signer, encoded, blobs, catalog, url
         for _ in range(2):
             assert catalog("uninstall-retain", org, plugin, "uninstall", target, revision) == {
                 "state":"uninstalled", "data":"retained"}
+        catalog("approve", org, installed, "amd64", revision, approval, error="PERMISSIONS_PENDING")
+        with connect(url) as db:
+            # TEST ADAPTER: this fixture has no Authorization that confirms the end of the access (PRD 0102).
+            db.execute("UPDATE registry_permission_event SET delivered_at=clock_timestamp() WHERE organization=%s", (org,))
         assert catalog("approve", org, installed, "amd64", revision, approval)["generation"] == revision+1
         with connect(url) as db:
             assert db.execute("SELECT count(*) FROM registry_journal WHERE action='uninstall-requested' "

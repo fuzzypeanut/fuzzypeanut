@@ -220,13 +220,16 @@ fn check_inputs(manifest: &Value, egress: &BTreeMap<String, String>, secrets: &B
 /// The provider contract version comes from the matching offer checked by manifest validation.
 fn review(manifest: &Value) -> Value {
     let definitions: BTreeMap<&str, &Value> = items(&manifest["permissions"]["definitions"])
-        .filter_map(|definition| Some((definition["id"].as_str()?, &definition["description"]))).collect();
+        .filter_map(|definition| Some((definition["id"].as_str()?, definition))).collect();
+    let definition = |request: &Value, field: &str| request["id"].as_str()
+        .and_then(|id| definitions.get(id)?.get(field)).cloned();
     let generated = declared(manifest, "generatedSecrets");
     json!({
         "name": manifest["name"], "publisher": manifest["publisher"], "description": manifest["description"],
         "permissions": items(&manifest["permissions"]["requests"]).map(|request| json!({
             "id": request["id"], "optional": request["optional"],
-            "description": request["id"].as_str().and_then(|id| definitions.get(id)).copied().cloned(),
+            "description": definition(request, "description"), "name": definition(request, "name"),
+            "replaces": definition(request, "replaces").unwrap_or_else(|| json!([])),
         })).collect::<Vec<_>>(),
         "providers": items(&manifest["providerDeclarations"]).map(|provider| {
             let offer = items(&manifest["capabilities"]["provided"])
