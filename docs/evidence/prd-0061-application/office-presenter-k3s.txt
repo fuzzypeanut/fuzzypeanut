@@ -1,0 +1,55 @@
+PASS the first administrator enrolled in the Administrative Shell with the installer invitation, a password and an authenticator
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS six members enrolled with their invitations, joined the organization and signed in
+MEASURE database bytes before the sustained edit: documents=8861375 presentations=8804031 spreadsheets=9049791 
+MEASURE the three workloads were replaced in 3509 ms
+MEASURE Spreadsheets {"duration":302,"members":6,"editors":5,"edits":707,"contentBytes":1498467,"openMs":1541,"steadyMs":{"samples":676,"p50":1742,"p95":2391,"p99":3181,"max":4542},"restartMs":{"samples":26,"p50":1715,"p95":2120,"p99":2245,"max":2245},"awayMs":{"samples":5,"p50":17300,"p95":18053,"p99":18053,"max":18053},"recoveriesMs":[9003,9502,9523,9765,10254],"settledMs":251,"undelivered":0,"missing":0,"repeated":null,"reloads":0,"questions":{"/api/v1/registry/contributions":998,"/api/v1/session/organizations":1060},"covers":0,"coveredMs":{"samples":0,"p50":null,"p95":null,"p99":null,"max":null},"untaken":0,"late":0,"recovered":0,"divided":0,"lost":0,"vanished":0,"heapMiB":54,"trouble":{"Could not save":449},"statuses":["All changes saved","All changes saved","All changes saved","All changes saved","All changes saved","All changes saved"]}
+MEASURE Documents {"duration":302,"members":6,"editors":6,"edits":858,"contentBytes":1111570,"openMs":3838,"steadyMs":{"samples":3869,"p50":805,"p95":1797,"p99":2897,"max":5522},"restartMs":{"samples":138,"p50":691,"p95":1198,"p99":1475,"max":1483},"awayMs":{"samples":283,"p50":8187,"p95":14690,"p99":15118,"max":15643},"recoveriesMs":[6003,6005,6258,6504,7257,7258],"settledMs":503,"undelivered":0,"missing":0,"repeated":0,"reloads":0,"questions":{"/api/v1/registry/contributions":979,"/api/v1/session/organizations":1045},"covers":0,"coveredMs":{"samples":0,"p50":null,"p95":null,"p99":null,"max":null},"untaken":0,"late":0,"recovered":0,"divided":0,"lost":0,"vanished":0,"heapMiB":15,"trouble":{" Offline":576},"statuses":[" Saved"," Saved"," Saved"," Saved"," Saved"," Saved"]}
+MEASURE Presentations {"duration":302,"members":6,"editors":6,"edits":849,"contentBytes":0,"openMs":6167,"steadyMs":{"samples":3718,"p50":2176,"p95":4154,"p99":5620,"max":8549},"restartMs":{"samples":158,"p50":2454,"p95":4170,"p99":4643,"max":4711},"awayMs":{"samples":369,"p50":8341,"p95":17685,"p99":18632,"max":18893},"recoveriesMs":[9008,9265,9766,10254,10256,10761],"settledMs":1,"undelivered":0,"missing":0,"repeated":null,"reloads":0,"questions":{"/api/v1/registry/contributions":990,"/api/v1/session/organizations":1047},"covers":0,"coveredMs":{"samples":0,"p50":null,"p95":null,"p99":null,"max":null},"untaken":0,"late":0,"recovered":0,"divided":0,"lost":0,"vanished":0,"heapMiB":14,"trouble":{"Could not save":530},"statuses":["Saved","Saved","Saved","Saved","Saved","Saved"]}
+PASS Spreadsheets: 5 concurrent editors made 707 edits in 302 s; after 5 reconnects and a workload restart every edit reached every watching peer and storage
+PASS Presentations: 6 concurrent editors made 849 edits in 302 s; after 6 reconnects and a workload restart every edit reached every watching peer and storage
+PASS Documents: 6 concurrent editors made 858 edits in 302 s; after 6 reconnects and a workload restart every edit reached every watching peer and storage
+MEASURE database bytes after the sustained edit: documents=130791103 presentations=10835647 spreadsheets=17749695 
+MEASURE fetcher: 0.2 CPU-seconds, peak memory 4.0 MiB
+MEASURE controller: 2.0 CPU-seconds, peak memory 1.9 MiB
+MEASURE admin-auth: 0.1 CPU-seconds, peak memory 2.2 MiB
+MEASURE coredns: 1.0 CPU-seconds, peak memory 21.4 MiB
+MEASURE local-path-provisioner: 0.0 CPU-seconds, peak memory 9.2 MiB
+MEASURE postgres-0: 584.4 CPU-seconds, peak memory 750.5 MiB
+MEASURE fp-7819f1708bc5df609cef954e293bf8bd: 69.3 CPU-seconds, peak memory 10.0 MiB
+MEASURE registry: 133.5 CPU-seconds, peak memory 10.6 MiB
+MEASURE fp-04b89f11c3f558b95212feeb89da209a: 0.6 CPU-seconds, peak memory 2.3 MiB
+MEASURE activator: 0.8 CPU-seconds, peak memory 1.6 MiB
+MEASURE admin: 0.0 CPU-seconds, peak memory 2.9 MiB
+MEASURE fp-75bbde27cb89e67e0ebcff57df169c41: 0.4 CPU-seconds, peak memory 2.4 MiB
+MEASURE fp-3bbcb10d88628a9a24197da605dc3367: 29.7 CPU-seconds, peak memory 9.1 MiB
+MEASURE identity: 111.6 CPU-seconds, peak memory 8.4 MiB
+MEASURE storage: 0.4 CPU-seconds, peak memory 16.9 MiB
+MEASURE audit: 3.4 CPU-seconds, peak memory 3.2 MiB
+MEASURE app: 109.3 CPU-seconds, peak memory 23.7 MiB
+MEASURE fp-5ee7c156ea840022d9321a76743f51ca: 0.3 CPU-seconds, peak memory 2.6 MiB
+MEASURE fp-77f895ae1120bf3c3bbd32af220672bb: 0.2 CPU-seconds, peak memory 1.2 MiB
+MEASURE fp-a70439e9b01b64caefc0ece2555cbeb6: 11.2 CPU-seconds, peak memory 4.2 MiB
+MEASURE fp-auth: 0.1 CPU-seconds, peak memory 2.2 MiB
+MEASURE authorization: 131.3 CPU-seconds, peak memory 9.1 MiB
+MEASURE highest host load average while editing: 19.53
+PASS Documents, Spreadsheets, Presentations reopened with every editor's final content after the workloads were replaced again
+PASS P1 next, animation steps, back, jump, black screen and end
+PASS P2 a reload of either window and a reopened audience window
+MEASURE page reloads by the Shell around the workload restart: {"presenter":0,"audience":0}
+PASS P3 the show runs on while the Presentations service is away, and through its restart
+PASS P4 a network interruption of 0.4 s does not stop the show
+MEASURE network lost: presenter window 758 ms, audience window 1763 ms
+PASS P5 without the network both windows close, and the show starts again when it is back
+MEASURE sign-out: presenter window 253 ms, audience window 504 ms
+PASS P6 sign-out in another tab
+MEASURE session expiry: presenter window 180 ms, audience window 683 ms
+PASS P7 session expiry
+MEASURE session revocation: presenter window 506 ms, audience window 254 ms
+PASS P8 the administrator revokes the member's sessions with an authenticator reset
+MEASURE application access withdrawn: presenter window 505 ms, audience window 252 ms
+PASS P9 the administrator withdraws the application
+MEASURE share withdrawn: presenter window 1258 ms, audience window 1007 ms
+PASS P10 the owner withdraws the share during a viewer's show
+PASS P11 another member and another organization receive nothing
+PASS foundation application gates on helm
