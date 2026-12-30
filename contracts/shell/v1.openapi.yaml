@@ -1995,7 +1995,7 @@ paths:
         '400': {description: Invalid command}
         '401': {description: Browser session required}
         '403': {description: Outside the ceiling or not permitted}
-        '409': {description: 'Stale revision or changed replay, or no confirmed release, or another one than the command names, or one without replacements'}
+        '409': {description: 'Stale revision or changed replay, or no confirmed release, or another one than the command names, or one without replacements, or Authorization has not confirmed every event of the plugin yet'}
         '428': {description: Expected revision required}
         '503': {description: Authorization or the Registry is unavailable}
   /api/v1/admin/authentication-providers:

@@ -285,6 +285,30 @@ pub(crate) mod tests {
         assert_eq!((app.places.free(), app.uploads.all.available_permits()), ((64, STRANGERS), UPLOADS.all));
     }
 
+    #[tokio::test]
+    async fn without_the_right_no_answer_tells_which_plugins_are_installed() {
+        let (world, app) = members(1).await;
+        let app = Arc::new(App { administration_only: true, registry_catalog_key: Some(signer()),
+            ..Arc::into_inner(app).unwrap() });
+        let ask = |plugin: &'static str| {
+            let body = json!({"kind":"replaceActions","plugin":plugin,"candidate":"sha256:1"}).to_string();
+            let request = Request::builder().method("PUT").uri("/api/v1/admin/application-actions")
+                .header("host", "fuzzypeanut.example").header("origin", ORIGIN).header("x-fp-organization", "one")
+                .header("if-match", "\"1\"").header("idempotency-key", Uuid::new_v4().to_string())
+                .header("cookie", format!("__Host-fp_session={}", handle(0))).body(Body::from(body)).unwrap();
+            browser::admin_policy(State(app.clone()), request)
+        };
+        world.withdrawn.store(true, Ordering::Release);
+        for plugin in ["org.example.files", "org.example.absent"] {
+            assert_eq!(ask(plugin).await.err(), Some(DENIED));
+        }
+        assert_eq!(world.served.load(Ordering::Acquire), 0, "nobody asked the Registry");
+        // With the right, the Registry is asked. The one here names no release, so the answer is refused.
+        world.withdrawn.store(false, Ordering::Release);
+        assert_eq!(ask("org.example.files").await.err(), Some(StatusCode::CONFLICT));
+        assert_eq!(world.served.load(Ordering::Acquire), 1);
+    }
+
     fn access(app: &Arc<App>, seed: u8) -> Access {
         Access { app: app.clone(), org: "one".into(), method: axum::http::Method::GET, handle: handle(seed), capability: None,
             path: "/api/v1/plugins/org.example.files/x".into() }

@@ -44,6 +44,7 @@ GRANT SELECT ON permission_set_aside TO fp_authorization_runtime;
 CREATE FUNCTION policy_within_limits(policy jsonb, plugin text)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,public,pg_temp AS $$
     SELECT jsonb_array_length(coalesce(policy#>'{organization,allow}','[]'))<=1024
+        AND jsonb_array_length(coalesce(policy#>'{organization,deny}','[]'))<=1024
         AND jsonb_array_length(coalesce(policy->'entitlements','[]'))<=20000
         AND (SELECT count(*) FROM jsonb_object_keys(coalesce(policy->'application_actions','{}')))<=256
         AND jsonb_array_length(coalesce(policy#>ARRAY['application_actions',plugin],'[]'))<=64
@@ -185,6 +186,18 @@ BEGIN
 END;
 $$;
 
+-- The same for exact deny rules. One for a route becomes one for each of the given routes, others keep their resource.
+CREATE FUNCTION policy_copy_exact_refusals(policy jsonb, plugin text, from_action text, to_action text, routes jsonb[])
+RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,public,pg_temp AS $$
+    SELECT jsonb_set(policy,'{entitlements}',(policy->'entitlements')||coalesce((
+        SELECT jsonb_agg(rule) FROM (
+            SELECT rule||jsonb_build_object('action',to_action,'resource',target) AS rule
+                FROM jsonb_array_elements(policy->'entitlements') rule CROSS JOIN LATERAL unnest(
+                    CASE WHEN rule#>>'{resource,type}'='platform.route' THEN routes ELSE ARRAY[rule->'resource'] END) target
+                WHERE rule->>'action'=from_action AND rule->>'effect'='deny' AND rule#>>'{resource,owner}'=plugin
+            EXCEPT SELECT rule FROM jsonb_array_elements(policy->'entitlements') rule) refused),'[]'))
+$$;
+
 -- One event of the Registry. withdrawn: the actions that end with it. defined: those of the release that now runs.
 CREATE FUNCTION apply_permission_event(event uuid, org text, plugin text, event_kind text, installation_number bigint,
     withdrawn text[], defined text[], signer text)
@@ -247,6 +260,14 @@ BEGIN
                 SELECT earlier,name FROM later WHERE name<>ALL(defined) ORDER BY earlier,name
             LOOP
                 refused := policy_copy_refusals(refused,replaced.name,replaced.earlier);
+                -- The older release's routes are those for which somebody has or had the earlier permission.
+                refused := policy_copy_exact_refusals(refused,plugin,replaced.name,replaced.earlier,ARRAY(
+                    SELECT s.item#>'{rule,resource}' FROM permission_set_aside s
+                        WHERE s.organization_id=org AND s.plugin_id=plugin AND s.action=replaced.earlier
+                            AND s.item#>>'{rule,resource,type}'='platform.route'
+                    UNION SELECT rule->'resource' FROM jsonb_array_elements(refused->'entitlements') rule
+                        WHERE rule->>'action'=replaced.earlier AND rule#>>'{resource,owner}'=plugin
+                            AND rule#>>'{resource,type}'='platform.route'));
             END LOOP;
             -- Without room for the refusals nothing returns.
             IF policy_within_limits(refused,plugin) THEN updated := refused; ELSE defined := '{}'; END IF;
@@ -384,13 +405,7 @@ BEGIN
             updated := policy_with_permissions(updated,plugin,names,items);
         END IF;
         updated := policy_copy_refusals(updated,old_action,new_action);
-        updated := jsonb_set(updated,'{entitlements}',(updated->'entitlements')||coalesce((
-            SELECT jsonb_agg(rule) FROM (
-                SELECT rule||jsonb_build_object('action',new_action)||CASE WHEN rule#>>'{resource,type}'='platform.route'
-                        THEN jsonb_build_object('resource',target) ELSE '{}' END AS rule
-                    FROM jsonb_array_elements(updated->'entitlements') rule
-                    WHERE rule->>'action'=old_action AND rule->>'effect'='deny' AND rule#>>'{resource,owner}'=plugin
-                EXCEPT SELECT rule FROM jsonb_array_elements(updated->'entitlements') rule) refused),'[]'));
+        updated := policy_copy_exact_refusals(updated,plugin,old_action,new_action,ARRAY[target]);
     END LOOP;
     IF NOT policy_within_limits(updated,plugin) THEN RETURN NULL; END IF;
     INSERT INTO permission_replacement
@@ -408,7 +423,7 @@ $$;
 
 REVOKE ALL ON FUNCTION policy_within_limits(jsonb,text),policy_sole_actions(jsonb,text,text[]),policy_permission_items(jsonb,text,text[]),
     policy_without_permissions(jsonb,text,text[],boolean),policy_with_permissions(jsonb,text,text[],jsonb[]),
-    policy_copy_refusals(jsonb,text,text),
+    policy_copy_refusals(jsonb,text,text),policy_copy_exact_refusals(jsonb,text,text,text,jsonb[]),
     apply_permission_event(uuid,text,text,text,bigint,text[],text[],text),
     decide_set_aside(text,uuid,uuid,jsonb,bigint,bigint,bigint),
     replace_permissions(text,uuid,uuid,jsonb,bigint,bigint,bigint) FROM PUBLIC,fp_authorization_runtime;

@@ -768,10 +768,17 @@ try:
     assert post("catalog/permissions", {}, "catalog-admin", ORG)[0] == 403
     assert post("catalog/permissions", {}, "permission-catalog", "another-org")[0] == 403
     # The confirmed release says from its signed package which permission replaces which.
+    reported("org.example.notes")
     status, release = post("catalog/permissions", {"release": "org.example.notes"}, "permission-catalog", ORG)
-    assert (status, release) == (200, {"candidate": notes2.candidate, "defined": ["org.example.notes.read"], "replacements": [
+    assert (status, release) == (200, {"candidate": notes2.candidate, "reported": True, "defined": ["org.example.notes.read"], "replacements": [
         {"from": "org.example.notes.use", "action": "org.example.notes.read", "routeId": route}
         for route in described["permissions"][0]["routes"]]}), release
+    # While Authorization has yet to learn an event, the release says so.
+    Authorization.stopped = True
+    late = sql("UPDATE registry_permission_event SET delivered_at=NULL WHERE plugin='org.example.notes' RETURNING id")
+    assert late and post("catalog/permissions", {"release": "org.example.notes"}, "permission-catalog", ORG)[1]["reported"] is False
+    sql("UPDATE registry_permission_event SET delivered_at=clock_timestamp() WHERE plugin='org.example.notes'")
+    Authorization.stopped = None
     assert post("catalog/permissions", {"release": "org.example.absent"}, "permission-catalog", ORG)[0] == 404
     assert post("catalog/permissions", {"release": "org.example.notes"}, "catalog-admin", ORG)[0] == 403
     generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
@@ -1344,8 +1351,8 @@ try:
     read, share = "org.example.legacy.read", "org.example.legacy.share"
     assert reported("org.example.legacy") == [("released", 1, [share], [read]), ("rolledBack", 1, [], [read, share])]
     # An upgrade that withdraws nothing says what the new release defines.
-    assert any(event["kind"] == "released" and event["withdrawn"] == [] and event["defined"] == ["org.example.notes.read"]
-               for event in Authorization.events if event["pluginId"] == "org.example.notes"), Authorization.events
+    assert any(event["kind"] == "released" and event["withdrawn"] == [] and event["defined"] == [f"{vault_id}.read"]
+               for event in Authorization.events if event["pluginId"] == vault_id), Authorization.events
     # Upgrade or rollback is told by the precedence of the versions, not by their text.
     ascending = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",
                  "1.0.0-dev.9", "1.0.0-dev.10", "1.0.0-rc.1", "1.0.0-rc-1", "1.0.0", "1.8.0", "1.9.0", "1.10.0", "2.0.0-1", "2.0.0"]

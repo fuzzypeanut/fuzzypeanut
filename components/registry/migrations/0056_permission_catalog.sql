@@ -29,7 +29,8 @@ $$;
 -- What the signed package of the release that the organization confirmed last says about its permissions: which it
 -- defines, and which take the place of earlier ones on which route. The Gateway passes this on to Authorization, so a
 -- browser cannot name a replacement itself, and refuses an answer about another candidate than this one. A package from a
--- source counts from its confirmation on, before it is loaded.
+-- source counts from its confirmation on, before it is loaded. reported: Authorization confirmed every event, so none can
+-- arrive after the answer and undo it.
 CREATE FUNCTION registry_permission_release(org text, plugin_id text, signing_issuer text, signing_key text, signing_pem text,
     deadline timestamptz) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -37,7 +38,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
         AND k.key_id=signing_key AND k.public_key=signing_pem AND k.allow_catalog_admin AND NOT k.withdrawn)
         AND NOT pg_is_in_recovery() AND clock_timestamp()<deadline
     THEN coalesce((
-        SELECT jsonb_build_object('candidate',candidate,'defined',coalesce((
+        SELECT jsonb_build_object('candidate',candidate,'reported',NOT EXISTS (
+                SELECT FROM registry_permission_event e WHERE e.organization=org AND e.plugin=plugin_id AND e.delivered_at IS NULL),
+            'defined',coalesce((
                 SELECT jsonb_agg(definition->'id') FROM jsonb_array_elements(manifest#>'{permissions,definitions}') definition),'[]'),
             'replacements',coalesce((
                 SELECT jsonb_agg(jsonb_build_object('from',earlier,'action',definition->'id','routeId',route->'id'))

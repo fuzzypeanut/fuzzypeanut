@@ -1510,7 +1510,8 @@ impl ReleasePermissions {
     /// is confirmed now, the answer is refused.
     fn complete(self, release: &serde_json::Value) -> Result<serde_json::Value> {
         let (Self::DecideSetAside {candidate, ..} | Self::ReplaceActions {candidate, ..}) = &self;
-        if release["candidate"] != json!(candidate) { return Err(StatusCode::CONFLICT); }
+        // An event that Authorization has yet to learn could undo the answer.
+        if release["candidate"] != json!(candidate) || release["reported"] != json!(true) { return Err(StatusCode::CONFLICT); }
         Ok(match self {
             Self::DecideSetAside {plugin, restore, ..} =>
                 json!({"kind":"decideSetAside","plugin":plugin,"actions":release["defined"],"restore":restore}),
@@ -2147,7 +2148,7 @@ mod release_permission_tests {
     fn an_answer_counts_only_for_the_release_that_was_reviewed() {
         let answer = |body, release: &serde_json::Value| serde_json::from_value::<ReleasePermissions>(body).unwrap().complete(release);
         let replacements = json!([{"from":"org.example.notes.use","action":"org.example.notes.read","routeId":"notes"}]);
-        let reviewed = json!({"candidate":"sha256:1","defined":["org.example.notes.read"],"replacements":replacements});
+        let reviewed = json!({"candidate":"sha256:1","reported":true,"defined":["org.example.notes.read"],"replacements":replacements});
         let decide = json!({"kind":"decideSetAside","plugin":"org.example.notes","candidate":"sha256:1","restore":true});
         let replace = json!({"kind":"replaceActions","plugin":"org.example.notes","candidate":"sha256:1"});
         assert_eq!(answer(decide.clone(), &reviewed), Ok(json!({"kind":"decideSetAside","plugin":"org.example.notes",
@@ -2158,11 +2159,13 @@ mod release_permission_tests {
         other["candidate"] = json!("sha256:2");
         let mut unnamed = reviewed.clone();
         unnamed.as_object_mut().unwrap().remove("candidate");
-        for release in [other, unnamed] {
+        let mut waiting = reviewed.clone();
+        waiting["reported"] = json!(false);
+        for release in [other, unnamed, waiting] {
             assert_eq!(answer(decide.clone(), &release), Err(StatusCode::CONFLICT));
             assert_eq!(answer(replace.clone(), &release), Err(StatusCode::CONFLICT));
         }
-        let plain = json!({"candidate":"sha256:1","defined":["org.example.notes.read"],"replacements":[]});
+        let plain = json!({"candidate":"sha256:1","reported":true,"defined":["org.example.notes.read"],"replacements":[]});
         assert_eq!(answer(replace, &plain), Err(StatusCode::CONFLICT));
     }
 }

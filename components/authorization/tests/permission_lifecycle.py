@@ -372,7 +372,33 @@ def main():
                             assert report("released", [SHARE], [USE, READ])[0] == 200
                         assert report("rolledBack", [READ], [USE, SHARE])[0] == 200
                         assert held() == before - {(lost, SHARE)}, (command, order, held())
+                def store(policy_):
+                    stored("UPDATE organization_policy SET snapshot=%s::jsonb,revision=revision+1 WHERE organization_id=%s RETURNING 1",
+                           json.dumps(policy_), ORG)
+                # The operator refuses one member the new route.
+                reset()
+                assert change(renamed)[0] == 200 and report("released", [SHARE], [USE, READ])[0] == 200
+                current = snapshot()
+                current["entitlements"].append({"actorId": ben, "action": READ, "effect": "deny", "resource": route(PLUGIN, "read")})
+                store(current)
+                assert report("rolledBack", [READ], [USE, SHARE])[0] == 200
+                assert held() == before - {("ben", SHARE)}, held()
                 print("PASS an allow rule or grant that was removed, and a refusal that was added, also hold after a rollback")
+
+                # Without room for one more refusal nothing changes, and the service still accepts the policy.
+                reset()
+                current = snapshot()
+                current["organization"]["deny"] = [SHARE, *(f"{PLUGIN}.n{number}" for number in range(1023))]
+                store(current)
+                present = held()
+                assert present == before - shares
+                assert change(renamed)[0] == 409 and snapshot() == current and held() == present
+                current["organization"]["deny"][0] = READ
+                store(current)
+                stored("INSERT INTO permission_replacement VALUES(%s,%s,%s,%s) RETURNING 1", ORG, PLUGIN, SHARE, READ)
+                assert report("rolledBack", [READ], [USE, SHARE])[0] == 200
+                assert snapshot()["organization"]["deny"] == current["organization"]["deny"] and held() == before
+                print("PASS a refusal beyond the limit of the organization never makes its policy invalid")
 
                 # A withdrawal holds against a rollback, also one of a permission that replaced another.
                 reset()
