@@ -13,8 +13,8 @@ NOTICE_FILES = ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt", "components.cdx.
 
 
 def components(purls):
-    """Cargo crates and npm packages, the third-party components the BuildKit scanner cannot see on its own."""
-    return {unquote(p) for p in purls if p.startswith(("pkg:cargo/", "pkg:npm/"))}
+    """Cargo crates, Go modules and npm packages, the third-party components the BuildKit scanner cannot see on its own."""
+    return {unquote(p) for p in purls if p.startswith(("pkg:cargo/", "pkg:golang/", "pkg:npm/"))}
 
 
 def check_report(prefix, config_digest):

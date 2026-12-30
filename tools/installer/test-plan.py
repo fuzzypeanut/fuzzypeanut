@@ -17,9 +17,8 @@ class SuitePlan(unittest.TestCase):
     def setUp(self):
         digest = "sha256:" + "a" * 64
         refs = {name: f"ghcr.io/fuzzypeanut/{name}@{digest}" for name in CORE | DEPENDENCIES.keys()}
-        self.assertEqual(INFRASTRUCTURE, {"postgres", "object-storage"})
-        refs.update(postgres=f"docker.io/library/postgres@{digest}",
-                    **{"object-storage": f"docker.io/versity/versitygw@{digest}"})
+        self.assertEqual(INFRASTRUCTURE, {"postgres"})
+        refs.update(postgres=f"docker.io/library/postgres@{digest}")
         platform = {"images": refs,
                     "packages": {app: {"version": "1.0.0-dev.1", "digest": digest} for app in DEPENDENCIES}}
         self.suite = {"schemaVersion": 1, "version": "0.1.0-dev.1",
@@ -181,10 +180,7 @@ class SuitePlan(unittest.TestCase):
             self.assertEqual(services["app"], services["admin"])
             self.assertEqual(services["controller"], services["activator"])
             self.assertEqual(services["fp-auth"], services["admin-auth"])
-            self.assertNotIn("storage", services)
-            storage = subprocess.run(command + ["--format", "storage-images"], check=True, capture_output=True)
-            self.assertEqual(json.loads(storage.stdout)["services"],
-                             {"storage": {"image": self.suite["platforms"]["amd64"]["images"]["object-storage"]}})
+            self.assertEqual(services["storage"], {"image": self.suite["platforms"]["amd64"]["images"]["object-storage"]})
             command += ["--prepare", root]
             first = subprocess.run(command, check=True, capture_output=True)
             self.assertEqual(json.loads(first.stdout)["state"], "prepared")

@@ -282,7 +282,7 @@ SQL
 has_files() { [[ " ${removed[*]} " == *' files '* ]]; }
 if has_files; then
     docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${FP_PROJECT}_storage" | xargs docker inspect --format '{{.Config.Image}}' |
-        sort -u | grep -v versitygw | head -1 >"$work/image-files"
+        sort -u | grep -v object-storage | head -1 >"$work/image-files"
     kept_objects=$(objects_of household)
     [[ "$(objects_of "$second")" != 0 && "$kept_objects" != 0 ]] || fail 'an organization has no content in storage'
 fi

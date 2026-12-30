@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Negative checks of the notice policy (PRD 0040 A-1, PRD 0061 N-5): license expressions as the bundled npm packages
-# declare them, and a seeded crate under GPL-3.0-only, which notices.sh must refuse.
+# declare them, a Go module without a reviewed license file, and a seeded crate under GPL-3.0-only, which notices.sh must
+# refuse.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-docker run --rm --network none -v "$PWD/tools/distribution/notices:/tools:ro" "$python" python -I -c '
+docker run --rm --network none -v "$PWD/tools/distribution/notices:/tools:ro" -v "$PWD/LICENSE:/LICENSE:ro" "$python" python -I -c '
 import sys
 sys.path.insert(0, "/tools")
 from assemble import satisfies
@@ -33,7 +34,30 @@ with tempfile.TemporaryDirectory() as directory:
         assert not errors and f"{license}\n\nAttribution of a" in texts[0], texts
         assert (refused or "ships no license file") in texts[0] or text, texts
         assert not (refused and "ships no license file" in texts[0]), texts
-print("a package'"'"'s NOTICE accompanies its license and never replaces it: ok")'
+print("a package'"'"'s NOTICE accompanies its license and never replaces it: ok")
+from assemble import golang
+with tempfile.TemporaryDirectory() as directory:
+    inputs = Path(directory)
+    (inputs / "go-version.txt").write_text("go1.0.0\n")
+    (inputs / "go-LICENSE").write_bytes(Path("/LICENSE").read_bytes())
+    (inputs / "go-PATENTS").write_text("Patent grant")
+    module = inputs / "module"
+    (module / "inner").mkdir(parents=True)
+    line = f"example.org/a/b/c\tv1.0.0\t{module}\t{module}/inner\t\n"
+    (inputs / "go-packages.tsv").write_text(line)
+    def result():
+        errors = []
+        return golang(inputs, {"accepted": accepted}, errors), errors
+    _, errors = result()
+    assert errors == ["Go module example.org/a/b/c v1.0.0 has no license file"], errors
+    (module / "LICENSE").write_bytes(Path("/LICENSE").read_bytes())
+    (components, texts, mpl, _), errors = result()
+    assert not errors and not mpl, errors
+    assert components[0]["purl"] == "pkg:golang/example.org/a/b@v1.0.0#c", components
+    (module / "inner/LICENSE").write_text("Terms nobody has reviewed")
+    _, errors = result()
+    assert errors == ["Go module example.org/a/b/c v1.0.0: inner/LICENSE is not a reviewed license file (go.toml)"], errors
+print("a Go module without a reviewed license file: refused")'
 docker run --rm --network none -v "$PWD/tools/distribution/notices:/tools:ro" \
     node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 node --test /tools/notices.test.mjs
 # The Shell's build puts its notices in its script with the same code (components/shell/Dockerfile sees only the Shell).
