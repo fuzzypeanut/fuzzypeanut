@@ -511,7 +511,7 @@ const adapters = {
       const {content} = await api('GET', 'spreadsheets', '/workbooks?id=' + id)
       const cells = new Map(content.sheets[0].cells.map(([row, column, cell]) => [`${row}:${column}`, cell]))
       const missing = []
-      counts.slice(0, 5).forEach((count, index) => {
+      counts.slice(0, this.editors).forEach((count, index) => {
         if (cells.get(`1:${index}`)?.v !== (count % 100) * 100 ** index) missing.push(`counter of editor ${index}: ${JSON.stringify(cells.get('1:' + index))}, expected edit ${count}`)
         for (let k = Math.max(1, count - 19); k <= count; k++) {
           if (cells.get(`${2 + k % 20}:${index}`)?.f !== `J${k + 1}*${k}`) missing.push(`formula ${k} of editor ${index}`)
