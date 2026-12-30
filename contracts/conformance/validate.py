@@ -90,6 +90,12 @@ def check_services(manifest, application):
         names = [operation["operationId"] for item in document["paths"].values() for operation in item.values()]
         if len(set(names)) != len(names):
             raise ValueError(f"{path}: duplicate operation ID")
+    for interface in listed:
+        for release in interface["versions"]:
+            marks = {operation.get("x-fp-service-call") for item in read(f'services/{release["contract"]}')["paths"].values()
+                     for operation in item.values()} - {None}
+            if not marks or not marks <= {"member", "call", "return"} or ("return" in marks) != release["returnOperations"]:
+                raise ValueError(f'{interface["id"]}: marks of the operations')
     release = listed[0]["versions"][0]
     contract = {"path": "/mail-receiver.openapi.json", "digest": release["digest"]}
     use = {"id": listed[0]["id"], "range": ">=1.0.0 <2.0.0", "contract": contract, "optional": True, "providers": "many"}

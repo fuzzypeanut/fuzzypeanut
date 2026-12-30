@@ -491,15 +491,20 @@ paths:
                       candidate:
                         type: string
                         pattern: '^sha256:[a-f0-9]{64}$'
+                      installation:
+                        type: integer
+                        minimum: 1
                       returnPath:
                         type: string
+                      returnOperations:
+                        $ref: '#/components/schemas/ServiceOperations'
                   providers:
                     type: array
                     maxItems: 100
                     items:
                       type: object
                       additionalProperties: false
-                      required: [pluginId, name, candidate, version, path, selected]
+                      required: [pluginId, name, installation, candidate, version, path, operations, selected]
                       properties:
                         pluginId:
                           $ref: '#/components/schemas/Identifier'
@@ -512,6 +517,11 @@ paths:
                           type: string
                         path:
                           type: string
+                        installation:
+                          type: integer
+                          minimum: 1
+                        operations:
+                          $ref: '#/components/schemas/ServiceOperations'
                         selected:
                           type: boolean
         '400':
@@ -527,6 +537,22 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    ServiceOperations:
+      type: array
+      maxItems: 64
+      items:
+        type: object
+        additionalProperties: false
+        required: [method, path, kind]
+        properties:
+          method:
+            enum: [GET, POST, PUT, PATCH, DELETE]
+          path:
+            type: string
+            pattern: '^/'
+            maxLength: 2048
+          kind:
+            enum: [member, call, return]
     ExecutionFence:
       type: object
       additionalProperties: false

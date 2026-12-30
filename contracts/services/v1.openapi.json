@@ -3,7 +3,7 @@
   "info": {
     "title": "FuzzyPeanut calls between applications",
     "version": "1.0.0",
-    "description": "Normative together with contracts/services/v1.md. Paths below /internal/v1/services/ exist only on the private listener of the Gateway, the verification only in Authorization, and the others on the public listener of the Gateway of the applications."
+    "description": "Normative together with contracts/services/v1.md. Paths below /internal/v1/services/ exist only on the private listener of the Gateway, the verification only in Authorization, /api/v1/admin/connections only on the administrative Gateway, and the others on the public listener of the Gateway of the applications."
   },
   "paths": {
     "/internal/v1/services/providers": {
@@ -47,7 +47,7 @@
             }
           },
           "401": {
-            "description": "refused: proof invalid or used before",
+            "description": "retry: proof invalid or used before",
             "content": {
               "application/json": {
                 "schema": {
@@ -120,7 +120,7 @@
             }
           },
           "401": {
-            "description": "refused: proof invalid or used before",
+            "description": "retry: proof invalid or used before",
             "content": {
               "application/json": {
                 "schema": {
@@ -296,8 +296,8 @@
         }
       },
       "post": {
-        "operationId": "createServiceGrant",
-        "description": "Requires platform.connections.manage. The provider must return the destination as available with this member's own access.",
+        "operationId": "requestServiceGrant",
+        "description": "Requires platform.connections.manage. Creates a request that allows nothing until it is confirmed in the Administrative Shell, and ends after 7 days. The provider must return the destination as available with this member's own access.",
         "security": [
           {
             "session": []
@@ -315,7 +315,7 @@
         },
         "responses": {
           "200": {
-            "description": "The grant. A repeat with the same requestId returns the same one.",
+            "description": "The request, state requested. A repeat with the same requestId returns the same one.",
             "content": {
               "application/json": {
                 "schema": {
@@ -407,6 +407,163 @@
           }
         }
       }
+    },
+    "/api/v1/admin/connections": {
+      "get": {
+        "operationId": "listConnections",
+        "description": "Requires platform.connections.manage.",
+        "security": [
+          {
+            "administrativeSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requests and grants of the organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connections"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission missing"
+          },
+          "503": {
+            "description": "A current decision is not available"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/connections/{grantId}": {
+      "delete": {
+        "operationId": "withdrawConnection",
+        "description": "Requires platform.connections.manage. Final.",
+        "security": [
+          {
+            "administrativeSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "grantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The withdrawn grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceGrant"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission missing"
+          },
+          "404": {
+            "description": "No such grant in this organization"
+          },
+          "409": {
+            "description": "REVISION_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conflict"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A current decision is not available"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/connections/{grantId}/confirm": {
+      "post": {
+        "operationId": "confirmConnection",
+        "description": "Requires platform.connections.manage. The destination is read again with this administrator's own access. A repeat after success returns the active grant.",
+        "security": [
+          {
+            "administrativeSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "grantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The active grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Permission missing, or no access to the destination"
+          },
+          "404": {
+            "description": "No such request in this organization, or it has ended"
+          },
+          "409": {
+            "description": "REVISION_CONFLICT, GRANT_LIMIT, or a reason of paused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conflict"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A current decision is not available"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -420,6 +577,12 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "__Host-fp_session"
+      },
+      "administrativeSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-fp_admin_session",
+        "description": "Session of the administrative Gateway"
       }
     },
     "schemas": {
@@ -560,6 +723,7 @@
           },
           "state": {
             "enum": [
+              "requested",
               "valid",
               "paused",
               "withdrawn",
@@ -568,6 +732,7 @@
           },
           "reason": {
             "enum": [
+              "NOT_CONFIRMED",
               "CONSUMER_INACTIVE",
               "PROVIDER_INACTIVE",
               "INTERFACE_UNAVAILABLE",
@@ -894,6 +1059,7 @@
           },
           "state": {
             "enum": [
+              "requested",
               "valid",
               "paused",
               "withdrawn"
@@ -922,6 +1088,19 @@
           "lastFailureCode": {
             "type": "string",
             "pattern": "^[A-Z][A-Z_]{0,63}$"
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "confirmedBy": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Only for a request"
           }
         }
       },
@@ -934,9 +1113,68 @@
         "properties": {
           "grants": {
             "type": "array",
-            "maxItems": 500,
+            "maxItems": 550,
             "items": {
               "$ref": "#/components/schemas/ServiceGrant"
+            }
+          }
+        }
+      },
+      "ConnectionConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "Connection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grant",
+          "consumerName",
+          "providerName"
+        ],
+        "properties": {
+          "grant": {
+            "$ref": "#/components/schemas/ServiceGrant"
+          },
+          "consumerName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "providerName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "destinationLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Absent without this administrator's own access"
+          }
+        }
+      },
+      "Connections": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "connections"
+        ],
+        "properties": {
+          "connections": {
+            "type": "array",
+            "maxItems": 550,
+            "items": {
+              "$ref": "#/components/schemas/Connection"
             }
           }
         }

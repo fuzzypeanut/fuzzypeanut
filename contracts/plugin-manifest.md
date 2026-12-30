@@ -61,7 +61,7 @@ Names that begin with `fp.` belong to the platform. A package defines names only
 | --- | --- |
 | `INVALID_MANIFEST` | `many` without `"optional": true`, or `returnRoute` without `providers` |
 | `INTERFACE_UNKNOWN` | `interface`, or an `id` below `fp.` that has `providers`, is not an interface of this platform, or `many` names something that is no interface |
-| `CONTRACT_MISMATCH` | The version is not published, the contract is not the published file, or `returnRoute` is set for something without return operations |
+| `CONTRACT_MISMATCH` | `providerDeclarations[].implements` names something below `fp.`, which only `interface` can offer. Or the version is not published, the contract is not the published file, or `returnRoute` is set for something without return operations |
 | `DUPLICATE_ID` | Two capabilities of the package offer the same interface with the same major version |
 | `REFERENCE_UNKNOWN` | `returnRoute` names no route of the package |
 

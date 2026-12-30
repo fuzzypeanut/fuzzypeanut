@@ -112,7 +112,7 @@
             }
           },
           "404": {
-            "description": "DESTINATION_GONE: it does not exist any more",
+            "description": "DESTINATION_GONE: it does not exist now. It can come back when it is restored. Its ID is never used for another destination.",
             "content": {
               "application/json": {
                 "schema": {
@@ -121,13 +121,14 @@
               }
             }
           }
-        }
+        },
+        "x-fp-service-call": "call"
       }
     },
     "/deliveries": {
       "post": {
         "operationId": "deliver",
-        "description": "By grant, direction call. The receiver answers 200 only after one transaction has stored the deliveryId with its digest and the business record or a durable job for it. The same deliveryId always has one effect, also for requests at the same time and after a crash. The key is organization, calling application and deliveryId. The digest covers every field except hops and those that the receiver does not know. A repeat after retry, unavailable or unknown is allowed without a limit of time and uses the same deliveryId. The receiver keeps the record of a deliveryId as long as the business record that it created, and at least 30 days. With test true it stores a record that is clearly marked as a test.",
+        "description": "By grant, direction call. The receiver answers 200 only after one transaction has stored the deliveryId with its contentDigest and the business record or a durable job for it. The same deliveryId always has one effect, also for requests at the same time and after a crash. The key is organization, calling application and deliveryId. A repeat is the same delivery when contentDigest, messageId, routeId and test are the same. Every other field may differ, because either side may have been updated in between: the receiver keeps what it stored first. It does not calculate the digest itself. A repeat after retry, unavailable or unknown is allowed without a limit of time and uses the same deliveryId. The receiver keeps the record of a deliveryId as long as the business record that it created, and at least 30 days. With test true it stores a record that is clearly marked as a test.",
         "security": [
           {
             "serviceCall": []
@@ -155,7 +156,7 @@
             }
           },
           "404": {
-            "description": "DESTINATION_GONE",
+            "description": "DESTINATION_GONE. Nothing was stored. The mail application holds the message for the administrator.",
             "content": {
               "application/json": {
                 "schema": {
@@ -165,7 +166,7 @@
             }
           },
           "409": {
-            "description": "DELIVERY_CONFLICT: this deliveryId was stored with other content",
+            "description": "DELIVERY_CONFLICT: this deliveryId was stored with another contentDigest, messageId, routeId or test",
             "content": {
               "application/json": {
                 "schema": {
@@ -194,7 +195,8 @@
               }
             }
           }
-        }
+        },
+        "x-fp-service-call": "call"
       }
     },
     "/deliveries/{deliveryId}/parts/{partId}": {
@@ -290,7 +292,8 @@
               }
             }
           }
-        }
+        },
+        "x-fp-service-call": "return"
       }
     }
   },
@@ -457,7 +460,7 @@
           "value": {
             "type": "string",
             "maxLength": 1048576,
-            "description": "Absent when the part is only available by reading it"
+            "description": "At most 1 MiB of UTF-8. Absent when the part is only available by reading it. The sender may cut it shorter at any size, at a character boundary, so that the whole request stays within 4 MiB."
           },
           "truncated": {
             "type": "boolean",
@@ -466,7 +469,7 @@
           "bytes": {
             "type": "integer",
             "minimum": 0,
-            "description": "UTF-8 length of the whole part"
+            "description": "UTF-8 length of the whole part, also when value is cut"
           }
         }
       },
@@ -481,8 +484,21 @@
         ],
         "properties": {
           "attachmentId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            "allOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+              },
+              {
+                "not": {
+                  "enum": [
+                    "text",
+                    "html"
+                  ]
+                }
+              }
+            ],
+            "description": "text and html are reserved for the parts of that name"
           },
           "filename": {
             "type": "string",
@@ -512,6 +528,7 @@
         "type": "object",
         "required": [
           "deliveryId",
+          "contentDigest",
           "messageId",
           "routeId",
           "routeRevision",
@@ -528,6 +545,11 @@
           "deliveryId": {
             "type": "string",
             "format": "uuid"
+          },
+          "contentDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Calculated once when the mail application creates the delivery, and stored with it. It covers the original message and the choices of the route for this delivery."
           },
           "messageId": {
             "type": "string",
@@ -639,7 +661,8 @@
                   "maxLength": 998
                 }
               }
-            }
+            },
+            "description": "A cleaned extract for display and search, not the original header. Addresses that are invalid or too long are left out, names and the subject are cut, and lists end at their limit. Every field can be missing, also from. That is no reason to refuse a delivery."
           },
           "security": {
             "type": "object",

@@ -200,7 +200,9 @@ What they settle beyond the design:
 - **The provider verifies a one-time token** at Authorization, as it does with a member's delegation. The platform signs no new kind of proof.
 - **One grant names its directions.** The administrator approves once, and the way back is stated explicitly. A separate grant is needed to use another capability, such as sending.
 - **A withdrawal is final.** Work that waits for a grant to return waits for an application to be enabled, restored or updated, not for a new grant.
-- **Grants are created in the application**, with a platform permission of their own (`platform.connections.manage`). The Administrative Shell lists and withdraws them.
+- **A grant is requested in the application and confirmed in the Administrative Shell**, both with a platform permission of its own (`platform.connections.manage`). The application's page shares the administrator's session with every module on it, so it cannot prove their decision. This is a second step that the design did not have.
+- **Only operations that the contract marks can be called.** The declared interface limits what a consumer reaches.
+- **A grant belongs to one installation of each side**, counted by the Registry. An application that is installed again gets its connections back only by the administrator's choice, also when the event arrives late.
 - Sending through Mail is Mail's own capability with its own contract. Its destination is the approved sender.
 
 ## Order
