@@ -731,7 +731,7 @@
             "type": "string",
             "maxLength": 200,
             "pattern": "^[A-Za-z0-9._:-]+$",
-            "description": "The messageId of the earliest delivery of the same conversation on the same route, if the mail application can tell. Only a hint, because it is derived from the message, and it gives no right to anything. A receiver that does not know the value makes a new record."
+            "description": "Which conversation the message belongs to, if the mail application can tell: the messageId of the earliest delivery of the conversation on the same route or, if the conversation began with a message that the receiving application sent from the same address, the conversation identifier that the sending capability returned for it. Only a hint, because it is derived from the message, and it gives no right to anything. A receiver that does not know the value makes a new record."
           }
         }
       },

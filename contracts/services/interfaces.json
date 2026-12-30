@@ -6,7 +6,7 @@
         {
           "version": "1.0.0",
           "contract": "fp.mail.receiver-1.0.0.openapi.json",
-          "digest": "sha256:de80333c5f2657b5ca52b1944eb8818b9dd1cb34d9fd9bc5165ee91e2d2b5389",
+          "digest": "sha256:6897500a4232826a72a31de02be13d9682615ed5a6a82a556b486e28083af351",
           "returnOperations": true
         }
       ]
