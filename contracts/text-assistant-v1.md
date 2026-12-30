@@ -19,7 +19,7 @@ textAssistant?: {
 - `use` only names the button in the dialog: Replace or Insert.
 - The result is untrusted text. The host puts it in as plain text, never as markup, as an ordinary change of this member that can be undone. It checks the member's right to change the place as for every change.
 - The host remembers the place itself. If the place was changed in the meantime, it changes nothing and offers the text for copying.
-- The host must not call the operations of `fp.ai.text-generation` through `services.request`, and the Shell refuses that with `OPERATION_UNKNOWN`. Only `/destinations` is allowed there, for a page that requests a grant.
+- The operations for the window are marked `x-fp-browser: provider`, so `services.request` refuses them to the host with `OPERATION_UNKNOWN`. Only `/destinations` is open there, for a page that requests a grant.
 - The Administrative Shell never offers `textAssistant`.
 
 ## For the provider
@@ -43,6 +43,7 @@ textRequest?: {
 - **Opening the window sends the text nowhere.** The window first shows the exact text that will go, the connection's name, its host and model, whether it is inside or outside, and whether it belongs to the organization or to the member. The button that sends names the destination. An outside connection needs a confirmation once for each revision.
 - The window sends only after a click or key press of the member on that button. It never starts by itself, repeats by itself or takes another connection by itself.
 - The answer appears as plain text. Nothing in it is a link, is loaded or is run. **Stop** ends the request at once. An answer without its last event, or one that was cut, stopped or failed, is marked as incomplete.
+- **Replace and Insert are offered only for an answer that ended with `complete`.** Any other answer can only be copied, so that half an answer never takes the place of the member's text.
 - `finish` is called only by the member's click on Replace or Insert.
 - The text and the answer stand in no address, history entry, storage of the browser or log.
 
@@ -52,12 +53,12 @@ textRequest?: {
 2. Loading, the title with the provider's name, the close button, Escape, the page behind and the return of the focus work as in the content picker.
 3. It takes the plugin ID and the name of the application that opened the dialog from its own data, never from the host. It shows the name in the dialog, outside the provider's area.
 4. It hands over the text once, in memory. It writes neither the text nor the result into a log, an address or a storage.
-5. It accepts `finish` only after a trusted click or key press inside the dialog since the dialog opened. The result is an object with exactly one field `text`, which follows the rules below. Anything else counts as a failure of the provider: the dialog says so, and the host gets null when it is closed.
+5. It accepts `finish` only after a trusted click or key press inside the dialog, and only while the browser still counts the member as acting (`navigator.userActivation.isActive`). So a result needs a click of its own, also with a faulty provider. The Shell cannot tell which button it was, so for a few seconds after Send only the provider's module prevents a result. The result is an object with exactly one field `text`, which follows the rules below. Anything else counts as a failure of the provider: the dialog says so, and the host gets null when it is closed.
 6. It ends the provider's signal and unmounts it after the result, after closing, when the host is unmounted, at sign-out and when the member changes the organization. Only the first result counts. Ending the signal ends a running request.
 
 ### Both texts
 
-1 to 65,536 bytes in UTF-8, no control characters (U+0000 to U+001F and U+007F to U+009F) except line feed and tab, and no lone surrogates. The host turns other line ends into line feeds first. Characters that change the direction of text are allowed, because ordinary text uses them. The window shows each text in an area of its own, so that they do not change what stands around it, and makes them visible in the text to be sent.
+1 to 65,536 bytes in UTF-8, no control characters (U+0000 to U+001F and U+007F to U+009F) except line feed and tab, and no lone surrogates. The host turns other line ends into line feeds first. Characters that change the direction of text are allowed, because ordinary text uses them. The window shows each text in an area of its own, so that they do not change what stands around it, and makes them visible in both, as well as other invisible characters such as zero-width and tag characters.
 
 ## What this does not protect
 

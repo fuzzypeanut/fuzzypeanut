@@ -57,9 +57,16 @@ fn operations(bytes: &[u8]) -> Vec<Value> {
     for (path, item) in document["paths"].as_object().into_iter().flatten() {
         for (name, method) in [("get","GET"),("post","POST"),("put","PUT"),("patch","PATCH"),("delete","DELETE")] {
             let Some(operation) = item.get(name) else { continue };
-            let kind = operation.get("x-fp-service-call").map_or("browser", |mark| mark.as_str().unwrap_or(""));
+            let own = match (operation.get("x-fp-browser"), operation.get("x-fp-service-call")) {
+                (None, _) => false,
+                (Some(mark), None) if mark == "provider" => true,
+                _ => return vec![],
+            };
+            let kind = if own { "provider" } else { operation.get("x-fp-service-call").map_or("browser", |mark| mark.as_str().unwrap_or("")) };
             if all.iter().any(|(m, p, k)| *m == method && *k != kind && overlap(p, path)) { return vec![]; }
             all.push((method, path, kind));
+            // Only the provider's own page calls it. It still counts for the overlap above.
+            if own { continue; }
             let Some(mark) = operation.get("x-fp-service-call") else {
                 if template(path) { browser.push(json!({"method": method, "path": path, "kind": "browser"})); }
                 continue;
@@ -223,13 +230,23 @@ mod tests {
         assert!(operations(b"openapi: 3.1.0").is_empty());
         let content = operations(include_bytes!("../../../contracts/services/fp.content.provider-1.0.0.openapi.json"));
         assert_eq!(content, [json!({"method":"POST","path":"/read","kind":"browser"})]);
-        // Generating text for a member is for the browser only. An application without a member gets jobs.
+        // Generating text for a member is for the provider's own page only. An application without a member gets jobs.
         let mut text: Vec<_> = operations(include_bytes!("../../../contracts/services/fp.ai.text-generation-1.0.0.openapi.json"))
             .iter().map(|item| format!("{} {} {}", item["kind"].as_str().unwrap(), item["method"].as_str().unwrap(), item["path"].as_str().unwrap())).collect();
         text.sort_unstable();
-        assert_eq!(text, ["browser GET /connections", "browser GET /destinations", "browser GET /destinations/{destinationId}",
-            "browser POST /generations", "browser POST /generations/{requestId}/stop", "browser PUT /connections/{connectionId}/confirmation",
+        assert_eq!(text, ["browser GET /destinations", "browser GET /destinations/{destinationId}",
             "call DELETE /jobs/{jobId}", "call GET /destination", "call GET /jobs/{jobId}", "call POST /jobs"]);
+        // An operation for the provider's own page is not listed, also not through a parameter of another one.
+        let own = |mark: serde_json::Value, call: Option<&str>, other: &str| {
+            let mut item = json!({"get":{"x-fp-browser":mark}});
+            if let Some(call) = call { item["get"]["x-fp-service-call"] = json!(call); }
+            operations(json!({"paths":{"/own":item,other:{"get":{}}}}).to_string().as_bytes())
+        };
+        assert_eq!(own(json!("provider"), None, "/all"), [json!({"method":"GET","path":"/all","kind":"browser"})]);
+        assert!(own(json!("provider"), None, "/{item}").is_empty());
+        for (mark, call) in [(json!("anyone"), None), (json!(true), None), (json!("provider"), Some("call"))] {
+            assert!(own(mark, call, "/all").is_empty());
+        }
         // A mark that nobody knows takes the operations for browsers with it.
         assert!(operations(json!({"paths":{"/a":{"get":{}},"/b":{"get":{"x-fp-service-call":true}}}}).to_string().as_bytes()).is_empty());
         // The same request must not fit two kinds, whichever comes first and also if one of them is no usable template.

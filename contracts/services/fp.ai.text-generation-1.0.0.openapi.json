@@ -3,7 +3,7 @@
   "info": {
     "title": "fp.ai.text-generation",
     "version": "1.0.0",
-    "description": "Interface of the platform for the application that generates text with a model (PRD 0103). The rules of contracts/services/v1.md apply. An organization uses one provider at a time.\n\nThere are two ways in. For a member, only the provider's own window calls the operations without a mark, and an application opens that window with contracts/text-assistant-v1.md. The window shows the exact text, the model, the destination and whether it is inside or outside before it sends anything. Another application must not call these operations itself, and the Shell refuses it. Without a member, an application calls the marked operations with a grant, whose destination is one connection of the organization.\n\nThis interface knows only connections of the organization. A member's own model is no part of it: the provider's window uses it over another route of the provider, with a permission of its own and with the same bodies, answers and codes.\n\nA connection is inside when the operator listed its server as run by the organization, and outside otherwise. Its ID and its address belong together: another address is another connection. The revision grows when the model, the key or the side changes. After such a change of an outside connection, or from inside to outside, and after a restored backup, an administrator has to confirm the connection in the provider's settings. Until then it is unavailable to members and grants. The members' own confirmations are for one revision and do not survive a restored backup.\n\nThe provider never uses another connection than the one that the request or the grant names. It has no tools and changes nothing in another application. Every answer of a model is untrusted text, without markup.\n\nThe provider stores no text, instruction or answer, except the result of a job. No text, instruction, answer, label, name of a connection, address or key goes into a log, an audit record or an error. Nothing that a model server answered goes into an error.\n\nBoth sides ignore body fields and events that they do not know. Sizes in bytes are of UTF-8. A text has no control characters except line feed and tab, and no lone surrogates."
+    "description": "Interface of the platform for the application that generates text with a model (PRD 0103). The rules of contracts/services/v1.md apply. An organization uses one provider at a time.\n\nThere are two ways in. For a member, only the provider's own window calls the operations without a mark, and an application opens that window with contracts/text-assistant-v1.md. The window shows the exact text, the model, the destination and whether it is inside or outside before it sends anything. These operations carry `x-fp-browser: provider`, so the Registry offers them to no other application's page. Without a member, an application calls the marked operations with a grant, whose destination is one connection of the organization.\n\nThis interface knows only connections of the organization. A member's own model is no part of it: the provider's window uses it over another route of the provider, with a permission of its own and with the same bodies, answers and codes.\n\nA connection is inside when the operator listed its server as run by the organization, and outside otherwise. Its ID and its address belong together: another address is another connection. The revision is a random value, new whenever the model, the key or the side changes. After such a change of an outside connection, or from inside to outside, an administrator has to confirm the connection in the provider's settings. After a restored backup this holds for every connection, inside ones too, and the page lists the grants that work again with it. Until then the connection is unavailable to members and grants. The members' own confirmations are for one revision and do not survive a restored backup.\n\nThe provider never uses another connection than the one that the request or the grant names. It has no tools and changes nothing in another application. Every answer of a model is untrusted text, without markup.\n\nThe provider stores no text, instruction or answer, except the result of a job. No text, instruction, answer, label, name of a connection, address or key goes into a log, an audit record or an error. Nothing that a model server answered goes into an error.\n\nBoth sides ignore body fields and events that they do not know. Sizes in bytes are of UTF-8. A text has no control characters except line feed and tab, and no lone surrogates."
   },
   "paths": {
     "/connections": {
@@ -36,7 +36,8 @@
               }
             }
           }
-        }
+        },
+        "x-fp-browser": "provider"
       }
     },
     "/connections/{connectionId}/confirmation": {
@@ -113,13 +114,14 @@
               }
             }
           }
-        }
+        },
+        "x-fp-browser": "provider"
       }
     },
     "/generations": {
       "post": {
         "operationId": "generate",
-        "description": "For the provider's window. Sends the text to the named connection and answers in pieces. The provider checks everything and counts the request before it contacts the model server. A requestId works once for a member: the provider remembers it for 24 hours, without content, and never sends the same request twice. After a lost connection the member decides whether to start again, with a new requestId.\n\nThe answer is text/event-stream. Each event is one line `data: ` with a JSON object (GenerationEvent) and an empty line. The first is `started`, sent before the model server is contacted. `wait` follows whenever nothing else was sent for 10 seconds. The last is `end`, exactly once. An answer without `end` is incomplete, whatever the reason, and is shown as incomplete.\n\nThe Gateway ends the answer when the member signs out or may no longer use the route, and when the provider is disabled. It does not know the rest. So while an answer runs, the provider itself checks at least every 2 seconds that the connection, its revision and the permitted applications still allow it. If one does not, or cannot be checked, it ends the answer with ACCESS_ENDED.\n\nThe provider closes its connection to the model server within 2 seconds after a stop, after such a check, and after its own connection to the Gateway has closed.",
+        "description": "For the provider's window. Sends the text to the named connection and answers in pieces. The provider checks everything and counts the request before it contacts the model server. A requestId works once for a member: the provider remembers it for 24 hours, without content, and never sends the same request twice. After a lost connection the member decides whether to start again, with a new requestId.\n\nThe answer is text/event-stream. Each event is one line `data: ` with a JSON object (GenerationEvent) and an empty line. The first is `started`, sent before the model server is contacted. `wait` follows whenever nothing else was sent for 10 seconds. The last is `end`, exactly once. An answer without `end` is incomplete, whatever the reason, and is shown as incomplete.\n\nThe Gateway ends the answer when the member signs out or may no longer use the route, and when the provider is disabled. It does not know the rest. So while an answer runs, the provider itself checks at least every 2 seconds that the connection, its revision and the permitted applications still allow it. If one does not, or cannot be checked, it ends the answer with ACCESS_ENDED. It uses the address, model and key of the revision that it checked.\n\nThe provider closes its connection to the model server within 2 seconds after a stop, after such a check, and after its own connection to the Gateway has closed.",
         "security": [
           {
             "delegation": []
@@ -216,7 +218,8 @@
               }
             }
           }
-        }
+        },
+        "x-fp-browser": "provider"
       }
     },
     "/generations/{requestId}/stop": {
@@ -263,7 +266,8 @@
               }
             }
           }
-        }
+        },
+        "x-fp-browser": "provider"
       }
     },
     "/destinations": {
@@ -317,6 +321,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "TRY_AGAIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -354,6 +368,16 @@
           },
           "404": {
             "description": "DESTINATION_GONE: no such destination for this member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "TRY_AGAIN",
             "content": {
               "application/json": {
                 "schema": {
@@ -402,7 +426,7 @@
     "/jobs": {
       "post": {
         "operationId": "startJob",
-        "description": "By grant. Starts work without a member and answers before the model does. The key is the grant and jobId. The same jobId with the same content returns the job as it is and never sends the text twice, also for requests at the same time. A repeat after retry, unavailable or unknown is therefore always safe.\n\nThe provider keeps the text only in memory. After a restart an unfinished job has failed with INTERRUPTED, and the provider does not send it again. The caller may start a new job.\n\nNobody tells a provider that a grant was withdrawn. So the provider asks for the state of the grant directly before it sends the text and before it gives out a result, and at least every 4 seconds while the job runs. It asks at least every minute for the grants of finished jobs that it still holds. If the grant is withdrawn or unknown, it ends the job and deletes its result. If it is paused, or if there is no answer, it ends a running job and keeps finished ones.",
+        "description": "By grant. Starts work without a member and answers before the model does. The key is the grant and jobId. The same jobId with the same content returns the job as it is and never sends the text twice, also for requests at the same time. A repeat after retry, unavailable or unknown is therefore safe for 24 hours after the first start, and the caller does not repeat after that. To compare the content the provider keeps a digest made with a key of its own.\n\nThe provider keeps the text only in memory. After a restart an unfinished job has failed with INTERRUPTED, and the provider does not send it again. The caller may start a new job.\n\nNobody tells a provider that a grant was withdrawn. So the provider checks the connection, its revision and the state of the grant directly before it sends the text, and at least every 2 seconds while the job runs. A question without an answer within 2 seconds counts as no answer. It uses the address, model and key of the revision that it checked. It asks for the state of the grant again before it gives out a result, and compares consumer, interface, major version and destination with every answer. It asks at least every minute for the grants of finished jobs that it still holds. If the grant is withdrawn or unknown, it ends the job and deletes its result. If the connection is no longer the one that was checked, the job ends with ACCESS_ENDED. If the grant is paused, or if there is no answer, it ends a running job and keeps finished ones.",
         "security": [
           {
             "serviceCall": []
@@ -549,7 +573,7 @@
       },
       "delete": {
         "operationId": "deleteJob",
-        "description": "By grant. Stops the job if it runs and deletes its result. The caller does this once it has stored the result. The provider remembers the jobId for 24 hours, without content. Repeating it changes nothing.",
+        "description": "By grant. Stops the job if it runs and deletes its result. The caller does this once it has stored the result. The provider remembers the jobId for 24 hours, without content, also one that it did not know, so that a late startJob does not start it. Repeating it changes nothing.",
         "security": [
           {
             "serviceCall": []
@@ -651,13 +675,13 @@
             "pattern": "^[A-Za-z0-9._:-]{1,128}$"
           },
           "revision": {
-            "type": "integer",
-            "minimum": 1
+            "$ref": "#/components/schemas/Revision"
           },
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 100
+            "maxLength": 100,
+            "description": "From the administrator. Without control characters and without characters that change the direction of text."
           },
           "host": {
             "$ref": "#/components/schemas/Host"
@@ -665,7 +689,8 @@
           "model": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 200
+            "maxLength": 200,
+            "description": "The model as the server names it. Without control characters and without characters that change the direction of text."
           },
           "side": {
             "$ref": "#/components/schemas/Side"
@@ -721,8 +746,7 @@
         ],
         "properties": {
           "revision": {
-            "type": "integer",
-            "minimum": 1
+            "$ref": "#/components/schemas/Revision"
           }
         }
       },
@@ -767,8 +791,7 @@
             "pattern": "^[A-Za-z0-9._:-]{1,128}$"
           },
           "revision": {
-            "type": "integer",
-            "minimum": 1,
+            "$ref": "#/components/schemas/Revision",
             "description": "The revision that the window showed"
           },
           "application": {
@@ -944,7 +967,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "Side, host and name, in this order, such as `Outside, api.example.com: Example AI`, because the page that confirms a grant shows only the label. The side is always complete. If the label is too long, first the name and then the beginning of the host is shortened."
+            "description": "Side, host and name, in this order, such as `Outside, api.example.com: Example AI`, because the page that confirms a grant shows only the label. The side is always complete. If the label is too long, first the name and then the beginning of the host is shortened. Without control characters and without characters that change the direction of text."
           },
           "availability": {
             "enum": [
@@ -1132,6 +1155,11 @@
             }
           }
         ]
+      },
+      "Revision": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{22,64}$",
+        "description": "Random, opaque and never used twice"
       }
     }
   }

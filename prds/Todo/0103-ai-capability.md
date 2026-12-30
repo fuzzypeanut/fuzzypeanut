@@ -88,7 +88,7 @@ Name and address of a listed service are fixed. A changed address is a new entry
 | Member leaves the organization, or the account is disabled | Unusable within 5 seconds, because the member's requests are refused |
 | Account deleted, or membership ended | Keys are deleted. **Missing today:** the platform has no deletion of accounts, and does not tell a plugin that a membership ended. The [0098](../Done/0098-background-access.md) answer does not say why access is absent. It also does not tell a plugin that a member or group lost a permission. This PRD needs such an event ([below](#an-event-when-access-ends)). Until it exists, own models are not released. |
 | AI plugin disabled, or uninstalled with data kept | Keys stay sealed and unusable. After a new installation, own models are off until an administrator turns them on. Purge deletes the keys. |
-| Backup restored, with `restore` or `rollback` of `suite.sh` | Own models are off, and all own keys are deleted. A member enters the key again. Outside company connections, the members' confirmations and the AI grants are unconfirmed until an administrator confirms them again. |
+| Backup restored, with `restore` or `rollback` of `suite.sh` | Own models are off, and all own keys are deleted. A member enters the key again. Every company connection, inside ones too, is unavailable to members and grants until an administrator confirms it again. The page lists the grants that then work again. The members' own confirmations are gone. |
 
 Deleting here does not end the key at the service, and does not remove it from earlier backups. A backup holds the sealed keys and what opens them, so it must be protected like the keys. The page reminds the member to end the key at the service.
 
@@ -102,7 +102,7 @@ Authorization tells a plugin when a member's membership ended, when an account w
 
 ### After a restored backup
 
-The restored data cannot say that they are restored. So the installation has a mark that is not part of a backup. `install` creates it, and `restore` and `rollback` always make a new one. The controller gives it to the plugin with its configuration. The plugin keeps the last mark that it handled in its database. If the two differ, it does what the table says, in one transaction, before it answers anything. Without a mark it does not start.
+The restored data cannot say that they are restored. So the installation has a mark that is not part of a backup. `install` creates it. `restore` and `rollback` make a new one **before** they put any old data back, and never take one from the backup. A failed update that returns to its own backup keeps the mark, because nobody could change anything in between. Whoever puts a database back by other means makes a new mark with a command. The controller gives it to the plugin with its configuration. The plugin keeps the last mark that it handled in its database. If the two differ, or its database has none although it is not new, it does what the table says, in one transaction, before it answers anything. Without a mark it does not start.
 
 **Addresses that a member enters**
 
@@ -133,7 +133,7 @@ The window shows, before it sends anything: the exact text that will go, the des
 Example: suggesting a queue for mail to support@. Such work uses a **company model only**, never a member's.
 
 - An administrator confirms a 0100 grant for one application and one connection. The connection is the grant's destination, so another connection needs another grant. The confirmation says inside or outside, and that content from people outside the organization goes there. It also says that the grant fixes application and connection, not the content: the application decides which text it sends.
-- This work has an operation of its own, which accepts company connections only. The AI plugin offers no own model as a destination, and shows a connection that an administrator has to confirm as unavailable. It asks for the state of the grant again before it sends content and before it returns a result.
+- This work has an operation of its own, which accepts company connections only. The AI plugin offers no own model as a destination, and shows a connection that an administrator has to confirm as unavailable. It checks connection, revision and grant before it sends content and at least every 2 seconds while it works, and the grant again before it returns a result.
 - The answer has a fixed form, for example one of the labels that the application sent. Anything else is an error.
 - It is a **suggestion** beside the message. A person confirms it. Sorting without that confirmation is not in this PRD.
 - Withdrawal ends it within 5 seconds, except for content that has already been sent.
@@ -187,7 +187,7 @@ The slice: one company connection, the shared window, and **Rewrite with AI** in
 1. The member selects text and opens the command. The Shell opens the AI plugin's window with that text.
 2. The member picks "Clearer", "Shorter" or types a wish, sees the destination, and sends.
 3. The text appears in pieces. Stop, try again, or close.
-4. **Replace** gives the text back to Documents. In suggesting mode it becomes a suggestion. If somebody changed the passage in the meantime, Documents replaces nothing and offers to copy the text.
+4. **Replace** gives the text back to Documents. It is offered only for a complete answer. Any other can only be copied. In suggesting mode it becomes a suggestion. If somebody changed the passage in the meantime, Documents replaces nothing and offers to copy the text.
 
 The first version replaces text within paragraphs and says that formatting inside the selection is lost.
 
