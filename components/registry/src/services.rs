@@ -41,14 +41,25 @@ fn template(path: &str) -> bool {
         }))
 }
 
+/// Whether one path can fit both templates.
+fn overlap(one: &str, other: &str) -> bool {
+    let (one, other): (Vec<_>, Vec<_>) = (one.split('/').collect(), other.split('/').collect());
+    one.len() == other.len() && one.iter().zip(&other).all(|(a, b)| a == b || a.contains('{') || b.contains('{'))
+}
+
 /// The operations of a contract file: those marked for calls between applications, and as `browser` those without a
-/// mark. A file that is no such contract, has a mark that nobody knows or has too many marks allows nothing.
+/// mark. A file that is no such contract, has a mark that nobody knows or has too many marks allows nothing. Nor does
+/// one in which the same request fits operations of different kinds, because then the mark of one would open the other.
 fn operations(bytes: &[u8]) -> Vec<Value> {
     let Ok(document) = strict_json::parse(bytes) else { return vec![] };
     let (mut found, mut browser) = (vec![], vec![]);
+    let mut all: Vec<(&str, &str, &str)> = vec![];
     for (path, item) in document["paths"].as_object().into_iter().flatten() {
         for (name, method) in [("get","GET"),("post","POST"),("put","PUT"),("patch","PATCH"),("delete","DELETE")] {
             let Some(operation) = item.get(name) else { continue };
+            let kind = operation.get("x-fp-service-call").map_or("browser", |mark| mark.as_str().unwrap_or(""));
+            if all.iter().any(|(m, p, k)| *m == method && *k != kind && overlap(p, path)) { return vec![]; }
+            all.push((method, path, kind));
             let Some(mark) = operation.get("x-fp-service-call") else {
                 if template(path) { browser.push(json!({"method": method, "path": path, "kind": "browser"})); }
                 continue;
@@ -190,6 +201,19 @@ mod tests {
         assert_eq!(content, [json!({"method":"POST","path":"/read","kind":"browser"})]);
         // A mark that nobody knows takes the operations for browsers with it.
         assert!(operations(json!({"paths":{"/a":{"get":{}},"/b":{"get":{"x-fp-service-call":true}}}}).to_string().as_bytes()).is_empty());
+        // The same request must not fit two kinds, whichever comes first and also if one of them is no usable template.
+        let two = |a: (&str, &str), b: (&str, &str)| {
+            let item = |mark: &str| if mark.is_empty() { json!({"get":{}}) } else { json!({"get":{"x-fp-service-call":mark}}) };
+            operations(json!({"paths":{a.0:item(a.1),b.0:item(b.1)}}).to_string().as_bytes()).len()
+        };
+        for (open, closed) in [("/items/{item}", "/items/export"), ("/a/{x}/c", "/{y}/b/c"), ("/items/{item}", "/items/%65xport"), ("/items/one", "/items/{a}{b}")] {
+            assert_eq!(two((open, "call"), (closed, "")), 0, "{open} {closed}");
+            assert_eq!(two((closed, ""), (open, "call")), 0, "{closed} {open}");
+        }
+        assert_eq!(two(("/items/{item}", "call"), ("/items/export", "member")), 0);
+        assert_eq!(two(("/items/{item}", "call"), ("/items/export", "call")), 2);
+        assert_eq!(two(("/items/{item}", "call"), ("/items", "")), 2);
+        assert_eq!(two(("/items/{item}", "call"), ("/items/{item}/parts", "")), 2);
         let many: Map<_, _> = (0..=MAX_OPERATIONS).map(|n| (format!("/p{n}"), json!({"get":{"x-fp-service-call":"call"}}))).collect();
         assert!(operations(json!({"paths": many}).to_string().as_bytes()).is_empty());
     }
@@ -224,6 +248,9 @@ mod tests {
         assert!(found["consumer"].get("range").is_none() && found["providers"][0].get("contract").is_none());
         let undeclared = answer(&state(json!({"active":true,"installation":1})), 1, read).unwrap();
         assert_eq!(undeclared, json!({"consumer":{"active":true,"installation":1},"providers":[]}));
+        let next = answer(&state(used.clone()), 2, read).unwrap();
+        assert_eq!(next["providers"].as_array().unwrap().len(), 1, "a range that holds two major versions");
+        assert_eq!(next["providers"][0]["pluginId"], "org.example.next");
         let outside = answer(&state(used.clone()), 3, read).unwrap();
         assert_eq!(outside, json!({"consumer":{"active":true,"installation":1},"providers":[]}));
         // A contract file that cannot be read is no answer, and not a provider without operations.
