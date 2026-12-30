@@ -82,23 +82,35 @@ Name and address of a listed service are fixed. A changed address is a new entry
 
 | Event | Effect |
 | --- | --- |
-| The member loses the permission | No new request and no more pieces within 5 seconds. Requests with an own model have a route of their own that needs this permission, so the Gateway ends them. The key is deleted when the event below arrives. |
+| The member loses the permission | No new request and no more pieces within 5 seconds. Requests with an own model have a route of their own that needs this permission, so the Gateway ends them. The key is deleted when the plugin next asks as described [below](#a-hold-on-a-members-access). |
 | Switched off, or a service or address loses approval | The same, but here the AI plugin itself ends the running answers ([AC-06](#answers-stopping-and-limits-ac-06)). The affected keys are deleted, and turning it on again does not bring them back. |
 | An application is taken off the list | The AI plugin ends its requests in the same way. The keys stay. |
 | Member leaves the organization, or the account is disabled | Unusable within 5 seconds, because the member's requests are refused |
-| Account deleted, or membership ended | Keys are deleted. **Missing today:** the platform has no deletion of accounts, and does not tell a plugin that a membership ended. The [0098](../Done/0098-background-access.md) answer does not say why access is absent. It also does not tell a plugin that a member or group lost a permission. This PRD needs such an event ([below](#an-event-when-access-ends)). Until it exists, own models are not released. |
+| The same, a deleted account, or a lost permission | The key is deleted within a minute while the plugin runs, otherwise after its next start, and never used before that. Coming back does not bring it back. **Missing today:** the [0098](../Done/0098-background-access.md) answer tells only who may use the plugin now, so the plugin does not notice somebody who left and came back in between. This PRD needs the addition [below](#a-hold-on-a-members-access). Until it exists, own models are not released. The platform has no deletion of accounts today. |
 | AI plugin disabled, or uninstalled with data kept | Keys stay sealed and unusable. After a new installation, own models are off until an administrator turns them on. Purge deletes the keys. |
 | Backup restored, with `restore` or `rollback` of `suite.sh` | Own models are off, and all own keys are deleted. A member enters the key again. Every company connection, inside ones too, is unavailable to members and grants until an administrator confirms it again. The page lists the grants that then work again. The members' own confirmations are gone. |
 
 Deleting here does not end the key at the service, and does not remove it from earlier backups. A backup holds the sealed keys and what opens them, so it must be protected like the keys. The page reminds the member to end the key at the service.
 
-### An event when access ends
+### A hold on a member's access
 
-Authorization tells a plugin when a member's membership ended, when an account was disabled or deleted, and when a member lost one of the plugin's permissions. No such way exists today: the events of 0102 go from the Registry to Authorization. It needs a contract of its own:
+A key must end with the access under which it was entered. Two things are easy to miss: the plugin was away, and the member lost the access and got it back. A message from Authorization to each plugin would need an address, a queue and a confirmation for every plugin. Instead the plugin asks, as it does for [background work](../Done/0098-background-access.md):
 
-- The event is stored in the transaction of the change. Events are delivered in order, repeated until the plugin confirms them, and applied once.
-- While the plugin is disabled or away, they wait. After its start the plugin uses no own key before it has caught up.
-- Somebody who leaves and comes back does not get the old key back.
+1. When a member saves a key, the plugin asks Authorization for a **hold** on this member's access to its route. It is a random ID, and the plugin stores it with the key.
+2. The hold ends for good with the first change that takes the access away: the membership ends, a permission of the member, a group or the organization goes, or the account is disabled. Getting the access back does not bring the hold back. A new one has another ID.
+3. Before it uses a key, and for all keys at its start and once a minute, the plugin asks which holds still stand. It deletes the keys of all others. Without an answer it uses none and deletes none.
+
+| Rule | How |
+| --- | --- |
+| No change is missed | The database keeps each changed policy in the transaction of the change, as long as somebody has a hold in that organization. Authorization goes through them in order before it answers, and then deletes them. |
+| A change is never applied twice | A hold that ended no longer exists |
+| The plugin was disabled or away | Nothing waits for it. Its first question tells everything. |
+| Disabled account | Identity counts how often an account was disabled. The hold remembers the number. |
+| Another plugin | Its holds are not known to this one, and are answered like ended ones |
+
+An uninstalled plugin loses its permissions, so its members' holds end, and their keys are deleted after a new installation. A changed version of the plugin's route ends them too.
+
+Contract: `openAccessHolds` and `checkAccessHolds` in [Authorization](../../contracts/authorization/v1.openapi.json).
 
 ### After a restored backup
 
@@ -228,7 +240,7 @@ Notes and Wiki, Chat, Projects and Tasks, Photos and Media, and Forms and PDF **
 ## Order
 
 1. **First slice** (AC-09): contract, amendment of ADR 011, AI plugin with one company connection, inside or outside, limits, the checks during an answer, the mark for a restored backup, window, Documents. It needs the Registry part of 0100 and the dialog of 0101.
-2. **Several company connections, and own models** with the list of services. It needs 0102 and the event for ended memberships, disabled and deleted accounts, and lost permissions. Free addresses come last.
+2. **Several company connections, and own models** with the list of services. It needs 0102 and the hold on a member's access. Free addresses come last.
 3. **Work without a member**, with the first application that needs it. It needs the grants of 0100.
 
 Each step can be released alone. Work on all three goes on at the same time where it can.
@@ -248,7 +260,7 @@ Tests use a small server that answers in a fixed way. In addition, each supporte
 | --- | --- |
 | AC-01 | A signed AI plugin and a second one from another publisher: the administrator selects one, and Documents works with both unchanged. Plugin absent, disabled and stopped: no command or a clear message, and all other functions work. |
 | AC-02 | Real runs with Ollama, a second server and one outside service. A private address that the operator did not list is refused by the plugin on Compose and Kubernetes, and separately by the network on Kubernetes. A listed name that suddenly leads to another address is refused. Another model, key or side pauses the grants. The key is in no answer, log, Audit record or export. |
-| AC-03 | Off after installation. Each row of the table of events, with the time measured against 5 seconds and the database checked for the deleted key. No server operation returns the key, and none uses it for another member or for a grant. Hostile addresses: names that change their answer, mixed public and private answers, IPv6 forms, redirects, the installation itself under another name, endless and slow answers. A backup from a time when own models were on, with a key and a company connection that were deleted since, restored with both commands. The event: in order, repeated, lost answers, plugin away, member gone and back. |
+| AC-03 | Off after installation. Each row of the table of events, with the time measured against 5 seconds and the database checked for the deleted key. No server operation returns the key, and none uses it for another member or for a grant. Hostile addresses: names that change their answer, mixed public and private answers, IPv6 forms, redirects, the installation itself under another name, endless and slow answers. A backup from a time when own models were on, with a key and a company connection that were deleted since, restored with both commands. The hold: each way to lose access, several changes between two questions, plugin away, member gone and back, a disabled and enabled account. |
 | AC-04 | Browser: text and destination are visible before anything leaves, checked with a recording server. The chosen model stops: no request reaches any other one. The connection is withdrawn between showing and sending: nothing is sent. Keyboard and screen reader (WCAG 2.2 AA). |
 | AC-05 | With no member signed in: a call with a grant works. Refused: no grant, another connection, a member's own model, another organization. Withdrawal and restart during a job, and an attempt to fetch it with another grant. A mail with hostile instructions gives one of the allowed labels or an error, and changes nothing. |
 | AC-06 | Pieces through the real Gateway. After Stop, closing the page, sign-out, withdrawn access, and a connection, service or application that was withdrawn during the answer, the recording server sees its connection closed, with the time. Each time limit. A repeated job start leads to one request. |

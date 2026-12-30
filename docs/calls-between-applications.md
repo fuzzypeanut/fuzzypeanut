@@ -184,6 +184,43 @@ if (context.services) {
 
 `context.services` is absent on an older Shell, and the list can be empty. You name an application and an operation, never an address. Only operations without `x-fp-service-call` can be used here. Show names and labels of other applications as text, never as HTML.
 
+## Let a member rewrite text with AI
+
+> Part of [PRD 0103](../prds/Todo/0103-ai-capability.md), also a draft. The [contract of the window](../contracts/text-assistant-v1.md) decides.
+
+You need no model, key or address, and no server code. Declare the interface as optional, with `"providers": "one"`, and open the window from your page:
+
+```ts
+const [provider] = await context.services?.providers('fp.ai.text-generation', 1) ?? []
+// Show the command only if context.textAssistant and provider exist.
+button.onclick = async () => {
+  const place = rememberSelection()
+  const result = await context.textAssistant.open(provider.pluginId, {text: selectedText(), use: 'replace'})
+  if (result) replaceIfUnchanged(place, result.text)
+}
+```
+
+- Call `open` directly in the click. One window is open at a time.
+- Hand over only what the member selected. The window shows it and sends nothing before the member says so.
+- The answer is untrusted text. Insert it as plain text, as an ordinary change that can be undone. If the place has changed meanwhile, offer the text for copying instead.
+- `null` means that there is nothing to do. The other application may be missing at any time.
+
+Your page cannot generate text without this window: the operations for it are marked `x-fp-browser: provider`, and `context.services.request` refuses them.
+
+**Without a member**, for example to suggest a queue for a message, your backend uses `/jobs` of the interface by grant. An administrator confirms the grant for one connection of the organization. Send only what the task needs, check the answer against the labels that you sent, and show it as a suggestion that a person confirms.
+
+## Delete a secret when its member loses access
+
+> Part of [PRD 0103](../prds/Todo/0103-ai-capability.md), also a draft. The operations are in [Authorization](../contracts/authorization/v1.openapi.json).
+
+If your application keeps something that a member entered for themselves, such as a key for another service, it must not outlive that member's access:
+
+1. When it is saved, call `openAccessHolds` and store the `holdId` with it.
+2. Before each use, call `checkAccessHolds`. The answer is usable for 4 seconds. Without an answer, do not use the secret.
+3. At the start and once a minute, check all holds, at most 100 in a question, and delete what belongs to a hold that no longer stands. Never delete because a question failed.
+
+Also call `readDataMark` at each start. If the mark differs from the one that you stored, somebody put an older backup back, so your data can hold a secret that a member has deleted since. Decide what must then be deleted or confirmed again, and store the new mark in the same transaction.
+
 ## Logs and records
 
 Write IDs, codes and times to your log. Leave out bodies, labels, tokens and addresses. The platform records connections and refused calls for Audit, also without content.

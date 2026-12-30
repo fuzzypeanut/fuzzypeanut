@@ -496,6 +496,8 @@ Treat this entire document as the authoritative product specification. Save a co
 
 ## 18. Optional AI and data sovereignty
 
+> **Provisional amendment, on a branch, not yet approved by the owner:** "independently deployable fp_ai" means an installable plugin that offers `fp.ai.text-generation` ([PRD 0103](prds/Todo/0103-ai-capability.md), [amendment of ADR 011](docs/ai-adr.md#amendment-for-prd-0103-provisional)). The other sentences stay as they are.
+
 [ADR 011](docs/ai-adr.md), the [preliminary AI contract](contracts/ai/v1.md) and [AI PRDs](prds/Todo/0060-ai-roadmap.md) establish the binding owner direction. Provide optional, independently deployable fp_ai with Bring Your Own AI, local-first conformance, provider-neutral SDKs and contextual application contributions. Keep ordinary workloads and local data independent of inference and external telemetry. Enforce least-context authorization, explicit outbound policy, credential isolation, conservative budget controls and confirmed tool operations within the platform boundary.
 
 ## 19. Product delivery, ecosystems and installation

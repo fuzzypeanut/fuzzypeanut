@@ -1,5 +1,21 @@
 # ADR 011 — Optional AI and data sovereignty
 
+## Amendment for PRD 0103 (provisional)
+
+> **Provisional, on a branch.** The owner has said that AI belongs to the plugins that offer capabilities, with a company-wide model or, if the administrator approves, a member's own. The owner has not yet approved this text ([question 4 of PRD 0103](../prds/Todo/0103-ai-capability.md)). Until then the original text below is the approved one.
+
+| Point of the original text | Amended to |
+| --- | --- |
+| `fp_ai` as a service of its own, with an optional profile in Compose and Helm | An ordinary plugin that offers the interface `fp.ai.text-generation`. An administrator installs it, selects it and can replace it by another. Without it nothing in the core changes. |
+| Provider admission of ADR 009 for each model service | Connections in the settings of that plugin. The operator's list says which servers the organization runs itself. |
+| Work of applications without a member | A grant between two applications ([PRD 0100](../prds/Todo/0100-application-services.md)) that an administrator confirms, for one connection |
+| Credentials of the organization, a group or a member | Company connections by the administrator. A member's own model only if the administrator turns it on; it is off after installation. |
+| Tools, conversation, retrieval, further modalities | Not part of this step. A model gets no tools and changes nothing. Each later step needs its own PRD. |
+
+These rules of the original text stay as they are: nothing leaves without an explicit choice, no silent change from a local to an external model, no content in logs, keys never reach a browser, access is checked for every request, an administrator can control what a server passes on, and self-hosting does not hide content from its operator.
+
+## Original text
+
 **Owner-approved architecture.** Provide optional, independently deployable fp_ai as a shared capability for first- and third-party plugins. It owns provider/model registration and health, inference routing and streaming, context and policy enforcement, credential isolation, concurrency, timeout/cancel, accounting, budgets, audit, privacy-preserving observability and the optional authorized tool boundary. Reuse ADR 009 provider admission; adapters encapsulate vendor-specific protocols and are independently qualifiable. Identity and resource authorization use ADR 002 and existing platform contracts. An assistant is an optional client of these interfaces. MCP is a separately authorized integration subject to the same policies.
 
 Core Compose and Helm remain functional offline with AI absent, disabled or unconfigured. An optional profile can add fp_ai without requiring a GPU, paid subscription, cloud account, commercial AI provider, internet access for local inference, external license verification, telemetry, advertising or tracking. Keep weights out of core images. Explicit operator actions govern licensed model downloads, local compute and access to separately administered local or remote hardware. Support local-only, approved external-only and mixed installations with organization-scoped routing.
