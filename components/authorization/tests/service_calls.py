@@ -453,8 +453,8 @@ def main():
                 assert gateway("finish", {"callId": failed, "code": "PROVIDER_UNAVAILABLE"}) == (200, {})
                 for _ in range(3):
                     assert admit(MAIL, str(uuid4())) == (409, "GRANT_UNKNOWN")
-                def listing(**claims):
-                    return send(Request(BASE + GRANTS + f"?consumer={MAIL}", headers={"Authorization": "Bearer " + token(keys["identity"], {
+                def listing(query="&names=true", **claims):
+                    return send(Request(BASE + GRANTS + f"?consumer={MAIL}{query}", headers={"Authorization": "Bearer " + token(keys["identity"], {
                         "iss": "services-identity", "sub": administrator, "aud": "fp.authorization", "iat": int(time.time()),
                         "nbf": int(time.time()), "exp": int(time.time()) + 5, "jti": str(uuid4()), "scope": "authorization:check",
                         "organization_id": ORG, "action": MANAGE, "resource_owner": "fp.authorization",
@@ -464,6 +464,7 @@ def main():
                 status, listed = listing(delegated_by="admin-gateway")
                 creators = {item["createdBy"] for item in listed["grants"]}
                 assert listed["names"] == {item: "Member" for item in creators} and set(Identity.asked[0]) == creators, (listed["names"], creators)
+                assert "names" not in listing("", delegated_by="admin-gateway")[1]
                 assert listing(delegated_by="admin-gateway", sub=member)[0] == 403
                 Identity.disabled = {administrator}
                 assert administrator not in listing(delegated_by="admin-gateway")[1]["names"]

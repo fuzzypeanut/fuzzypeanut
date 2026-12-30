@@ -50,6 +50,9 @@ async fn administrator<T: DeserializeOwned>(app: &App, headers: &HeaderMap, byte
 #[serde(deny_unknown_fields)]
 pub(super) struct Filter {
     consumer: Option<String>,
+    /// Only for the administrative Gateway, and only for the list that people read.
+    #[serde(default)]
+    names: bool,
 }
 
 pub(super) async fn list(State(app): State<Arc<App>>, headers: HeaderMap, query: std::result::Result<Query<Filter>, QueryRejection>) -> Response {
@@ -62,7 +65,7 @@ pub(super) async fn list(State(app): State<Arc<App>>, headers: HeaderMap, query:
         .bind(&claims.organization_id).bind(&query.consumer).fetch_one(&app.db).await;
     let Ok(grants) = grants else { return unavailable() };
     let mut answer = json!({"grants":grants});
-    if settings::administrative_gateway(&app, &claims) { answer["names"] = names(&app, &policy, &answer["grants"]).await; }
+    if query.names && settings::administrative_gateway(&app, &claims) { answer["names"] = names(&app, &policy, &answer["grants"]).await; }
     if Utc::now().timestamp() < claims.exp { response(StatusCode::OK, answer) } else { unavailable() }
 }
 

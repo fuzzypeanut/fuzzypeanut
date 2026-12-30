@@ -16,6 +16,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
     ORDER BY e.refused_at NULLS FIRST,e.occurred_at,e.event_id LIMIT 16
 $$;
 
+DROP INDEX service_event_waiting;
+CREATE INDEX service_event_waiting ON service_event(refused_at NULLS FIRST,occurred_at,event_id) WHERE delivered_at IS NULL;
+
 -- The number of records that are set aside now.
 CREATE FUNCTION service_event_refused(wanted uuid, status integer) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$

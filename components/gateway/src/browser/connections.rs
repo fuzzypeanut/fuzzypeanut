@@ -113,14 +113,17 @@ impl Person {
     }
 
     /// The grants of the organization that are not withdrawn. Needs the permission, so it also answers whether they have it.
-    async fn grants(&self, consumer: Option<&str>) -> Result<Vec<Value>> { Ok(self.grants_and_names(consumer).await?.0) }
+    async fn grants(&self, consumer: Option<&str>) -> Result<Vec<Value>> {
+        Ok(self.listed(consumer.map(|id| format!("consumer={id}")).as_deref()).await?.0)
+    }
 
     /// With the names of the members that asked for them. Authorization gives those to the administrative Gateway alone.
-    async fn grants_and_names(&self, consumer: Option<&str>) -> Result<(Vec<Value>, Value)> {
+    async fn grants_and_names(&self) -> Result<(Vec<Value>, Value)> { self.listed(Some("names=true")).await }
+
+    async fn listed(&self, query: Option<&str>) -> Result<(Vec<Value>, Value)> {
         let proof = self.delegation(None).await?;
         let authority = &self.app.authorization;
-        let query = consumer.map(|id| format!("consumer={id}"));
-        let mut answer = crate::bounded_json_reply(authority.client.get(authority.url(GRANTS, query.as_deref())).bearer_auth(proof),
+        let mut answer = crate::bounded_json_reply(authority.client.get(authority.url(GRANTS, query)).bearer_auth(proof),
             LIST_LIMIT).await?;
         match answer["grants"].take() { Value::Array(grants) => Ok((grants, answer["names"].take())), _ => Err(UNAVAILABLE) }
     }
@@ -367,7 +370,7 @@ pub(crate) async fn admin_list(State(app): State<Arc<App>>, request: Request) ->
         let person = Person::new(app, true, &parts)?;
         if parts.uri.query().is_some() { return Err(INVALID.into()); }
         let _place = person.app.places.open(&person.handle).await?;
-        let (grants, people) = person.grants_and_names(None).await?;
+        let (grants, people) = person.grants_and_names().await?;
         let grants = person.shown(grants).await?;
         let (routes, _) = catalog_routes(&person.app, &person.handle, &person.organization).await?;
         let names: BTreeMap<_, _> = routes.into_iter()
