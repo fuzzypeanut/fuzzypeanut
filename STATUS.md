@@ -6,7 +6,7 @@ Contacts PRD 0055 platform part: the installer can approve and open Contacts' di
 
 PRD 0066 S-9 [member access history](contracts/settings/README.md#settings-diagnosis-history-0066-s-9) passed local Audit, SDK, signed Chromium and Compose and Helm settings policy checks. It is a proposed owner decision pending confirmation before release.
 
-PRD 0066 [integrated platform settings](contracts/settings/README.md#integrated-platform-checks) passed local AMD64 SDK qualification and signed Chromium checks for managed and personal settings. Hosted CI passed. Application adoption and refusal of an omitted declaration are [still open](prds/Todo/0066-settings-levels.md#progress-by-requirement).
+PRD 0066 [integrated platform settings](contracts/settings/README.md#integrated-platform-checks) passed local AMD64 SDK qualification and signed Chromium checks for managed and personal settings. Hosted CI passed. All seven applications have adopted it, and the Registry refuses a new package without a declaration ([PRD 0066](prds/Done/0066-settings-levels.md#progress-by-requirement)).
 
 PRD 0051 verifies each signed release package candidate and platform image against the suite before provisioning. Files now precedes the three Office editors in both installer targets. [Local checks and release gates](prds/Todo/0051-installation-complete-suite.md#verified-package-selection-and-provider-order)
 
@@ -18,7 +18,7 @@ PRD 0052 R-6 standalone source transfers retry twice with the same repository an
 
 **2026-12-23 architecture clarification:** Extracted applications and fp-auth are authoritative standalone repositories. Internal copies are frozen pending removal under [PRD 0052 R-7](prds/Todo/0052-component-repositories.md); no dual-write or source fallback. Older progress entries are historical. Cleanup and qualification remain open.
 
-At platform revision `441866f`, the [suite manifest](compat/suite.json) pins standalone Contacts, Files, Calendar, Mail and fp-auth. Mail includes 0063–0065. [PRD 0052](prds/Todo/0052-component-repositories.md#remaining-consumers-before-removal) tracks the Office transition and remaining cleanup. Use the [repository map](docs/traceability.md#application-and-provider-repositories) for development.
+At platform revision `441866f`, the [suite manifest](compat/suite.json) pins standalone Contacts, Files, Calendar, Mail and fp-auth. Mail includes 0063–0065. [PRD 0052](prds/Todo/0052-component-repositories.md#former-consumers-of-the-removed-directories) tracks the Office transition and remaining cleanup. Use the [repository map](docs/traceability.md#application-and-provider-repositories) for development.
 
 | Work | Implementation | Verification and integration |
 |---|---|---|
@@ -138,7 +138,7 @@ The Shell can validate discovery against the deployment-configured OIDC issuer u
 
 Chromium on AMD64 Compose and through the Restricted K3s Gateway verified native passkey removal, organization provider allowlist changes and native plugin disablement. The passkey workflow invalidates pending registrations from the previous credential generation. The provider policy workflow requires both installation account administrator status and current organization permission. Plugin disablement uses the same Registry withdrawal transition as the protected operator and retains the staged artifact. [Verification](docs/verification-prd-0004.md)
 
-[PRD 0066](prds/Todo/0066-settings-levels.md) remains open. The Rust, Python and TypeScript SDKs include [limit write checks](contracts/settings/README.md#checking-a-proposed-limit) and server-side impact calculation. On AMD64, `RUNNER_TEMP=/tmp/fp1223/limits bash tools/distribution/qualify-ci.sh sdk` passed in Docker, including 19 shared limit write and impact vectors, HTTPS conformance and local package builds. Applications still need to enforce decisions, permissions, confirmations and persistence.
+[PRD 0066](prds/Done/0066-settings-levels.md) is done; the owner still has to confirm S-9. The Rust, Python and TypeScript SDKs include [limit write checks](contracts/settings/README.md#checking-a-proposed-limit) and server-side impact calculation. On AMD64, `RUNNER_TEMP=/tmp/fp1223/limits bash tools/distribution/qualify-ci.sh sdk` passed in Docker, including 19 shared limit write and impact vectors, HTTPS conformance and local package builds. The applications enforce decisions, permissions, confirmations and persistence themselves.
 
 The containerized SDK HTTPS runner first checks generated clients against the public workload Authorization v1 and Foundation v1 schemas. The shared HTTPS suite passed in TypeScript, Python and Rust. Compatibility and migration notes cover these generated interfaces. Broader generated API and capability coverage remains open. [SDK verification](docs/verification-prd-0004.md#workload-authorization-compatibility-and-migration)
 

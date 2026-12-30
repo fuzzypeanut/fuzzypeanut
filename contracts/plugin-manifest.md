@@ -69,7 +69,7 @@ An application or an infrastructure provider exposes its settings through [setti
 
 ## Signed settings declarations
 
-The top-level `settings` array contains public metadata only. Use `[]` for a plugin with no settings. The Registry refuses a new package that omits it with `SETTINGS_DECLARATION_REQUIRED` ([PRD 0066 S-2](../prds/Todo/0066-settings-levels.md)). The same exception applies to a package admitted before that rule: it keeps its whole life cycle and can be reinstalled from its source with the same digest. Each declaration has a unique ID under the plugin namespace, a title, a description, a type and a nonempty set of levels drawn from `server`, `organization` and `personal`. The order in the manifest does not affect precedence.
+The top-level `settings` array contains public metadata only. Use `[]` for a plugin with no settings. The Registry refuses a new package that omits it with `SETTINGS_DECLARATION_REQUIRED` ([PRD 0066 S-2](../prds/Done/0066-settings-levels.md)). The same exception applies to a package admitted before that rule: it keeps its whole life cycle and can be reinstalled from its source with the same digest. Each declaration has a unique ID under the plugin namespace, a title, a description, a type and a nonempty set of levels drawn from `server`, `organization` and `personal`. The order in the manifest does not affect precedence.
 
 Use `boolean`, `number`, `text`, `choice` or `list`. A choice must enumerate distinct nonblank strings in `choices`. Multiple levels require one [combining rule](settings/README.md). Use `merge` only for lists, `limit` only for numbers, or `override`. Omit the rule for a single level.
 

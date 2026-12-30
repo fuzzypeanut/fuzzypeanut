@@ -1,6 +1,6 @@
 # Settings v1: combining rules
 
-PRD [0066](../../prds/Todo/0066-settings-levels.md) defines how the Rust,
+PRD [0066](../../prds/Done/0066-settings-levels.md) defines how the Rust,
 TypeScript and Python SDKs combine settings. Applications validate declared
 types, authorize each read and write, and persist the stored values separately.
 The Gateway records a diagnostic disclosure in Audit before returning a report.
@@ -69,7 +69,7 @@ on read. These helpers perform no storage, authorization or token issuance.
 | S-15 | Order-independent evaluation of stored named levels, including conflicting opposite bounds, relaxation/removal, zero and invalid local ranges | Shared vectors, all three SDKs |
 | S-7/S-8 | Source metadata for effective value/list entries/bounds | Shared vectors |
 
-Verification: use the existing containerized `bash tools/distribution/qualify-ci.sh sdk` job. [PRD 0066](../../prds/Todo/0066-settings-levels.md#progress-by-requirement) tracks the other criteria.
+Verification: use the existing containerized `bash tools/distribution/qualify-ci.sh sdk` job. [PRD 0066](../../prds/Done/0066-settings-levels.md#progress-by-requirement) has the evidence for the other criteria.
 
 ## Discovering settings
 

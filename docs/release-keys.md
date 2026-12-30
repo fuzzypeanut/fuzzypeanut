@@ -130,9 +130,10 @@ Use this when the key may be compromised. There is no overlap.
 4. **Update each installation with the new release's `install.sh`.** The installed release's own `suite.sh update` trusts only the keys it carries, so it refuses a release signed with a new one. It also ignores every key that this installation has revoked, so a thief cannot offer an update signed with the stolen key. Download `install.sh` afresh: never reuse one that you saved earlier. It carries the keys of its own release, so it trusts the stolen key, and its update would follow a release that the thief signed. Check the new key before you run anything it signed:
 
    ```bash
-   curl -fsSLO https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh
+   channel=dev file=tools/installer/official-release.json                # or: channel=stable file=tools/installer/official-release-stable.json
+   curl -fsSLO "https://fuzzypeanut.github.io/fuzzypeanut/$channel/install.sh"
    sed -n '/BEGIN PUBLIC KEY/,/END PUBLIC KEY/p' install.sh | openssl pkey -pubin -outform DER | tail -c 32 | sha256sum
-   # Compare with publisher.fingerprint in tools/installer/official-release.json in the repository, then:
+   jq -r .publisher.fingerprint "$file"   # in a checkout of the repository. Go on only if both lines name the same fingerprint:
    bash install.sh update
    ```
 
