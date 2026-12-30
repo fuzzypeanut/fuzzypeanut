@@ -549,7 +549,7 @@
           "contentDigest": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",
-            "description": "Calculated once when the mail application creates the delivery, and stored with it. It covers the original message and the choices of the route for this delivery."
+            "description": "Calculated once when the mail application creates the delivery, and stored with it. It covers the original message and the choices of the route for this delivery. Only the mail application vouches for it. It is no proof of the content, and says nothing about other deliveries."
           },
           "messageId": {
             "type": "string",

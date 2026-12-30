@@ -205,6 +205,13 @@ What they settle beyond the design:
 - **A grant belongs to one installation of each side**, counted by the Registry. An application that is installed again gets its connections back only by the administrator's choice, also when the event arrives late.
 - Sending through Mail is Mail's own capability with its own contract. Its destination is the approved sender.
 
+Tests that the security review of the contracts asks for:
+
+- Request, uninstall, install with restore: the request is not valid.
+- Install, grant, purge, install, with the event held back: the old grant is not valid, and the late event does not touch a new one.
+- Full load of these calls together with the upload slots within the Gateway's memory.
+- A repeated proof, a withdrawal during a call, a parent that was never verified, and a loop without a parent.
+
 ## Order
 
 1. **Contracts and SDK**: manifest fields, handoff, Identity, Authorization, Gateway, conformance kit. Rust and Python have the server side, TypeScript the browser side.

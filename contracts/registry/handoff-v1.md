@@ -222,7 +222,8 @@ needs the same route-lookup admission as route resolution. The response is
   and, when its signed manifest consumes the interface with `providers` and a
   range that can hold this major version, `use` (`one` or `many`),
   `candidate` and, if declared, `returnPath`, the prefix of its return route,
-  and `returnOperations`. `installation` is present when it is installed.
+  and `returnOperations`. `installation` is
+  absent only when the organization never had the plugin.
 - `providers` lists at most 100 serving offers with `pluginId`, `name`,
   `installation`, `candidate`, `version`, `path`, `operations` and `selected`. Every offer has this major
   version and lies in the consumer's range. It is empty when `use` is absent.
@@ -233,8 +234,9 @@ needs the same route-lookup admission as route resolution. The response is
 `operations` and `returnOperations` list the marked operations of the contract
 file as `method`, `path` (a template below the prefix) and `kind` (`member`,
 `call` or `return`). `installation` counts the installations of the plugin in
-this organization from 1. An uninstallation ends one; an upgrade, a rollback and
-disabling keep it.
+this organization from 1. It only grows, also after a purge, and is never used
+again. A completed uninstallation ends one; an upgrade, a
+rollback, disabling and a replacement by an update of the platform keep it.
 
 An interface has no owning package, so a `one` use binds nothing until an
 administrator selects a provider. An offer appears only through an approved
