@@ -1000,13 +1000,14 @@ source_applications() {
 # moment, and a busy Docker Engine or Kubernetes API can take longer than the controller waits. Only these answers are
 # tried again, so that start and restore do not leave an application stopped.
 reconcile_connected() {
-    local request=$1 fence=$2 attempt answer limit=5
+    # One attempt may take minutes with a slow engine, and the other applications wait for the last one.
+    local request=$1 fence=$2 attempt answer limit=5 until=$((SECONDS + 120))
     for (( attempt = 1; ; attempt++ )); do
         if answer=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 >/dev/null); then return 0; fi
         # Kubernetes gives the Pods of a removed workload 30 seconds to end.
         [[ "$answer" != *ADAPTER_WORKLOAD_DELETING* ]] || limit=15
         [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED|CLEANUP_FAILED|WORKLOAD_DELETING) ]] &&
-            (( attempt < limit )) || break
+            (( attempt < limit && SECONDS < until )) || break
         sleep 3
     done
     printf '%s\n' "$answer" >&2
@@ -2363,9 +2364,9 @@ update() {
         exit 1
     fi
     mv -f "$home/update-in-progress" "$home/last-update"
+    administration_notice
     unstarted=0
     finish "Updated to $new" ". The backup from before the update is $target; suite.sh rollback returns to it." || unstarted=$?
-    administration_notice
     return "$unstarted"
 }
 

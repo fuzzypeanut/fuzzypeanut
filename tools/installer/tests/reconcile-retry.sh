@@ -9,7 +9,8 @@ declare -F reconcile_connected >/dev/null
 fp_target=compose FP_ORGANIZATION=fixture
 calls=$(mktemp)
 trap 'rm -f "$calls"' EXIT
-sleep() { :; }
+pause=0
+sleep() { SECONDS=$((SECONDS + pause)); }
 controller() {
     echo call >>"$calls"
     (( $(wc -l <"$calls") > failures )) || { echo "$code" >&2; return 1; }
@@ -35,6 +36,9 @@ check 20 ADAPTER_WORKLOAD_DELETING 1 15
 check 1 'ADAPTER_CLEANUP_FAILED during cleanup after ADAPTER_WORKLOAD_MISMATCH' 0 2
 check 9 HANDOFF_DENIED 1 1
 check 9 ADAPTER_WORKLOAD_MISMATCH 1 1
+# An engine that takes long each time does not hold the other applications for five attempts.
+pause=70
+check 9 ADAPTER_UNAVAILABLE 1 3
 echo 'PASS a brief Registry outage and a late engine are retried during start, and a refusal is not'
 
 # The hold on the controller's repairs is granted before the command goes on, and ends with the command, however it ends.
