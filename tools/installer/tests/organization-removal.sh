@@ -193,8 +193,12 @@ done
 postgres_image=$(docker inspect --format '{{.Config.Image}}' "$(service_container postgres)")
 data_owner() { docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work:/work" --entrypoint sh "$postgres_image" -euc "$1" sh "${@:2}"; }
 # The objects that Files keeps for an organization, under the first 32 digits of the digest of its identifier.
+# The storage image has no tools, so another container reads its volume. If that fails, the count is -1, never 0.
 objects_of() {
-    docker exec "$(service_container storage)" find /data -type f -path "*$(printf '%s' "$1" | sha256sum | cut -c1-32)*" | wc -l
+    local files
+    files=$(docker run --rm --network none --user 999:999 --volumes-from "$(service_container storage):ro" --entrypoint find "$postgres_image" \
+        /data -type f -path "*$(printf '%s' "$1" | sha256sum | cut -c1-32)*") || { echo -1; return; }
+    grep -c . <<<"$files" || true
 }
 # Files' content is outside the database: a command of its image removes it, without a running service.
 remove_content() {
@@ -284,7 +288,7 @@ if has_files; then
     docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${FP_PROJECT}_storage" | xargs docker inspect --format '{{.Config.Image}}' |
         sort -u | grep -v object-storage | head -1 >"$work/image-files"
     kept_objects=$(objects_of household)
-    [[ "$(objects_of "$second")" != 0 && "$kept_objects" != 0 ]] || fail 'an organization has no content in storage'
+    [[ "$(objects_of "$second")" -ge 1 && "$kept_objects" -ge 1 ]] || fail 'an organization has no content in storage'
 fi
 for app in "${removed[@]}"; do
     remove_data "$second" "$app"

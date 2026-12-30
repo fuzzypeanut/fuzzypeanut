@@ -24,7 +24,7 @@ The release refuses an image with a high finding, so it refuses this one until t
 
 ## Licences
 
-The program contains 81 Go modules and the Go standard library, all under licences that the [policy](README.md) allows. Five modules of HashiCorp are under MPL-2.0 and are [recorded there](README.md#weak-copyleft-file-level-compatible-with-obligations). Go modules declare no licence, so each licence file was reviewed and is recognized by its checksum in [`go.toml`](../../tools/distribution/notices/go.toml). The program also embeds a web interface, which the suite does not switch on, with Tailwind CSS and CryptoJS (MIT) and the Roboto font (Apache-2.0).
+The program contains 81 Go modules, its own included, and the Go standard library, all under licences that the [policy](README.md) allows. Five modules of HashiCorp are under MPL-2.0 and are [recorded there](README.md#weak-copyleft-file-level-compatible-with-obligations). Go modules declare no licence, so each licence file was reviewed and is recognized by its checksum in [`go.toml`](../../tools/distribution/notices/go.toml). The program also embeds a web interface, which the suite does not switch on, with Tailwind CSS and CryptoJS (MIT) and the Roboto font (Apache-2.0).
 
 ## The six advisories of the upstream image
 
