@@ -712,7 +712,8 @@ async function sustain(name, adapter, seconds, restart) {
         if (!answer) return
         const {responseEnd} = request.timing()
         answer.ms = Math.round(outcome === 'none' || responseEnd < 0 ? Date.now() - answer.at : responseEnd)
-        answer.outcome = outcome === 'none' ? outcome : (await request.response())?.status() ?? 'none'
+        // No status when the browser closes meanwhile.
+        answer.outcome = outcome === 'none' ? outcome : await request.response().then(response => response?.status() ?? 'none', () => 'none')
       }
       page.on('requestfinished', ended())
       page.on('requestfailed', ended('none'))

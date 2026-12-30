@@ -95,7 +95,11 @@ images are those that GitHub built, Shell and Gateway for #314 (run 52614193395)
 2026-12-30 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52691731431/job/163080915192)): 626 page reloads in 322 to 330 s, 207, 209 and 210 in Documents,
 Spreadsheets and Presentations. No edit was lost. Only 3 of 6, 3 of 5 and none of 6 editors came to their edit while
 disconnected, and five of these edits were not delivered within 45 s. The tests of the three replicas and
-of the restarted node, earlier in the same job, passed. The presenter windows did not run. The likely cause is the small runner, which also carries the 18 browsers; this is not proved.
+of the restarted node, earlier in the same job, passed. The presenter windows did not run.
+
+In the same run the step also failed on Compose ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52691731431/job/163080915161)), in another way: 40 page
+reloads, 29, 8 and 3. Documents and Spreadsheets passed. In Presentations two edits made while disconnected were delivered
+after 49 and 58 s, with a limit of 45 s. No edit was lost. The presenter windows did not run.
 
 The run before, 52640985545, tested #315 with a change of the Shell that
 was then taken out, and failed on both targets in this step: a runner with about four processors also carries the 18

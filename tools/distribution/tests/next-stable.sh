@@ -50,6 +50,9 @@ jq -n --arg candidate "$candidate" --arg digest "sha256:$(sha256sum "$work/candi
     {schemaVersion: 1, version: "1.0.1", candidate: {version: $candidate, digest: $digest},
      gates: ([range(1; 9) | {key: "G-\(.)", value: $passed}] | from_entries |
          .["G-9"] = $passed + {outcome: "approved", by: "dry-run", date: "2026-01-01"})}' >"$work/1.0.1.json"
+# shellcheck source=tools/distribution/tests/office-output.sh
+source tools/distribution/tests/office-output.sh
+office_outputs "$work" 1.0.1 "$candidate" "sha256:$(sha256sum "$work/candidate/site/suite.json" | cut -d' ' -f1)"
 FP_RELEASE_KEYS=$promotion/keys bash "$work/checkout/tools/distribution/release.sh" promote "$destination" "$work/1.0.1.json" \
     "$development" "$promotion/official.json" "$work/next"
 jq -e '[.plugins[].versions] | length == 7 and all([.[] | {version, revoked}] ==

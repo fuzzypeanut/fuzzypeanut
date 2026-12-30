@@ -18,6 +18,8 @@ staging=${FP_STAGING:-localhost:5000/fuzzypeanut}
 [[ "$destination" == localhost:* && "$staging" == localhost:* ]] || { echo 'This test writes only to registries on localhost.' >&2; exit 2; }
 export FP_RELEASE_ARCHITECTURES=amd64
 pass() { printf 'PASS %s\n' "$*"; }
+# shellcheck source=tools/distribution/tests/office-output.sh
+source tools/distribution/tests/office-output.sh
 py() { docker run -i --rm --network none --user "$(id -u):$(id -g)" -v "$repo:$repo:ro" -v "$work:$work" -w "$repo" "$python_image" "$@"; }
 digest() { curl -fsSI -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
     "http://${destination%/*}/v2/${destination##*/}/$1/manifests/$2" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2 }'; }
@@ -52,6 +54,8 @@ promote() { # DIGEST VERSION [JQ-FILTER for the gate record], with FP_RELEASE_KE
          gates: ([range(1; 9) | {key: "G-\(.)", value: $passed}] | from_entries |
              .["G-9"] = $passed + {outcome: "approved", by: "dry-run", date: "2026-01-01"})}' |
         jq "${3:-.}" >"$work/records/$2.json"
+    office_outputs "$work/records" "$2" "$candidate" "$1"
+    [[ -z "${office:-}" ]] || sed -i "$office" "$work/records/$2-office-helm.txt"
     FP_PLAIN_HTTP=1 bash tools/distribution/release.sh promote "$destination" "$work/records/$2.json" "$development" \
         "${description:-$work/official.json}" "$work/out$n" >"$work/log" 2>&1
 }
@@ -69,6 +73,8 @@ refused 'G-4 is open, not passed' 'an open gate' "$suite_digest" 1.0.0 '.gates["
 refused 'missing gates: G-9' 'a record without the approval' "$suite_digest" 1.0.0 'del(.gates["G-9"])'
 refused 'the evidence of G-2 is for another candidate' 'evidence for another candidate' "$suite_digest" 1.0.0 \
     ".gates[\"G-2\"].candidate = \"sha256:$(printf '%064d' 0)\""
+office='s/full load/REDUCED LOAD, not gate G-5/' refused 'does not show that the Office and presenter test passed at full load' \
+    'the Office test at reduced load' "$suite_digest" 1.0.0
 # A scanner that finds one seeded high vulnerability.
 mkdir "$work/scanner"
 cat >"$work/scanner/Dockerfile" <<DOCKER
@@ -108,7 +114,7 @@ aged() { # JQ-FILTER MESSAGE
 }
 aged ".source.generatedAt = \"$(date -u -d '-31 days' +%Y-%m-%dT%H:%M:%SZ)\"" 'at most 30 days old'
 aged '.source.serial += 1' 'its age is unknown'
-pass 'an incomplete gate record, another suite.json, a development version, a seeded high vulnerability, a candidate of 31 days and a re-signed one are refused before a key is read'
+pass 'an incomplete gate record, an Office test at reduced load, another suite.json, a development version, a seeded high vulnerability, a candidate of 31 days and a re-signed one are refused before a key is read'
 
 # What the workflow runs before the owner is asked: every check, no key, nothing signed.
 FP_CHECK_ONLY=1 FP_RELEASE_KEYS=$work/no-keys promote "$suite_digest" 1.0.0 || { tail -60 "$work/log" >&2; exit 1; }

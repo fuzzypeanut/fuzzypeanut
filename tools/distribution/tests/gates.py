@@ -21,6 +21,7 @@ def complete():
 
 def office(target):
     return "\n".join([f"CANDIDATE 0.1.0-dev.7 {DIGEST} on {target}: accessibility caldav office presenter",
+                      "REVISION " + "c" * 40,
                       "MACHINE not a GitHub runner, x86_64 with 16 logical processors, 2026-01-01",
                       f"PASS foundation application gates on {target}, full load, caldav office presenter", ""])
 
@@ -77,6 +78,7 @@ class Record(unittest.TestCase):
                     ("does not show", gate, f"gates on {target}, full load, caldav office"),
                     ("does not show", "PASS foundation", "FAIL foundation"),
                     ("does not show", "MACHINE", "PASS Documents (REDUCED LOAD): 2 editors\nMACHINE"),
+                    ("which revision", "REVISION", "VERSION"),
                     ("which machine", "MACHINE", "HOST")):
                 self.assertIn(old, outputs[target])
                 self.outputs = {**outputs, target: outputs[target].replace(old, new)}

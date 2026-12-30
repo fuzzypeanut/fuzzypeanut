@@ -720,7 +720,10 @@ promote() {
         fail "A promotion in $1 uses only the committed scanner (tools/distribution/scanner.sh), not $scanner"
     [[ -f "$2" ]] || fail "There is no gate record $2 (PRD 0095 R-14)"
     record=$(realpath "$2") development=$(realpath "$3") official=$(realpath "$4")
-    mounts+=(-v "$record:$record:ro")
+    # The outputs of the Office test lie beside the record (G-5).
+    for name in "$record" "${record%.json}-office-compose.txt" "${record%.json}-office-helm.txt"; do
+        [[ ! -f "$name" ]] || mounts+=(-v "$name:$name:ro")
+    done
     record=$(py tools/distribution/release-gates.py "$record") || fail 'The gate record does not allow this promotion'
     read -r candidate candidate_digest suite_version <<<"$record"
     [[ "$release_arches" == amd64 ]] || fail 'A stable release supports only AMD64 (#246): set FP_RELEASE_ARCHITECTURES=amd64'

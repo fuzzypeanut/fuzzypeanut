@@ -195,6 +195,7 @@ started=$(date +%s)
 install_line() { curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash; }
 if [[ -n "${FP_TEST_CANDIDATE:-}" ]]; then
     candidate_installer
+    candidate_revision "$work/candidate.json"
     install_line() { FP_INSTALLER_DIR="$installer" bash <"$work/install.sh"; }
 fi
 run_withheld "$work/install.out" install_line

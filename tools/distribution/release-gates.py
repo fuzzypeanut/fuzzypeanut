@@ -48,6 +48,8 @@ def full_load(path, candidate, refuse):
         passed = re.compile(rf"PASS foundation application gates on {target}, full load, (?=.*\boffice\b)(?=.*\bpresenter\b).*")
         if len(finished) != 1 or not passed.fullmatch(finished[0]) or "REDUCED LOAD" in "\n".join(lines):
             refuse(f"{output.name} does not show that the Office and presenter test passed at full load")
+        if len([line for line in lines if re.fullmatch(r"REVISION [0-9a-f]{40}", line)]) != 1:
+            refuse(f"{output.name} does not say which revision of the tests ran")
         if sum(line.startswith("MACHINE ") for line in lines) != 1:
             refuse(f"{output.name} does not say which machine ran the test")
 
