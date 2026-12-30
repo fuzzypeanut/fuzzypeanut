@@ -163,7 +163,7 @@ Settings are optional environment variables. They are recorded at the first `ins
 | `FP_FILES_EXTERNAL_STORAGE` | unset | Set to `1` at the first install to let Files reach the external storage you approve with `files-external-storage` (section 8). By default Files reaches only the bundled storage. Afterwards `outside-access` changes it. |
 | `FP_CONTACTS_MIGRATION` | unset | Set to `1` at the first install to let Contacts reach the import sources you approve with `contacts-migration` (section 8). Afterwards `contacts-migration-access on` or `off` changes it. |
 | `FP_CARGO_JOBS` | `2` | Parallel Rust compiler jobs |
-| `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET`, `FP_CONTACTS_MIGRATION_SUBNET`, `FP_MODELS_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
+| `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET`, `FP_CONTACTS_MIGRATION_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
 
 Keep `FP_HOME` private and out of shared folders and Git. The installer creates it with owner-only permissions. Only the enrollment invitation is ever printed.
 
@@ -368,7 +368,7 @@ Instead of `add`, `calendar-subscriptions FILE` replaces the whole list, with at
                   {"origin": "https://club.example.org:8443", "address": "203.0.113.20", "ca": "-----BEGIN CERTIFICATE-----\n..."}]}
 ```
 
-**Model servers for AI.** The AI plugin sends members' texts to language models. `FILE` lists the servers it may use, and an administrator chooses among them in AI. The command replaces the whole list. Without one the plugin runs but has no server. You can write the list before you install the plugin.
+**Model servers for AI.** The AI plugin sends members' texts to language models. `FILE` lists the servers it may use, and an administrator chooses among them in AI. The command replaces the whole list. On Compose the first list also makes a network for the plugin. If you install the plugin before that, its installation waits (`EGRESS_BINDING_REQUIRED`) and goes on after the command. If the host has no free address range left, name one: `FP_MODELS_SUBNET=198.18.250.0/28 bash tools/installer/suite.sh outside-access model-servers FILE`.
 
 ```json
 {"allowPublicHosts": false,
@@ -380,6 +380,8 @@ Instead of `add`, `calendar-subscriptions FILE` replaces the whole list, with at
 - `inside` is `true` only if your organization runs the server and it passes no text on. FuzzyPeanut cannot check that. Members see it before they send anything.
 - `tls` is `true` unless you write `false`, which only a server inside may have. `ca` (PEM text) is for a certificate of your own authority.
 - `allowPublicHosts` lets an administrator also enter servers on the internet, always with TLS on port 443. It needs `installation`, the host names and public addresses of this installation, so that no connection leads back to it.
+
+The command is for the plugin `org.fuzzypeanut.ai`. Plugins of other publishers can ask for the same profile, `model-servers`. On Compose such a plugin gets the list when it is installed or enabled, and the command ends without a change while it runs: disable it, run the command, enable it again. On Kubernetes only `org.fuzzypeanut.ai` gets the list.
 
 ## 9. Start, stop, status and health
 
@@ -563,7 +565,7 @@ If the invitation expires, or the command is interrupted, run it again: it leave
 | An application did not reconcile or become ready | The installer prints the workload image and logs. Run `status`, then rerun `install` or `start`. |
 | `start`, `update`, `restore` or `rollback` ends with `these applications are not running` (exit status 75) | The data is in place and the other applications run. Run the `start` command that the message names, and do not repeat the restore or rollback. After a rollback it is the earlier version's own installer. |
 | `Still being set up, so not running yet` | Nothing to do. The controller goes on with the set-up; `health` shows when it is done. |
-| `Waiting for input, so not running` | The plugin asks for something that `start` cannot supply, so the command succeeds without it. `INPUT_REQUIRED`: a secret is missing or can no longer be opened. Uninstall the plugin in the Administrative Shell, keep its data, and install it again with every requested secret. `EGRESS_BINDING_REQUIRED`: add an operator network profile with the name that the plugin requests. |
+| `Waiting for input, so not running` | The plugin asks for something that `start` cannot supply, so the command succeeds without it. `INPUT_REQUIRED`: a secret is missing or can no longer be opened. Uninstall the plugin in the Administrative Shell, keep its data, and install it again with every requested secret. `EGRESS_BINDING_REQUIRED`: add an operator network profile with the name that the plugin requests. For AI, that is `outside-access model-servers FILE` ([section 8](#access-to-servers-outside)). |
 | `these applications could not be set up` (exit status 75) | `DATABASE_PROVISIONING_FAILED` or `MIGRATION_FAILED`: the controller tries again by itself, and its log has the reason. Uninstall the plugin in the Administrative Shell if it keeps failing. |
 | Browser certificate warning | Confirm `development-ca.crt` is trusted in this browser profile and run `health` for expiry. |
 | Authenticator code rejected | Wait for the next code; each is accepted once across both Shells. Check the machine clock. |

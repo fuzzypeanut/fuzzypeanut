@@ -853,6 +853,22 @@ def model_servers_document(scope):
     return target / "egress.model-servers.json"
 
 
+def certificates(host, text):
+    """Every certificate in TEXT, each read and written again. The plugin refuses the whole list for one it cannot read,
+    and nothing else that somebody pasted, such as a private key, may go on to it."""
+    import re
+    blocks = re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----", text) if isinstance(text, str) else []
+    if not blocks or len(blocks) != text.count("-----BEGIN ") or len(blocks) != text.count("-----END "):
+        raise SystemExit(f"{host}: ca must be the PEM text of certificates only, each one complete.")
+    written = []
+    for block in blocks:
+        done = subprocess.run(["openssl", "x509"], input=block.encode(), capture_output=True)
+        if done.returncode:
+            raise SystemExit(f"{host}: a certificate in ca cannot be read.")
+        written.append(done.stdout.decode())
+    return "".join(written)
+
+
 def model_servers(scope, uid):
     """Validate the operator's list of model servers (PRD 0103) and write it. The plugin refuses to start with an entry
     that it cannot read, so the rules are at least as strict as its own. Prints what suite.sh keeps for the chart."""
@@ -905,6 +921,7 @@ def model_servers(scope, uid):
     never = [ipaddress.ip_network(value) for value in (
         "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3", "100.100.100.200", "::", "::1", "fe80::/10", "ff00::/8",
         "fd00:ec2::254", "fd20:ce::254")]
+    pods = ipaddress.ip_network(os.environ.get("FP_POD_CIDR") or "10.42.0.0/16", strict=False) if KUBERNETES else ipaddress.ip_network("::/128")
     seen, approved = set(), []
     for entry in servers:
         fields(entry, {"name", "host", "port", "addresses", "inside"}, {"tls", "ca"}, "Each server")
@@ -928,13 +945,15 @@ def model_servers(scope, uid):
         server = {"name": name, "host": host, "port": port, "addresses": [str(net) for net in blocks],
                   "inside": entry["inside"], "tls": tls}
         if "ca" in entry:
-            server["ca"] = certificate_authority(host, entry["ca"])
+            server["ca"] = certificates(host, entry["ca"])
+        if any(net.version == pods.version and net.overlaps(pods) and net.prefixlen < net.max_prefixlen for net in blocks):
+            print(f"Warning: the addresses of {host} include this installation's own Pods.", file=sys.stderr)
         document["servers"].append(server)
         approved.append({"host": host, "port": port, "cidrs": server["addresses"]})
     data = json.dumps(document)
     if len(data) > 250_000:  # The controller delivers at most 256 KiB.
         raise SystemExit("The list is too long.")
-    # Every plugin that was given the profile has a copy. On Kubernetes the installer writes it, also before the installation.
+    # Every plugin that declares the profile by this name has a copy. On Kubernetes the installer writes it, also before the installation.
     copies = set((root / "application-inputs").glob("*/egress.model-servers.json"))
     if KUBERNETES:
         copies.add(model_servers_document(scope))
@@ -994,7 +1013,8 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
     destinations()
     secure(root / "controller" / "application-inputs.json", {"egressProfiles": {
         profile: {"composeNetwork": network, "destinationFile": f"/run/fp/egress/{profile}.json"}
-        for profile, network in networks.items()}})
+        # AI is optional: without its network the profile is missing, and an installation of the plugin waits for it.
+        for profile, network in networks.items() if network or profile != "model-servers"}})
 
 
 COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, broker=broker, policy=policy,

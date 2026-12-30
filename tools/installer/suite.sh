@@ -55,8 +55,9 @@
 #   FP_OIDC_CA_FILE  the certificate authority of the provider's TLS certificate    default: the public web roots
 #   FP_OIDC_STEP_UP_ACR  an acr value the provider must report for appointing an administrator (Compose) default: none
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
-#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET, FP_FILES_EXTERNAL_SUBNET,
-#                    FP_CONTACTS_MIGRATION_SUBNET and FP_MODELS_SUBNET give the egress networks their subnets
+#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET, FP_FILES_EXTERNAL_SUBNET and
+#                    FP_CONTACTS_MIGRATION_SUBNET give the egress networks their subnets. FP_MODELS_SUBNET does it for the
+#                    first outside-access model-servers, which saves it
 #
 # Every stage records its completion under FP_HOME/state, so rerunning install after an interruption resumes and
 # rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
@@ -258,7 +259,23 @@ egress_networks() {
     egress_network calendar calendar "$(calendar_subscriptions_open)" "${FP_CALENDAR_SUBNET:-}"
     egress_network files files-external "$FP_FILES_EXTERNAL_STORAGE" "${FP_FILES_EXTERNAL_SUBNET:-}"
     egress_network contacts contacts-migration "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}"
-    egress_network ai models "$(model_servers_open)" "${FP_MODELS_SUBNET:-}"
+    # AI is optional: an installation without it needs no address range for it.
+    if model_servers_used; then egress_network ai models "$(model_servers_open)" "${FP_MODELS_SUBNET:-}"; fi
+}
+# Whether the operator ever listed model servers. Only then does the network of the AI plugin exist.
+model_servers_used() { [[ -f "$state/model-servers.json" ]]; }
+# model_network_free OPEN: Compose: ends without a change if somebody else uses the network of the AI plugin. A plugin of
+# another publisher would keep the earlier list, and no network with a member can be opened or closed.
+model_network_free() {
+    local host='' others plugins
+    [[ ! -f "$state/workload-ai" ]] || host=$(sed -n 2p "$state/workload-ai")
+    plugins=$(docker ps -a --filter "network=${project}_models" --filter label=fuzzypeanut.io/execution --format '{{.Names}}' | grep -vxF "$host" || true)
+    [[ -z "$plugins" ]] || fail "Another plugin uses the model servers (container ${plugins//$'\n'/, }). Disable it in the Administrative Shell, \
+run this command again, then enable it. Nothing was changed."
+    [[ "$(docker network inspect "${project}_models" --format '{{.Internal}}' 2>/dev/null)" == "$([[ "$1" == 1 ]] && echo true || echo false)" ]] || return 0
+    others=$(docker network inspect "${project}_models" --format '{{range .Containers}}{{println .Name}}{{end}}' | grep -vxF "$host" | grep . || true)
+    [[ -z "$others" ]] || fail "The network ${project}_models must be replaced, but another container uses it: ${others//$'\n'/, }. Disconnect it, \
+then run this command again. Nothing was changed."
 }
 # Whether the operator allowed the AI plugin any server with outside-access, kept as {public, servers: [{host, port, cidrs}]}.
 model_servers_open() {
@@ -786,7 +803,7 @@ approve_inputs() {
         "$(docker network inspect "${project}_calendar" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_files-external" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_contacts-migration" --format '{{.Id}}')" \
-        "$(docker network inspect "${project}_models" --format '{{.Id}}')"
+        "$(! model_servers_used || docker network inspect "${project}_models" --format '{{.Id}}')"
 }
 
 # The installation's local directory source (PRD 0031 increment 7). Signs APP's build with the local
@@ -2674,10 +2691,10 @@ case "${1:-}" in
     [[ -f "$state/directory" ]] || identity_preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_CONTACTS_MIGRATION=%q\nFP_CONTACTS_MIGRATION_SUBNET=%q\nFP_MODELS_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_CONTACTS_MIGRATION=%q\nFP_CONTACTS_MIGRATION_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
             "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" "$FP_FILES_EXTERNAL_STORAGE" \
             "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" \
-            "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}" "${FP_MODELS_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
+            "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
             "$FP_IDENTITY" "$FP_OIDC_ISSUER" "$FP_OIDC_CLIENT_ID" "$FP_OIDC_EGRESS" "$FP_OIDC_STEP_UP_ACR" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
@@ -2892,10 +2909,26 @@ case "${1:-}" in
     installs=$(installed_workloads) || fail 'The platform did not answer. Nothing was changed.'
     if [[ "$app" == ai ]] && workload=$(grep ' org\.fuzzypeanut\.ai$' <<<"$installs" | tail -1); then
         read -r request fence _ <<<"$workload"
-        record_workload ai "$request" "$fence" || fail 'The platform did not answer. Nothing was changed.'
+        record_workload ai "$request" "$fence" || fail 'AI is being installed now. Run the same command again in a moment. Nothing was changed.'
+        # An installation that waited for the network of the model servers goes on by itself.
+        complete=$(query_registry "SELECT registry_provisioning_complete(organization,request_id,snapshot) FROM registry_intent
+            WHERE organization='$FP_ORGANIZATION' AND request_id='$request'") || fail 'The platform did not answer. Nothing was changed.'
     fi
     follow_workloads
     scope=$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$app" </dev/null | tr -d '\r')
+    if [[ "$app" == ai && "$fp_target" != kubernetes ]]; then
+        if [[ "$3" == off ]] && ! model_servers_used; then show_outside_access | grep "^$2 "; exit 0; fi
+        open=0
+        [[ "$3" == off ]] || ! jq -e '.allowPublicHosts == true or (.servers // []) != []' "$3" >/dev/null 2>&1 || open=1
+        model_network_free "$open"
+        # The first list: whether the host still has an address range shows before anything is saved.
+        made=
+        if ! docker network inspect "${project}_models" >/dev/null 2>&1; then
+            egress_network ai models "$open" "${FP_MODELS_SUBNET:-}" ||
+                fail 'The network for the model servers could not be made. Set FP_MODELS_SUBNET to a free range for this command. Nothing was changed.'
+            made=1
+        fi
+    fi
     if [[ -z "$setting" ]]; then
         change=()
         if [[ -n "$server" ]]; then
@@ -2909,18 +2942,21 @@ case "${1:-}" in
         docker run --rm -i --network none -e FP_TARGET -e FP_POD_CIDR -v "$FP_SECRETS_DIR:/owner" \
             -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py \
             "$2" "$scope" "$(id -u)" "${change[@]}" <<<"$servers" >"$state/$2.json.partial" ||
-            { rm -f "$state/$2.json.partial"; exit 1; }
+            { rm -f "$state/$2.json.partial"; [[ -z "${made:-}" ]] || docker network rm "${project}_models" >/dev/null; exit 1; }
+        [[ "$app" != ai || -z "${FP_MODELS_SUBNET:-}" ]] || save_setting FP_MODELS_SUBNET "$FP_MODELS_SUBNET"
         mv "$state/$2.json.partial" "$state/$2.json"
     else
         save_setting "$setting" "$([[ "$3" == on ]] && echo 1 || echo 0)"
         [[ "$app" != mail ]] || configure mail-public-hosts "$scope" "$(id -u)"
     fi
     apply_outside_access "$app"
-    if grep -q " org.fuzzypeanut.$app\$" <<<"$installs"; then
+    if [[ "${complete:-t}" != t ]]; then
+        echo 'The installation of AI goes on by itself. It may then reach:'
+    elif grep -q " org.fuzzypeanut.$app\$" <<<"$installs"; then
         start_application "$app"
         echo "${app^} restarted. It may now reach:"
     else
-        echo "${app^} is not installed or disabled, so nothing was started. Once it is enabled, it may reach:"
+        echo "${app^} is not running here (not installed, or disabled), so nothing was started. Once it runs, it may reach:"
     fi
     show_outside_access | grep "^$2 "
     ;;

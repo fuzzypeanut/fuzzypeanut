@@ -130,10 +130,25 @@ written = read(copy)
 assert written == read(profile) == read(other)
 assert written["installation"] == {"hosts": own["hosts"], "addresses": ["203.0.113.7/32"]} and written["allowPublicHosts"] is True
 assert written["servers"][1] == {**outside, "host": "proxy.example.test", "addresses": ["10.1.3.0/24", "fd12::5/128"], "tls": True}
-for helm in (False, True):
-    assert configure("approvals", "household", *"abcdef", helm=helm).returncode == 0
+for networks, offered in (("abcde", False), ("abcdef", True)):
+    assert configure("approvals", "household", *networks, helm=False).returncode == 0
+    assert ("model-servers" in read(root / "controller" / "application-inputs.json")["egressProfiles"]) is offered
+assert configure("approvals", "household", helm=True).returncode == 0
 assert read(copy) == read(profile) == written
-print("PASS the list reaches every plugin that has the profile, and a rerun keeps it")
+print("PASS the list reaches every plugin that has the profile, and a rerun keeps it; without its network the profile is missing")
+KEY = Path("/tmp/key").read_text()
+both = models({"servers": [{**outside, "ca": "A comment\n" + CA.replace("\n", "\r\n") + CA}]})
+assert both.returncode == 0 and read(copy)["servers"][0]["ca"] == CA + CA, both
+broken = CA.replace("MII", "MIJ", 1)
+for ca in (CA + broken, broken, CA + CA[:200], CA + "-----BEGIN CERTIFICATE-----\n", CA + KEY, KEY + CA, KEY, "", None, [CA],
+           CA.replace("-----END CERTIFICATE-----", "")):
+    answer = models({"servers": [{**outside, "ca": ca}]})
+    assert answer.returncode and not answer.stdout and "Traceback" not in answer.stderr and "PRIVATE" not in answer.stderr, (ca, answer)
+assert read(copy)["servers"][0]["ca"] == CA + CA
+print("PASS each certificate is read, and a damaged one or a private key is refused")
+wide = models({"servers": [{**inside, "addresses": ["10.0.0.0/8"]}]})
+assert wide.returncode == 0 and "own Pods" in wide.stderr and "own Pods" not in models({"servers": [inside]}).stderr
+assert models({"allowPublicHosts": True, "installation": own, "servers": [inside, outside]}).returncode == 0
 for given in ("", "[]", "null", {"other": 1}, {"allowPublicHosts": True}, {"allowPublicHosts": 1}, {"servers": {}}, {"servers": [1]},
               {"allowPublicHosts": True, "installation": {"hosts": [], "addresses": ["203.0.113.7"]}}, {"installation": {"hosts": []}},
               {"servers": [inside, inside]}, {"servers": [{**inside, "port": n} for n in range(1, 34)]},

@@ -44,7 +44,8 @@ chmod 600 "$settings"
 [[ "$(export FP_FILES_EXTERNAL_STORAGE=1 FP_MAIL_PUBLIC_HOSTS=1; source <(header); echo "$FP_FILES_EXTERNAL_STORAGE$FP_MAIL_PUBLIC_HOSTS")" == 00 ]]
 take() { source <(sed -n "/^$1() {\$/,/^}\$/p" "$suite"); declare -F "$1" >/dev/null; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-for function in save_setting egress_network egress_networks calendar_subscriptions_open model_servers_open server_address show_outside_access teardown; do take "$function"; done
+for function in save_setting egress_network egress_networks calendar_subscriptions_open model_servers_open model_network_free server_address show_outside_access teardown; do take "$function"; done
+source <(grep '^model_servers_used() {' "$suite")
 export FP_MAIL_PUBLIC_HOSTS=0 FP_FILES_EXTERNAL_STORAGE=0 FP_CONTACTS_MIGRATION=0
 saved=$(grep -v FP_MAIL "$settings")
 save_setting FP_MAIL_PUBLIC_HOSTS 1
@@ -65,20 +66,20 @@ source <(grep '^recorded_applications() {' "$suite")
 echo 'PASS a backup asks for no image of the AI plugin, which is not one of the default applications'
 
 network() { docker network inspect "${project}_$1" --format "{{.$2}}"; }
-kinds() { local name; for name in mail calendar files-external contacts-migration models; do network "$name" Internal; done | paste -sd ' '; }
+kinds() { local name; for name in mail calendar files-external contacts-migration models; do network "$name" Internal 2>/dev/null | grep . || echo none; done | paste -sd ' '; }
 stop_workload() { docker stop -t 0 "$project-$1" >/dev/null 2>&1 || true; }
 stop_applications() { :; }
 dc() { :; }
 FP_MAIL_PUBLIC_HOSTS=0 FP_FILES_EXTERNAL_STORAGE=0
 egress_networks
-[[ "$(kinds)" == 'true true true true true' ]]
+[[ "$(kinds)" == 'true true true true none' ]]
 printf 'fence\n%s\nrequest\n' "$project-calendar" >"$state/workload-calendar"
 workload() { docker run -d --name "$project-calendar" --network "${project}_calendar" --entrypoint sleep "$python_image" 600 >/dev/null; }
 workload
 kept=$(network mail Id)
 echo '[{"origin":"https://calendar.example.test:8443","cidr":"192.88.99.10/32","ports":[8443]}]' >"$state/calendar-subscriptions.json"
 egress_networks
-[[ "$(kinds)" == 'true false true true true' && "$(network mail Id)" == "$kept" ]]
+[[ "$(kinds)" == 'true false true true none' && "$(network mail Id)" == "$kept" ]]
 if docker inspect "$project-calendar" >/dev/null 2>&1; then echo 'the container kept its earlier network' >&2; exit 1; fi
 show_outside_access >"$work/out"
 grep -qx 'calendar-subscriptions   https://calendar.example.test:8443 (192.88.99.10)' "$work/out"
@@ -89,12 +90,25 @@ egress_networks
 [[ "$(network calendar Id)" == "$opened" && "$(docker inspect "$project-calendar" --format '{{.State.Running}}')" == true ]]
 echo '[]' >"$state/calendar-subscriptions.json"
 egress_networks
-[[ "$(kinds)" == 'true true true true true' ]]
+[[ "$(kinds)" == 'true true true true none' ]]
 FP_MAIL_PUBLIC_HOSTS=1 FP_FILES_EXTERNAL_STORAGE=1
 echo '{"public":false,"servers":[{"host":"ollama","port":11434,"cidrs":["10.1.2.3/32"]}]}' >"$state/model-servers.json"
 show_outside_access | grep -qx 'model-servers            ollama:11434'
 egress_networks
 [[ "$(kinds)" == 'false true false true false' && "$(network calendar Internal)" == true ]]
+other() { docker run -d --name "$project-calendar" --network "${project}_models" "$@" --entrypoint sleep "$python_image" 600 >/dev/null; }
+opened=$(network models Id)
+other
+if (model_network_free 0) 2>"$work/err"; then echo 'a used network would be replaced' >&2; exit 1; fi
+grep -q 'Nothing was changed' "$work/err"
+(model_network_free 1)
+docker rm -f "$project-calendar" >/dev/null
+other --label fuzzypeanut.io/execution=other
+if (model_network_free 1) 2>"$work/err"; then echo 'another plugin would keep the earlier list' >&2; exit 1; fi
+grep -q 'Another plugin uses the model servers' "$work/err"
+docker rm -f "$project-calendar" >/dev/null
+[[ "$(network models Id)" == "$opened" ]]
+echo 'PASS the AI plugin has a network only after the first list, and another user of it stops the command first'
 echo 'PASS a network opens only for the application whose access is allowed, and closes again'
 teardown
 if docker network inspect "${project}_mail" >/dev/null 2>&1 || docker network inspect "${project}_files-external" >/dev/null 2>&1 ||
