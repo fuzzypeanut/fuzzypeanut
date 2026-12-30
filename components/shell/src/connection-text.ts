@@ -17,11 +17,19 @@ export function stateText(grant: Pick<ServiceGrant, 'state' | 'reason'>): string
   return reason ? `Paused: ${reason}.` : 'Paused'
 }
 
-/** Who may call whom, in full sentences. */
+/** Who may do what, in full sentences. */
 export function directionTexts(grant: Pick<ServiceGrant, 'directions'>, consumer: string, provider: string): string[] {
-  const texts = [`${consumer} may call ${provider}.`]
-  if (grant.directions.includes('return')) texts.push(`${provider} may also call ${consumer}.`)
+  const texts = [`${consumer} may send data to ${provider} and read its answers.`]
+  if (grant.directions.includes('return')) texts.push(`${provider} may also ask ${consumer} for data and send data to it.`)
   return texts
+}
+
+/** What ends with a withdrawal. A request has not allowed anything yet. */
+export function withdrawalText(grant: Pick<ServiceGrant, 'state' | 'directions'>, consumer: string, provider: string): string {
+  if (grant.state === 'requested') return `${consumer} gets no access to ${provider}. To ask again, somebody has to set up the connection again in ${consumer}.`
+  const ends = grant.directions.includes('return') ? `${consumer} and ${provider} can then no longer reach each other` : `${consumer} can then no longer reach ${provider}`
+  return `${ends} for this destination. A running transfer ends within 5 seconds, and whatever depends on the connection stops working. ` +
+    `Data that has already arrived stays where it is. Other connections and the people who use the applications are not affected.`
 }
 
 const refusals: Record<string, string> = {
@@ -31,7 +39,7 @@ const refusals: Record<string, string> = {
   PROVIDER_INACTIVE: 'The application that provides the service is disabled or not running. Enable it, then confirm.',
   INTERFACE_UNAVAILABLE: 'The running releases of the two applications do not support this connection. Update them, then confirm.',
   PROVIDER_NOT_SELECTED: 'Another provider is selected for this service. Select this one first, then confirm.',
-  GRANT_WITHDRAWN: 'This connection was withdrawn or its request ended. A new request is needed.',
+  GRANT_WITHDRAWN: 'This connection was withdrawn or its request ended. Set it up again in the application that asked for it.',
 }
 
 /** Why a change was refused. CONFIRMING tells the two operations apart, because only a confirmation reads the destination. */

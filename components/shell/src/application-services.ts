@@ -1,7 +1,7 @@
 // Requests of a mounted module to other applications (contracts/services/v1.md, "In the member's browser"). The module
 // names a plugin and an interface. The address, the organization and the limits come from here.
 import type {ApplicationServices} from '../../sdk-typescript/src/index.ts'
-import {ApiError, isCanonicalApiPath, request as platformRequest} from '../../sdk-typescript/src/transport.ts'
+import {ApiError, isCanonicalApiPath, OUTCOME_UNKNOWN, request as platformRequest} from '../../sdk-typescript/src/transport.ts'
 
 export const answerLimit = 4 * 1024 * 1024
 /** How old the member's list of providers may be, counted from the moment it was asked for. */
@@ -84,7 +84,12 @@ export function applicationServices({organization, consumer, signal}:
       if (!offered(offer, method, path.split('?')[0])) throw new ApiError(0, 'OPERATION_UNKNOWN')
       headers.set('X-FP-Organization', organization)
       const limit = typeof maxBytes === 'number' && maxBytes > 0 && maxBytes < answerLimit ? maxBytes : answerLimit
-      return limited(await fetch(address, {method, body, headers, signal: ending, credentials: 'same-origin', redirect: 'error', cache: 'no-store'}), limit)
+      try {
+        return limited(await fetch(address, {method, body, headers, signal: ending, credentials: 'same-origin', redirect: 'error', cache: 'no-store'}), limit)
+      } catch (failure) {
+        // The provider may have done it.
+        throw method === 'GET' || ending.aborted ? failure : new ApiError(0, OUTCOME_UNKNOWN)
+      }
     }
   })
 }

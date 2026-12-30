@@ -51,6 +51,7 @@ class Application:
         self.seen, self.verified = [], []
         self.release, self.entered = Event(), []
         self.next_grant = None  # the grant with which /chain calls on
+        self.availability = "available"
         application = {"workloadIdentity": identity, "authorizationOrigin": "https://localhost:8445", "services": {"origin": "https://localhost:8449"}}
         self.services = (RustServices(folder, application, self.key, CA) if PROGRAM.exists()
                          else Services.from_application(application, self.key.sign, cafile=CA))
@@ -67,6 +68,10 @@ class Application:
         self.seen.append((method, operation, headers))
         if operation == "/upload":
             return 200, b"{}"
+        if operation.startswith("/destinations/") and headers.get("X-FP-Service-Call") is None:
+            identifier = operation.removeprefix("/destinations/")
+            return (200, json.dumps({"destinationId": identifier, "label": "Support", "availability": self.availability}).encode()
+                    ) if identifier == "queue-1" else (404, b"{}")
         try:
             call = self.services.verify(headers.get("X-FP-Service-Call"), method, operation, body, headers.get("Authorization"))
         except Refused:
@@ -140,7 +145,7 @@ class Application:
 def exercise(folder, organization, registry_command, registry_runtime, catalog, plugins, disable):
     """PLUGINS has the ID of each package by its short name. DISABLE withdraws the approval of one."""
     tls = ssl.create_default_context(cafile=CA)
-    keys = {name: Ed25519PrivateKey.generate() for name in ("registry", "identity", "services", "delegate", "provider")}
+    keys = {name: Ed25519PrivateKey.generate() for name in ("registry", "identity", "services", "delegate", "provider", "administration")}
     files = {name: public_key(key, folder / f"live-{name}.pub") for name, key in keys.items()}
 
     def database(number, component, role):
@@ -204,7 +209,8 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         identity_admin = dict(os.environ, FP_DATABASE_URL_FILE=str(database("second", "identity", "migration")))
         identity = "/app/fp-identity"
         subprocess.run([identity, "migrate"], env=identity_admin, check=True)
-        trust = {"live-gateway": {"public_key_file": files["identity"], "scopes": ["identity:delegate", "identity:delegate-on-behalf"]},
+        trust = {"live-gateway": {"public_key_file": files["identity"], "scopes": ["identity:delegate", "identity:delegate-on-behalf", "identity:inspect"]},
+                 "admin-gateway": {"public_key_file": files["administration"], "scopes": ["identity:delegate", "identity:inspect"]},
                  "live-provider": {"public_key_file": files["provider"], "scopes": ["identity:establish"]}}
         for name, application in applications.items():
             trust[application.identity] = {"public_key_file": public_key(application.key, folder / f"live-{name}.pub"),
@@ -246,7 +252,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
                 "members": {member: {"groupIds": [], "scopes": {"allow": [MANAGE, *permissions.values()]}} for member in members},
                 "entitlements": [{"actorId": member, "effect": "allow", "action": action, "resource": {
                     "organizationId": organization, "owner": owner, "type": kind, "id": identifier, "capabilityVersion": "1.0.0"}}
-                    for member in members for action, owner, kind, identifier in rights]}))
+                    for member in members for action, owner, kind, identifier in rights if (member, action) != (members[2], MANAGE)]}))
             subprocess.run([authorization, "install-policy", "fixture", organization, str(revision), str(folder / "live-policy")], env=admin,
                            check=True, stdout=subprocess.DEVNULL)
 
@@ -266,6 +272,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         scoped = lambda issuer, name, kid: {"issuer": issuer, "keyId": kid, "privateKeyFile": private_key(keys[name], folder / f"live-{name}.der", Encoding.DER)}
         authority = lambda port: {"origin": f"https://localhost:{port}", "caFile": CA}
         for principal, name, kid, file in (("live-gateway", "identity", "identity-key", "live-identity-trust"),
+                                           ("admin-gateway", "administration", "administration-key", "live-identity-trust"),
                                            ("live-services", "services", "services-key", "live-authorization-trust")):
             current = json.loads((folder / file).read_text())
             current[principal]["keys"] = {kid: files[name]}
@@ -274,6 +281,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         (folder / "live-gateway.json").write_text(json.dumps({
             "publicOrigin": "https://localhost:8446", "registry": authority(8443), "identity": authority(8444), "authorization": authority(8445),
             "registryKey": scoped("gateway", "registry", "gateway-key"), "identityKey": scoped("live-gateway", "identity", "identity-key"),
+            "sessionKey": scoped("live-gateway", "identity", "identity-key"),
             "serviceKey": scoped("live-services", "services", "services-key"),
             "workloads": {application.identity: {"origin": f"https://localhost:{application.port}", "caFile": CA, "clientIdentityFile": str(client),
                 "candidate": routes[name]["destination"]["candidate"], "image": routes[name]["destination"]["image"]}
@@ -288,6 +296,22 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             assert gateway.poll() is None
             try:
                 assert ask(8449, "/", method="GET")[0] == 404
+                break
+            except OSError:
+                time.sleep(.05)
+
+        administrative = json.loads((folder / "live-gateway.json").read_text())
+        del administrative["serviceKey"]
+        (folder / "live-administration.json").write_text(json.dumps({**administrative, "administrationOnly": True,
+            "publicOrigin": "https://administration.example", "applicationOrigin": "https://localhost:8446",
+            "identityKey": scoped("admin-gateway", "administration", "administration-key"),
+            "sessionKey": scoped("admin-gateway", "administration", "administration-key")}))
+        admin_gateway = stack.enter_context(service("/app/fp-gateway", dict(os.environ, FP_GATEWAY_LISTEN="127.0.0.1:8447",
+            FP_GATEWAY_CONFIG_FILE=str(folder / "live-administration.json"))))
+        for _ in range(100):
+            assert admin_gateway.poll() is None
+            try:
+                ask(8447, "/", method="GET")
                 break
             except OSError:
                 time.sleep(.05)
@@ -331,6 +355,52 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
                 assert (type(error), error.code) == (kind, code), (type(error).__name__, error.code, "instead of", kind.__name__, code)
             else:
                 raise AssertionError(f"{code} expected")
+
+        # A grant from the request in the page to its withdrawal, for people with the permission and without it
+        people = [session(0), session(2)]
+        def page(method, path, body=None, port=8446, member=0):
+            origin, cookie = ("https://administration.example", "__Host-fp_admin_session") if port == 8447 else ("https://localhost:8446", "__Host-fp_session")
+            return ask(port, path, None, body if body is not None else b"", method, {"Host": origin.removeprefix("https://"), "Origin": origin,
+                       "Cookie": f"{cookie}={people[member]}", "X-FP-Organization": organization})
+        base, administration = "/api/v1/services/grants", "/api/v1/admin/connections"
+        status, found = page("GET", f"/api/v1/services/providers?consumer={plugins['courier']}&interface=fp.mail.receiver&major=1", member=1)
+        assert status == 200 and [item["pluginId"] for item in found["providers"]] == [plugins["desk"], plugins["helpdesk"]], (status, found)
+        assert {"method": "GET", "path": "/destinations/{destinationId}"} in found["providers"][0]["operations"], found
+        wanted = {"requestId": str(uuid4()), "consumer": plugins["courier"], "provider": plugins["desk"], "interface": "fp.mail.receiver", "major": 1,
+                  "destinationId": "queue-1", "directions": ["call", "return"]}
+        asked = len(desk.seen)
+        assert page("POST", base, wanted, member=1)[0] == 403 and page("GET", base, member=1)[0] == 403
+        assert len(desk.seen) == asked, "the provider is not asked for somebody without the permission"
+        assert page("POST", base, {**wanted, "destinationId": "queue-2"})[0] == 403
+        desk.availability = "unavailable"
+        assert page("POST", base, wanted) == (409, {"code": "DESTINATION_UNAVAILABLE"})
+        desk.availability = "available"
+        status, requested = page("POST", base, wanted)
+        assert (status, requested["state"], requested["createdBy"]) == (200, "requested", members[0]), (status, requested)
+        assert page("POST", base, wanted) == (200, requested)
+        path, revision = f"{administration}/{requested['grantId']}", {"revision": requested["revision"]}
+        fails(Refused, "NOT_CONFIRMED", courier.services.call, requested["grantId"], "POST", "/deliveries")
+        assert page("POST", path + "/confirm", revision)[0] == 404, "only the administrative Gateway confirms"
+        assert page("POST", path + "/confirm", revision, 8447, member=1)[0] == 403
+        status, shown = page("GET", administration, port=8447)
+        assert status == 200 and [item["destinationLabel"] for item in shown["connections"]] == ["Support"], (status, shown)
+        # The proof that the provider got for this question opens nothing else.
+        given = desk.seen[-1][2]["Authorization"].removeprefix("Bearer ")
+        def onwards(proof):
+            return desk.services.call_for_member(proof, plugins["courier"], COURIER_TOOLS, 1, "POST", "/member/echo")
+        fails(Refused, "CALL_DENIED", onwards, given)
+        assert onwards(delegation(people[0], "desk")).json()["member"] == members[0]
+        policy(1, desk_allowed=False)
+        assert page("POST", path + "/confirm", revision, 8447)[0] == 403
+        policy(2)
+        status, confirmed = page("POST", path + "/confirm", revision, 8447)
+        assert (status, confirmed["state"], confirmed["confirmedBy"]) == (200, "valid", members[0]), (status, confirmed)
+        assert page("POST", path + "/confirm", revision, 8447) == (200, confirmed)
+        assert courier.services.grant_states([requested["grantId"]]).allows(requested["grantId"])
+        status, withdrawn = page("DELETE", f"{base}/{requested['grantId']}?revision={confirmed['revision']}")
+        assert (status, withdrawn["state"]) == (200, "withdrawn"), (status, withdrawn)
+        fails(Refused, "GRANT_WITHDRAWN", courier.services.call, requested["grantId"], "POST", "/deliveries")
+        print("PASS live: people request a grant in the page, confirm it in the administration, and withdraw it, each with their own access")
 
         # Discovery, a grant and its state
         assert [item.plugin_id for item in courier.services.providers("fp.mail.receiver", 1)] == [plugins["desk"], plugins["helpdesk"]]
@@ -378,9 +448,9 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             return caller.services.call_for_member(delegation(handle, by), plugins["desk"], TOOLS, 1, "POST", f"/member/{action}", body=b"x")
         assert for_member("echo").json() == {"caller": plugins["courier"], "depth": 1, "member": members[0], "size": 1, "destination": None, "direction": None}
         fails(Refused, "CALL_DENIED", for_member, "echo", by="single")
-        policy(1, desk_allowed=False)
+        policy(3, desk_allowed=False)
         fails(Refused, "CALL_DENIED", for_member, "echo")
-        policy(2)
+        policy(4)
         start = time.monotonic()
         desk.release.clear()
         fails(Unknown, "OUTCOME_UNKNOWN", for_member, "slow")

@@ -3,8 +3,8 @@
  * `context.services` instead.
  *
  * This file imports nothing and needs only `fetch` and Web Crypto, so a backend without the package can keep a copy of
- * it. The workload's key stays with the application: `sign` gets the bytes and returns the Ed25519 signature. The SDK
- * repeats nothing.
+ * it, and for that it passes the strict options of tsc too. The workload's key stays with the application: `sign` gets
+ * the bytes and returns the Ed25519 signature. The SDK repeats nothing.
  */
 
 export const TOKEN_HEADER = 'X-FP-Service-Call'
@@ -32,7 +32,7 @@ export class ServiceError extends Error {
   readonly kind: ErrorKind
   readonly code: string
   /** Seconds. */
-  readonly retryAfter?: number
+  readonly retryAfter?: number | undefined
 
   constructor(kind: ErrorKind, code: string, retryAfter?: number) {
     super(code)
@@ -89,7 +89,13 @@ export interface GrantStates {
 }
 
 /** An answer of the provider, with whatever status it chose. */
-export interface Answer { status: number; body: Uint8Array; contentType?: string; contentRange?: string; retryAfter?: string }
+export interface Answer {
+  status: number
+  body: Uint8Array
+  contentType?: string | undefined
+  contentRange?: string | undefined
+  retryAfter?: string | undefined
+}
 
 export interface CallRequest {
   method: string
@@ -109,11 +115,13 @@ export interface ServicesOptions {
   workloadIdentity: string
   authorizationOrigin: string
   /** `services.origin` of application.json. Without it every call ends with `unavailable`. */
-  servicesOrigin?: string
+  servicesOrigin?: string | undefined
   sign: (message: Uint8Array) => Uint8Array | Promise<Uint8Array>
   /**
-   * `fetch` that trusts the platform's certificate authority and nothing else, and uses no proxy. In Bun:
-   * `(url, init) => fetch(url, {...init, tls: {ca}})`
+   * `fetch` that trusts the platform's certificate authority and nothing else, and uses no proxy. In Bun
+   * `(url, init) => fetch(url, {...init, proxy: false, tls: {ca}} as RequestInit)`. Without `proxy: false`,
+   * and also with an empty value or null, it takes a proxy from HTTPS_PROXY. Removing the proxy variables from
+   * process.env at the start works too. Test both in the runtime that you ship.
    */
   fetch: Transport
 }
@@ -140,8 +148,8 @@ interface Reply { status: number; headers: Headers; body: Uint8Array }
 export class Services {
   #options: ServicesOptions
   #authorization: string
-  #services?: string
-  #parent?: string
+  #services: string | undefined
+  #parent: string | undefined
 
   constructor(options: ServicesOptions, parent?: ServiceCall) {
     this.#options = options
@@ -284,7 +292,7 @@ export class Services {
   /** One request, with one limit for all of it. */
   async #exchange(url: string, method: string, headers: Record<string, string>, body: Uint8Array<ArrayBuffer>, limit: number): Promise<Reply> {
     // `keepalive: false` makes Bun open a connection for this request, so none that has just ended can lose it.
-    const response = await this.#options.fetch(url, {method, headers, body: body.length ? body : undefined, redirect: 'error',
+    const response = await this.#options.fetch(url, {method, headers, body: body.length ? body : null, redirect: 'error',
       keepalive: false, signal: AbortSignal.timeout(limit)})
     const parts: Uint8Array[] = []
     let length = 0
@@ -359,7 +367,7 @@ function grantState(value: Fields): GrantState {
 /** The unverified subject of a delegation, only to compare it with the verified member. */
 function subject(authorization: string): string {
   try {
-    const claims = authorization.replace(/^Bearer /, '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const claims = authorization.replace(/^Bearer /, '').split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/')
     return uuid((JSON.parse(atob(claims)) as Fields).sub)
   } catch { throw denied() }
 }

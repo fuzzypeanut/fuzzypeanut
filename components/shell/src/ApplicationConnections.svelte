@@ -6,7 +6,7 @@
   import Status from '../../design-system/src/Status.svelte'
   import Table from '../../design-system/src/Table.svelte'
   import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
-  import {directionTexts, refusalText, stateText} from './connection-text'
+  import {directionTexts, refusalText, stateText, withdrawalText} from './connection-text'
 
   let {organization}: {organization: string} = $props()
   let items = $state<Connection[]>()
@@ -20,6 +20,8 @@
 
   const requests = $derived(items?.filter(item => item.grant.state === 'requested') ?? [])
   const grants = $derived(items?.filter(item => item.grant.state !== 'requested') ?? [])
+  // Two applications can have the same name.
+  const named = (name: string, id: string) => name === id ? id : `${name} (${id})`
   const at = (time: string) => new Date(time).toLocaleString()
 
   async function load(org: string, signal: AbortSignal) {
@@ -66,9 +68,9 @@
       if (signal.aborted) return
       opened = false
       await load(org, signal)
-      if (!signal.aborted && items) message = confirming
-        ? `${item.consumerName} is connected to ${item.providerName}.`
-        : `The connection from ${item.consumerName} to ${item.providerName} is withdrawn.`
+      const [from, to] = [named(item.consumerName, item.grant.consumer), named(item.providerName, item.grant.provider)]
+      if (!signal.aborted && items) message = confirming ? `${from} is connected to ${to}.`
+        : item.grant.state === 'requested' ? `The request to connect ${from} to ${to} is rejected.` : `The connection from ${from} to ${to} is withdrawn.`
     } catch (failure) {
       if (signal.aborted) return
       if (failure instanceof UnconfirmedWrite) {
@@ -96,16 +98,16 @@
 
 {#snippet scopeOf(item: Connection)}
   {#each directionTexts(item.grant, item.consumerName, item.providerName) as text (text)}<p>{text}</p>{/each}
-  <p><code>{item.grant.interface}</code>, version {item.grant.major}</p>
+  <p>Service <code>{item.grant.interface}</code>, version {item.grant.major}</p>
 {/snippet}
 
-<PageHeader title="Connections between applications" description="Which application may call another one without a member, and for which destination." />
+<PageHeader title="Connections between applications" description="Some applications work together on their own, also when nobody is signed in. You decide which application may reach which other one, and which place in it." />
 {#if error && !opened}<Status kind="error">{error}</Status>{/if}
 {#if message}<Status kind="success">{message}</Status>{/if}
 {#if items}
   <section class="fp-panel" aria-label="Requests">
     <h2>Requests</h2>
-    <p>An application asks for these connections. Each of them works only after you confirm it.</p>
+    <p>Somebody set up these connections in an application. Nothing is exchanged until you confirm. The destination is a place in the receiving application, such as a queue.</p>
     {#if requests.length}
       <Table caption="Requested connections" columns={['From', 'To', 'Destination', 'Allows', 'Requested', 'Actions']} rows={requests}
         key={item => item.grant.grantId}>
@@ -158,9 +160,10 @@
       <div><dt>Allows</dt><dd>{@render scopeOf(item)}</dd></div>
     </dl>
     {#if review.confirming}
-      <p>The applications then exchange data for this destination on their own, without a member. The connection belongs to the organization and stays when your account does not. You can withdraw it at any time.</p>
+      <p>The applications then do this by themselves, for the organization and not for a single person. People who can open this destination in {item.providerName} may see what arrives there. The connection stays until somebody withdraws it, also when your account is removed.</p>
     {:else}
-      <p>This is final. For a new connection the application has to ask again. Data that was already exchanged stays where it is.</p>
+      <p>{withdrawalText(item.grant, item.consumerName, item.providerName)}</p>
+      {#if item.grant.state !== 'requested'}<p>You cannot undo this. A new connection has to be set up in {item.consumerName} and confirmed here.</p>{/if}
     {/if}
     {#if error}<Status kind="error">{error}</Status>{/if}
     <div class="fp-actions"><Button primary disabled={busy} onclick={decide}>

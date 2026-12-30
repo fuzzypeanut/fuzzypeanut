@@ -55,7 +55,7 @@ test('a call is signed over exactly what is sent, and names the call that is bei
   await services.handling({callId: CALL}).callForMember('a.b.c', 'org.example.tracker', 'fp.mail.receiver', 1, {method: 'GET', operation: '/destinations'})
   const member = sent[1]
   assert.equal(member.url, SERVICES + '/internal/v1/services/member/org.example.tracker/fp.mail.receiver/v1/destinations')
-  assert.deepEqual([member.headers['X-FP-Delegation'], member.headers['X-FP-Parent-Call'], member.body], ['a.b.c', CALL, undefined])
+  assert.deepEqual([member.headers['X-FP-Delegation'], member.headers['X-FP-Parent-Call'], member.body], ['a.b.c', CALL, null])
   assert.equal(claims(member.headers.Authorization.slice(7)).command_digest,
     await commandDigest('GET', new URL(member.url).pathname, digest(''), 'a.b.c', CALL))
   assert.notEqual(claims(member.headers.Authorization.slice(7)).jti, jti)

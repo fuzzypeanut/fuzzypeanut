@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {answerLimit, applicationServices} from '../src/application-services.ts'
-import {directionTexts, refusalText, stateText} from '../src/connection-text.ts'
+import {directionTexts, refusalText, stateText, withdrawalText} from '../src/connection-text.ts'
 
 const mail = 'org.example.mail', tracker = 'org.example.tracker', wanted = 'fp.mail.receiver'
 const route = `/api/v1/plugins/${tracker}/receiver`
@@ -101,6 +101,12 @@ test('an answer ends at its limit, and a module can only lower it', async t => {
   assert.equal((await empty.services.request(tracker, wanted, 1, '/destinations')).status, 204)
 })
 
+test('a change without an answer is unknown, and a read is a plain failure', async t => {
+  const {services} = gateway(t, () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(services.request(tracker, wanted, 1, '/drafts', {method: 'POST'}), code('OPERATION_OUTCOME_UNKNOWN'))
+  await assert.rejects(services.request(tracker, wanted, 1, '/destinations'), TypeError)
+})
+
 test('requests end with the mount', async t => {
   const {services, controller, requests, lists} = gateway(t)
   await services.request(tracker, wanted, 1, '/destinations')
@@ -113,8 +119,12 @@ test('requests end with the mount', async t => {
 })
 
 test('the page says what a connection allows and why it does not work', () => {
-  assert.deepEqual(directionTexts({directions: ['call']}, 'Mail', 'Tracker'), ['Mail may call Tracker.'])
-  assert.deepEqual(directionTexts({directions: ['call', 'return']}, 'Mail', 'Tracker'), ['Mail may call Tracker.', 'Tracker may also call Mail.'])
+  assert.deepEqual(directionTexts({directions: ['call']}, 'Mail', 'Tracker'), ['Mail may send data to Tracker and read its answers.'])
+  assert.deepEqual(directionTexts({directions: ['call', 'return']}, 'Mail', 'Tracker'), ['Mail may send data to Tracker and read its answers.',
+    'Tracker may also ask Mail for data and send data to it.'])
+  assert.match(withdrawalText({state: 'valid', directions: ['call']}, 'Mail', 'Tracker'), /^Mail can then no longer reach Tracker .* within 5 seconds/)
+  assert.match(withdrawalText({state: 'paused', directions: ['call', 'return']}, 'Mail', 'Tracker'), /no longer reach each other/)
+  assert.match(withdrawalText({state: 'requested', directions: ['call']}, 'Mail', 'Tracker'), /^Mail gets no access to Tracker/)
   assert.match(stateText({state: 'requested', reason: 'NOT_CONFIRMED'}), /allows nothing yet/)
   assert.match(stateText({state: 'paused', reason: 'SET_ASIDE'}), /uninstalled/)
   assert.equal(stateText({state: 'paused', reason: 'constructor2'}), 'Paused')

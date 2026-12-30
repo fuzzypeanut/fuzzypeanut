@@ -127,7 +127,7 @@ export interface ApplicationServices {
   /**
    * A request for one of the interface's operations for browsers, with the status and body that the provider answers.
    * Without that provider or operation it fails with the ApiError code PROVIDER_UNAVAILABLE or OPERATION_UNKNOWN before
-   * anything is sent. Reading the body fails when it is longer than `maxBytes`, at most and by default 4 MiB.
+   * anything is sent. A change whose answer is lost fails with OPERATION_OUTCOME_UNKNOWN. Reading the body fails when it is longer than `maxBytes`, at most and by default 4 MiB.
    */
   request(pluginId: string, interfaceId: string, major: number, path: string,
     options?: RequestInit & {maxBytes?: number}): Promise<Response>
