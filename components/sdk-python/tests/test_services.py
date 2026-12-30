@@ -61,6 +61,19 @@ class ServicesTest(unittest.TestCase):
                 self.assertEqual(services.command_digest(case["method"], case["target"], digest, case["delegation"],
                                                          case["parentCall"]), case["commandDigest"])
 
+    def test_a_question_is_never_unknown(self):
+        self.platform(401, "unknown", "PROOF_REPLAYED")
+        self.answers.append((500, {}, b"oops"))
+        for _ in range(2):
+            with self.assertRaises(Retry):
+                self.services.grant_states([])
+
+    def test_a_wrong_header_value_is_not_sent(self):
+        for wrong in ({"content_type": "a\r\nb: c"}, {"accept": ""}, {"idempotency_key": chr(233)}, {"idempotency_key": " a"}):
+            with self.subTest(wrong), self.assertRaises(ValueError):
+                self.services.call(str(uuid4()), "POST", "/a", **wrong)
+        self.assertEqual(self.sent, [])
+
     def test_a_call_is_bound_and_names_its_parent_only_inside(self):
         grant = {"grantId": str(uuid4()), "revision": 2, "destinationId": "a", "direction": "call"}
         value = self.verified(grant=grant)

@@ -17,6 +17,7 @@ IDEMPOTENT = {f"{OFFICE}/resources": (201, FIXTURE["officeResource"]),
               "/api/v1/admin/accounts": (200, {"accountId": "00000000-0000-4000-8000-000000000002"})}
 REPLAY = FIXTURE["idempotencyCases"]["replayConflict"]
 ERRORS = {case["name"]: case for case in FIXTURE["errorCases"]}
+SERVICE = "6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11"
 replays = {}
 questions = {}
 answered = set()
@@ -91,7 +92,58 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def service_call(self, body):
+        """Calls between applications (PRD 0100). The operation chooses how the answer ends."""
+        proof = self.headers["Authorization"].removeprefix("Bearer ")
+        claims = json.loads(urlsafe_b64decode(proof.split(".")[1] + "=="))
+        digest = lambda data: urlsafe_b64encode(sha256(data).digest()).rstrip(b"=").decode()
+        verifying = self.path.endswith("/service-calls/verify")
+        if verifying:
+            expected = digest(self.received)
+        else:
+            assert self.headers["X-FP-Content-Digest"] == digest(self.received)
+            member = self.headers.get("X-FP-Delegation")
+            expected = digest("\n".join(("fp.service-call.v1", self.command, self.path, digest(self.received),
+                                         digest(member.encode()) if member else "", self.headers.get("X-FP-Parent-Call", ""))).encode())
+        assert (claims["command_digest"], claims["scope"]) == (
+            expected, "authorization:service-check" if verifying else "authorization:service-call"), "the proof binds something else"
+        mode = urlsplit(self.path).path.rsplit("/", 1)[1]
+        questions[mode] = questions.get(mode, 0) + 1
+        call = {"callId": SERVICE, "depth": 1, "organizationId": "home", "callerPluginId": "org.example.mail", "interface": "fp.mail.receiver", "major": 1}
+        grant = {"grantId": SERVICE, "revision": 2, "destinationId": "a", "direction": "call"}
+        if verifying:
+            answers = {"/grant": {**call, "grant": grant}, "/member": {**call, "memberId": SERVICE}, "/both": {**call, "grant": grant, "memberId": SERVICE},
+                       "/deep": {**call, "depth": 4, "grant": grant}}
+            if body["operation"] in answers:
+                self.emit(200, answers[body["operation"]])
+            else:
+                self.emit(503 if body["operation"] == "/down" else 403, {"code": "CALL_DENIED"})
+        elif mode == "state":
+            self.emit(200, {"applicationActive": True, "grants": [
+                {"grantId": item, "state": "unknown"} if number else {
+                    "grantId": item, "state": "valid", "revision": 3, "consumer": "org.example.mail", "provider": "org.example.desk",
+                    "interface": "fp.mail.receiver", "major": 1, "destinationId": "a", "directions": ["call", "return"]}
+                for number, item in enumerate(body["grantIds"])]})
+        elif mode == "providers":
+            self.emit(401, {"class": "unknown", "code": "PROOF_REPLAYED"})
+        elif mode in ("busy", "wrong"):
+            self.emit(503, {"class": "retry" if mode == "busy" else "perhaps", "code": "CALL_LIMIT", "retryAfterSeconds": 15})
+        elif mode == "redirect":
+            self.emit(307, {}, [("Location", "/api/v1/fixture/no-forward"), ("X-FP-Service-Result", "provider")])
+        else:
+            data = {"large": bytes(4 * 1024 * 1024 + 1), "full": bytes(4 * 1024 * 1024)}.get(mode, json.dumps(
+                {name: self.headers.get(name) for name in ("Accept", "Content-Type", "Idempotency-Key", "X-FP-Parent-Call", "Content-Length")}).encode())
+            self.send_response(409)
+            self.send_header("X-FP-Service-Result", "provider")
+            self.send_header("Content-Range", "bytes 0-1/2")
+            self.send_header("Content-Length", str(len(data) + (mode == "short")))
+            self.end_headers()
+            self.wfile.write(data)
+
     def do_GET(self):
+        if self.path.startswith("/internal/v1/services/"):
+            self.received = b""
+            return self.service_call(None)
         target = urlsplit(self.path)
         query = parse_qs(target.query)
         if self.headers.get("Authorization") not in PROOFS:
@@ -127,7 +179,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.body()
-        if self.error_case(self.path):
+        if self.path.startswith("/internal/v1/services/") or self.path.endswith("/service-calls/verify"):
+            self.service_call(body)
+        elif self.error_case(self.path):
             pass
         elif self.path in IDEMPOTENT and self.headers.get("Authorization") in PROOFS:
             self.idempotent(self.path, body)

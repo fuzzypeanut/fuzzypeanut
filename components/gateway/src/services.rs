@@ -12,6 +12,8 @@ const PREFIX: &str = "/internal/v1/services/";
 const BODY_LIMIT: usize = REQUEST_LIMIT;
 const ANSWER_LIMIT: usize = 4 * 1024 * 1024;
 const QUESTION_LIMIT: usize = 16 * 1024;
+/// The path below the offered route with its query, as Authorization accepts it.
+const OPERATION_LIMIT: usize = 2048;
 const REPLY_LIMIT: usize = 1024 * 1024;
 const GRANT_TIME: Duration = Duration::from_secs(20);
 const MEMBER_TIME: Duration = Duration::from_secs(5);
@@ -448,6 +450,10 @@ async fn run(app: Arc<App>, request: Request) -> Outcome<Response> {
     let delegation = one(headers, "x-fp-delegation")?;
     let parent = one(headers, "x-fp-parent-call")?;
     if delegation.is_some() != matches!(target, Target::Member { .. }) { return Err(failed("INVALID_REQUEST")); }
+    // Authorization refuses these as well, but its answer would read here like a fault that passes.
+    if parent.is_some_and(|id| Uuid::parse_str(id).is_err()) { return Err(failed("INVALID_REQUEST")); }
+    if let Target::Grant(_, operation) | Target::Member { operation, .. } = &target
+        && query(operation, parts.uri.query()).len() > OPERATION_LIMIT { return Err(failed("INVALID_REQUEST")); }
     let proof = one(headers, "authorization")?.and_then(|value| value.strip_prefix("Bearer "))
         .filter(|proof| proof.len() <= 4096).ok_or_else(|| failed("PROOF_INVALID"))?;
     let limit = if question { QUESTION_LIMIT } else { BODY_LIMIT };
@@ -1023,6 +1029,13 @@ mod tests {
         let mut both = by_grant("POST", "/deliveries", b"");
         both.headers_mut().insert("x-fp-delegation", "a.b.c".parse().unwrap());
         assert_eq!(refused(&app, both).await, is(400, "refused", "INVALID_REQUEST"));
+        // What Authorization would refuse must not look like a fault that passes.
+        let mut parent = by_grant("POST", "/deliveries", b"");
+        parent.headers_mut().insert("x-fp-parent-call", "other".parse().unwrap());
+        assert_eq!(refused(&app, parent).await, is(400, "refused", "INVALID_REQUEST"));
+        let long = |length: usize| format!("/deliveries?{}", "a".repeat(length - 12));
+        assert_eq!(refused(&app, by_grant("POST", &long(2049), b"")).await, is(400, "refused", "INVALID_REQUEST"));
+        assert_eq!(handle(State(app.clone()), by_grant("POST", &long(2048), b"")).await.status(), StatusCode::OK);
     }
 
     #[tokio::test]

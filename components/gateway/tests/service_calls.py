@@ -1,6 +1,6 @@
 """Calls between applications (PRD 0100) with the real Registry, Identity, Authorization and Gateway.
 
-Both applications use the Python SDK. Their packages are signed and approved; only their activation is a fixture. The
+The applications use the Python SDK, or the Rust SDK if its test program is there (FP_TEST_SERVICES_PEER). Their packages are signed and approved; only their activation is a fixture. The
 second capability has operations of every kind, so that the edges can be tried that no platform interface has.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 import psycopg
 
 from forwarding import await_ready, private_key, public_key, service
+from services_peer import PROGRAM, RustServices
 from fuzzypeanut_sdk.services import Refused, Retry, ServiceError, Services, Unavailable, Unknown, _encode, handling
 
 CA, CERT, KEY = "/fixture/ca.crt", "/run/fp/tls.crt", "/run/fp/tls.key"
@@ -44,15 +45,15 @@ def tools_contract():
 class Application:
     """A workload with its own key, the SDK, and a server that only the Gateway's certificate can reach."""
 
-    def __init__(self, name, port, prefix, identity):
+    def __init__(self, folder, name, port, prefix, identity):
         self.name, self.port, self.prefix, self.identity = name, port, prefix, identity
         self.key = Ed25519PrivateKey.generate()
         self.seen, self.verified = [], []
         self.release, self.entered = Event(), []
         self.next_grant = None  # the grant with which /chain calls on
-        self.services = Services.from_application(
-            {"workloadIdentity": identity, "authorizationOrigin": "https://localhost:8445",
-             "services": {"origin": "https://localhost:8449"}}, self.key.sign, cafile=CA)
+        application = {"workloadIdentity": identity, "authorizationOrigin": "https://localhost:8445", "services": {"origin": "https://localhost:8449"}}
+        self.services = (RustServices(folder, application, self.key, CA) if PROGRAM.exists()
+                         else Services.from_application(application, self.key.sign, cafile=CA))
 
     def readiness(self, challenge):
         now = int(time.time())
@@ -167,6 +168,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             connection.close()
 
     catalog("controller-key", "admit-gateway", "gateway", organization, "gateway-key", files["registry"])
+    print(f"The applications use the {'Rust' if PROGRAM.exists() else 'Python'} SDK")
     with ExitStack() as stack:
         def run(command, port, **environment):
             process = stack.enter_context(service(command, dict(os.environ, **{name: str(value) for name, value in environment.items()})))
@@ -194,7 +196,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         for number, (name, plugin) in enumerate(plugins.items()):
             status, routes[name] = resolve(plugin)
             assert status == 200, (name, status, routes[name])
-            applications[name] = Application(plugin, 8451 + number, routes[name]["route"]["prefix"],
+            applications[name] = Application(folder, plugin, 8451 + number, routes[name]["route"]["prefix"],
                                              routes[name]["destination"]["workloadIdentity"])
         courier, desk, helpdesk, single = (applications[name] for name in ("courier", "desk", "helpdesk", "single"))
 
@@ -325,8 +327,8 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         def fails(kind, code, action, *arguments, **options):
             try:
                 action(*arguments, **options)
-            except kind as error:
-                assert error.code == code, (error.code, code)
+            except ServiceError as error:
+                assert (type(error), error.code) == (kind, code), (type(error).__name__, error.code, "instead of", kind.__name__, code)
             else:
                 raise AssertionError(f"{code} expected")
 

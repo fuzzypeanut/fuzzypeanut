@@ -17,7 +17,10 @@ if [ "${FP_TEST_CATALOG_ONLY:-0}" = 1 ]; then
  components=registry
  unset FP_TEST_HANDOFF FP_TEST_HANDOFF_CLIENT FP_TEST_READINESS FP_TEST_GATEWAY
  # Calls between applications (PRD 0100): the four services and signed packages, whose activation is a fixture.
- if [ "${FP_TEST_SERVICES:-0}" = 1 ]; then components="registry identity authorization gateway"; fi
+ if [ "${FP_TEST_SERVICES:-0}" = 1 ]; then components="registry identity authorization gateway"
+  # The Rust SDK's example services_peer: the applications use it instead of the Python SDK.
+  if [ -n "${FP_TEST_SERVICES_PEER:-}" ]; then cp "$FP_TEST_SERVICES_PEER" "$root/bin/fp-services-peer"; fi
+ fi
 else
  export FP_TEST_HANDOFF=1 FP_TEST_HANDOFF_CLIENT=1 FP_TEST_READINESS=1 FP_TEST_GATEWAY=1
 fi

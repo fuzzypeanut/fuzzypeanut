@@ -31,6 +31,7 @@ METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 GRANT_SECONDS, MEMBER_SECONDS, QUESTION_SECONDS = 22.0, 7.0, 4.0
 _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+_HEADER = re.compile(r"[!-~](?:[ -~]*[!-~])?")
 _CODE = re.compile(r"[A-Z][A-Z_]{0,63}")
 _parent: ContextVar[str | None] = ContextVar("fp_parent_call", default=None)
 
@@ -273,6 +274,8 @@ class Services:
               idempotency_key: str | None, delegation: str | None, seconds: float) -> Answer:
         if method not in METHODS or len(body) > MAX_BODY:
             raise ValueError("An allowed method and a body of at most 4 MiB are required")
+        if not all(_HEADER.fullmatch(value) for value in (accept, content_type, idempotency_key) if value is not None):
+            raise ValueError("A header has printable ASCII characters only")
         headers = {"Accept": accept}
         if content_type is not None:
             headers["Content-Type"] = content_type
@@ -289,10 +292,10 @@ class Services:
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         try:
             status, _, raw = self._send("POST", "/internal/v1/services/" + path, headers, body, None, QUESTION_SECONDS)
+            if status != 200:
+                _failure(raw)
         except Unknown:
             raise Retry("PLATFORM_UNAVAILABLE") from None  # A question changes nothing.
-        if status != 200:
-            _failure(raw)
         try:
             return json.loads(raw)
         except ValueError:
