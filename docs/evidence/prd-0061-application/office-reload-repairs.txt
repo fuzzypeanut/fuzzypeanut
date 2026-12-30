@@ -1,0 +1,92 @@
+The Office step with two repairs against needless reloads, on 2026-12-30. AMD64, Compose. In the first seven runs all containers of the
+installation and the test browsers were limited to logical processors 0-3 (2 cores with 2 threads each) of a development host with 16.
+One installation, one run after the other in the order of the tables, no other test of mine beside them. "both 3" and "main 3" were made
+later, in the reverse order. Only the image with the Gateway and the Shell changed. The eighth run, "servers only", has another setup and
+stands in a part of its own at the end.
+
+  main         c274235aaefed8345d6992a96d1b600ef2ac7fa1
+  Shell        be565bcb7bdb49759bdf74f7824d5d8dc386d8fc: asks once more after the page itself stood still
+  Gateway      a42cdf0a544fefd10dbdcb01c8eb87849979706e: one application that hangs does not hold up the list of the others
+  both         the Shell and the Gateway above. "Shell alone" has the Gateway of main
+  everything else in every run: platform c274235a, Documents 4db149f90aff55967ffd0fa6d1733a36c0c3e53b,
+               Spreadsheets eea6bb02dee458b9f6815de805c7011319a4f953, Presentations d9400056ca56749cf538c3ec6c65aafbe0d31b83
+
+Load: 18 people at the same time, six in each application; 17 edit, one only watches Spreadsheets. 300 s, one disconnection of every
+editor, all three applications restarted at half time. The test script is that of c274235a; a local copy also recorded each question
+of the Shell. D, S, P = Documents, Spreadsheets, Presentations.
+
+RELOADS AND THE SHELL'S QUESTIONS. "Given up": no answer in 1.8 s. Times of the question about the applications, as the page saw them.
+
+Run          Test    Reloads D/S/P        Questions   Given up   Median / 95% / longest     Servers / browsers used
+main 1       passed    6 /  0 /  0 =  6     5,297         0       612 / 1115 / 2250 ms       2.37 / 1.59 processors
+both 1       passed    0 /  0 /  0 =  0     5,083         2       637 / 1144 / 2761 ms       2.35 / 1.60
+main 2       FAILED    6 /  1 /  4 = 11     5,144         3       645 / 1154 / 1832 ms       2.34 / 1.60
+both 2       FAILED    0 /  0 /  0 =  0     5,075         0       718 / 1224 / 1988 ms       2.34 / 1.60
+Shell alone  FAILED    2 /  0 /  0 =  2     5,049         1       710 / 1261 / 1890 ms       2.34 / 1.61
+both 3       passed    0 /  0 /  1 =  1     5,032         1       700 / 1265 / 2383 ms       2.38 / 1.58
+main 3       passed    7 /  0 /  0 =  7     5,079         0       650 / 1150 / 2208 ms       2.34 / 1.61
+
+The one reload of both 3 is the intended one: the applications were being restarted, Presentations did not answer, and the Gateway left
+it out of the list.
+
+A page can be loaded again without a question that was given up: the answer had come, but the page was busy itself and had not read
+it when the 1.8 s ended. By the recording that is the reason for 5 of the 6 reloads of main 1, 6 of the 11 of main 2 and 6 of the 7 of
+main 3. The Shell's repair is made for this case.
+
+TIME UNTIL THE OTHER MEMBERS SEE AN EDIT, outside the disconnection and the restart: median / 95% / longest, in seconds
+
+Run          Edits D/S/P        Documents            Spreadsheets          Presentations
+main 1       355 / 213 / 516    3.0 / 8.2 / 22.5     3.4 / 10.3 / 20.7      6.4 / 25.5 / 38.3
+both 1       404 / 223 / 541    3.2 / 7.4 / 15.4     3.5 /  9.9 / 24.1      7.8 / 26.1 / 40.7
+main 2       379 / 223 / 495    3.0 / 7.7 / 17.5     3.2 /  9.9 / 17.2      6.8 / 30.7 / 67.3
+both 2       402 / 223 / 537    3.3 / 8.2 / 18.3     3.9 / 11.5 / 19.1      9.4 / 36.6 / 54.6
+Shell alone  409 / 232 / 558    3.3 / 9.0 / 20.9     3.4 / 11.7 / 18.1      9.9 / 37.6 / 59.1
+both 3       386 / 213 / 497    3.4 / 9.1 / 16.5     3.9 / 10.8 / 19.0      7.7 / 28.9 / 51.4
+main 3       369 / 226 / 549    3.1 / 7.4 / 14.9     3.6 / 10.5 / 26.7      7.1 / 29.4 / 65.0
+
+PAGES ABLE TO EDIT, average, of 6, 5 and 6 editors in D, S and P (evaluated for the last two runs)
+both 3       6.00 / 5.00 / 5.90        main 3       5.88 / 5.00 / 6.00
+
+The longest times in Presentations in the other parts of the run, counted from the edit, in seconds
+
+                                              main 1   both 1   main 2   both 2   Shell alone   both 3   main 3
+an editor or the watcher was disconnected      56.1     46.1     72.6     63.9     63.7          53.7     63.9
+around the restart of the applications         58.8     35.8     34.7     39.1     66.7          61.7     27.6
+
+WHY THREE RUNS FAILED: in each, one edit made in Presentations while disconnected reached the others too late. The test allows 45 s from
+the moment the connection is back; the edit is made at least 8 s before that.
+  main 2: 58.9 s     both 2: 55.9 s     Shell alone: 55.6 s after the connection was back
+The test found no lost edit in any run. A failed run ends before the last step, which opens the files again after another restart.
+Main 1, both 1, both 3 and main 3 confirm that step.
+
+WHAT THE RUNS SHOW, AND WHAT NOT
+The repairs remove the reloads: with both, one intended reload in three runs, against 6, 11 and 7 on main.
+They have a small cost. The list of the applications came about 8 % later with both repairs in the last pair (median 700 against 650 ms,
+95 % value 1265 against 1150 ms). The order was reversed there, so the order of the runs does not explain it. The rest of the host was
+busier in both 3 than in main 3, so the exact size is uncertain.
+In the first five runs the others saw an edit in Presentations clearly later with the repairs: median 7.8, 9.4 and 9.9 s against 6.4 and
+6.8 s. In the last pair little of that is left: 7.7 against 7.1 s, and the 95 % value is about equal. The runs are too few to say how
+much of it the repairs cause. More work by pages that no longer reload does not explain it: nearly all pages could edit nearly all the
+time in both runs of the last pair, and with the repairs they made fewer edits in Presentations.
+Presentations has little room in this setup: three of the seven runs failed for one late edit, one on main, one with both repairs and one
+with the Shell alone.
+
+THE EIGHTH RUN: SERVERS ONLY ON FOUR PROCESSORS
+Only the containers of the installation were limited to processors 0-3; the test browsers had 4-15. The installation had been updated to
+c81410dc1918f767e4b135ded1be0bb4a36bdcc0, the versions of pull request 319 with both repairs. Its later head 4255484e
+differs only in two documents. The numbers are not comparable with the tables above, because the browsers no longer took processor time
+from the servers.
+
+Result: passed, including the last step, which opens the files again after another restart. No edit lost, no reload,
+no question given up.
+Times of the question about the applications: median 216, 95 % 383, longest 602 ms.
+
+                                    Documents   Spreadsheets   Presentations
+Edits in 300 s                         857          705            838
+Pages able to edit, average         6 of 6       5 of 5         6 of 6
+Time until the others see an edit, median / 95% / longest, in seconds
+  outside the disruptions      1.2 / 3.2 / 6.4   2.0 / 3.3 / 5.4   2.5 / 5.3 / 11.1
+  around the restart                   5.5          7.0           12.7   (longest)
+  while disconnected                  18.0         19.2           36.4   (longest, counted from the edit)
+
+Processors used while editing: servers 3.57, browsers 3.29.
