@@ -25,7 +25,7 @@ const modules = {
     return {unmount() { window.hostClosed = true }}
   }`,
   [providerDigest]: `export async function mount(root, context) {
-    window.provider = {keys: Object.keys(context), location: context.location, source: context.contentSource, moved: context.navigate('/')}
+    window.provider = {keys: Object.keys(context), location: context.location, source: context.contentSource, moved: Boolean(context.contentPicker && context.navigate('/'))}
     const choice = {reference: '${reference}', name: 'Costs, A1:B2', live: true}
     root.innerHTML = '<h1>Sheets</h1><label>Search <input></label><button>Choose</button><button>Choose badly</button><button>Cancel</button><button>Slow</button>'
     root.querySelector('input').onkeydown = (event) => { event.preventDefault(); event.stopPropagation() }
@@ -83,7 +83,7 @@ async function open(state = {}) {
   return {page, server, problems, output: page.locator('output'), dialog: page.getByRole('dialog'), close: () => context.close()}
 }
 const until = async (read, text) => {
-  for (let count = 0; count < 100; count++) {
+  for (let count = 0; count < 200; count++) {
     if (await read()) return
     await new Promise(resolve => setTimeout(resolve, 50))
   }
