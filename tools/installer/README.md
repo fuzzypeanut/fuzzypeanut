@@ -61,8 +61,8 @@ to the existing templates. Initialization and deployment remain separate gates.
 `bash tools/installer/fp.sh plan ...` is the same verify-and-plan entry point.
 `status PROJECT` lists only that Compose project's containers, and
 `diagnostics PROJECT` adds Docker resources and project volume names.
-Diagnostics report host capacity. A measured full-suite workload on an
-isolated 4 GiB deployment is still required to assess viability.
+Diagnostics report host capacity. [INSTALL.md](../../INSTALL.md#2-prerequisites)
+says what is tested with 4 GiB of memory.
 
 Use `mkdir -m 700 PATH` followed by
 `bash tools/installer/fp.sh prepare suite.json suite.sig release.pem amd64 PATH`

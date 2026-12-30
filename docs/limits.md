@@ -146,17 +146,17 @@ A copy of a document, workbook or presentation that a member attaches to a messa
 
 ## Processors for the editors
 
-For up to 18 people who edit at the same moment, give the installation at least **4 processors** for itself. This is what was measured with Documents, Spreadsheets and Presentations in use at the same time and an edit every 2 to 3 seconds from each person. A processor here is a logical one, as the operating system counts them.
+With Docker Compose, give the installation at least **4 processors** for itself when up to 18 people have documents, workbooks and presentations open at the same moment. In the test 17 of them edited, each about every 2 to 3 seconds, and one only watched. All three editors were in use at the same time. A processor here is a logical one, as the operating system counts them.
 
 | Processors for the servers | People at once in the three editors | Result |
 | --- | --- | --- |
-| 4 | 18 | Worked in all four runs, three with Docker Compose and one on Kubernetes. A change reached the others after 1.3 to 3.5 seconds (median). The servers used nearly all of the 4 processors, so other work on the machine needs more |
-| 2 | 7 | Worked in one run, with Docker Compose |
-| 2 | 18 | Did not work in one run, with Docker Compose: pages loaded again and again, and people could hardly edit |
+| 4 | 18: 17 editing, one watching | Worked in all three runs. The servers used nearly all of the 4 processors, so other work on the machine needs more |
+| 2 | 7: 6 editing, one watching | Worked in one run |
+| 2 | 18: 17 editing, one watching | Did not work in one run: pages loaded again and again, and people could hardly edit |
 
 When there are too few processors, pages load again and again. Edits that are not saved yet stay in the local draft of the browser.
 
-Other numbers of people or processors were not measured, nor Mail and Calendar under the same load.
+These runs were with Docker Compose. For Kubernetes no number is confirmed yet. Other numbers of people or processors were not measured, nor Mail and Calendar under the same load.
 
 ## Memory of the database
 
