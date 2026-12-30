@@ -1,6 +1,6 @@
 # PRD 0101 — Insert content from another application
 
-Status: **Proposed; not started.** For after 1.0.0. The [first step](#order) needs nothing new from the platform. The rest needs [0100](0100-application-services.md) and the [owner's answers](#questions-for-the-owner).
+Status: **In work on branches; nothing merged.** For after 1.0.0. The [first step](#order) needs nothing new from the platform. The rest needs [0100](0100-application-services.md) and the [owner's answers](#questions-for-the-owner).
 
 **Direction from the owner, 2026-12-29:**
 
@@ -32,6 +32,29 @@ The mount contract shows one application in the Shell, and [contextual actions](
 Both need alternative text. HTML, SVG, scripts, styles and links to other servers are not possible. The same form works in a document, on a slide, in an email, in print and in an export. A hostile provider can deliver wrong content, but it can not touch the host.
 
 Widgets that react inside the host, such as a poll or a map to move around, need the separate origin and are not part of this PRD.
+
+## Provisional decision: stored results
+
+**For the owner to confirm. Decided on 2026-12-30, so that the work can go on.**
+
+The Spreadsheets server stores formulas. It has no calculator, no number formats and no chart drawing: these exist only in the browser's code. So it cannot work out a range or a chart when a document asks for it, and the main decision rules out running that code in the host's page.
+
+- The browser of an owner or editor stores the finished table or picture with Spreadsheets when it is chosen. After each save by **any** editor, that editor's browser renews the results of the workbook.
+- The server records the workbook revision and the time of each result, and checks the reader's access at every read. The element always shows the time. If the workbook is newer, it says "as of <time>, the spreadsheet has changed since".
+- A viewer or commenter gets only a result of the present revision. An older one can hold what was removed before the workbook was shared.
+- The server treats a result as untrusted: form, size and picture limits on writing and reading, a limited number for each workbook, deleted with the workbook.
+
+| Cost | |
+| --- | --- |
+| Values that change by themselves, such as `TODAY` | As old as the last renewal by an editor's browser |
+| A member who may only read the workbook | Can insert a fixed copy, but no live content: the server cannot check what their browser drew |
+
+**The later way** is a calculator on the server. Live content would then always be current, for a large new part in a service with little memory. The interface `fp.content.provider` stays the same.
+
+## Contracts
+
+- [fp.content.provider 1.0.0](../../contracts/services/fp.content.provider-1.0.0.openapi.json): how the member's browser reads content
+- [Content picker 1.0](../../contracts/content-picker-v1.md): how a member chooses content and opens its source
 
 ## Requirements
 
