@@ -45,3 +45,7 @@ docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e P
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \
     -v "$root/deps:/deps:ro" -v "$PWD/components/authorization/tests:/tests:ro" "$python" python -B /tests/application_access.py
+# Permissions through the life of a plugin, and access of groups (PRD 0102).
+docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \
+    -v "$root/deps:/deps:ro" -v "$PWD/components/authorization/tests:/tests:ro" "$python" python -B /tests/permission_lifecycle.py

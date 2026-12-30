@@ -66,6 +66,8 @@ pub struct Enrolled {
 
 pub const ADMISSION_SCOPE: &str = "authorization:workload-admission";
 pub const SHARING_SCOPE: &str = "authorization:sharing-directory";
+/// Reporting that a plugin was uninstalled, purged, upgraded or rolled back (PRD 0102). Held by the Registry alone.
+pub const LIFECYCLE_SCOPE: &str = "authorization:permission-lifecycle";
 /// Asking which members may still use the calling application (PRD 0098). Every admission by the controller includes it.
 pub const APPLICATION_ACCESS_SCOPE: &str = "authorization:application-access";
 
@@ -141,10 +143,10 @@ impl Trust {
         let mut signers = HashMap::new();
         for (issuer, entry) in entries {
             ensure!(identifier(&issuer) && !entry.scopes.is_empty()
-                    && entry.scopes.iter().all(|s| matches!(s.as_str(), "authorization:check" | "authorization:list-organizations" | SHARING_SCOPE | APPLICATION_ACCESS_SCOPE | ADMISSION_SCOPE))
-                    // Only a platform principal may admit workload keys, and it holds that scope alone.
-                    && !(workload_issuer(&issuer) && entry.scopes.contains(ADMISSION_SCOPE))
-                    && (entry.scopes.iter().all(|s| s != ADMISSION_SCOPE) || entry.scopes.len() == 1),
+                    && entry.scopes.iter().all(|s| matches!(s.as_str(), "authorization:check" | "authorization:list-organizations" | SHARING_SCOPE | APPLICATION_ACCESS_SCOPE | ADMISSION_SCOPE | LIFECYCLE_SCOPE))
+                    // Only a platform principal may admit workload keys or report on plugins, and it holds that scope alone.
+                    && [ADMISSION_SCOPE, LIFECYCLE_SCOPE].iter().all(|scope| !entry.scopes.contains(*scope)
+                        || entry.scopes.len() == 1 && !workload_issuer(&issuer)),
                     "invalid workload trust policy");
             ensure!(entry.keys.len() <= 8 && (entry.public_key_file.is_some() || !entry.keys.is_empty()),
                 "invalid workload key policy");
