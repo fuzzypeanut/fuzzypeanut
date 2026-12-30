@@ -82,7 +82,7 @@
   // A plugin whose earlier access still waits for an answer although it is installed again, for example by the operator.
   const unanswered = $derived([...new Set((actions?.setAside ?? []).map(item => item.pluginId))].filter(plugin =>
     installations.some(item => item.pluginId === plugin && item.state === 'active')))
-  let answered = $state<{plugin: string; name: string; permissions: ReviewedPermission[]}>()
+  let answered = $state<{plugin: string; candidate: string; name: string; permissions: ReviewedPermission[]}>()
   let answering = $state(false)
 
   async function answer(plugin: string) {
@@ -91,7 +91,7 @@
       const installed = (await administration.accessPermissions(organization,scope.signal)).plugins
         .find(item => item.pluginId === plugin)
       if (!installed || scope.signal.aborted) return
-      answered = {plugin,name:installed.name,permissions:installed.permissions}
+      answered = {plugin,candidate:installed.candidate,name:installed.name,permissions:installed.permissions}
       restore = null
       replace = true
       answering = true
@@ -108,12 +108,19 @@
     busy = true
     error = ''
     try {
-      await applyAccessReview(organization,answered.plugin,{replace:replace && replacements(answered.permissions).length > 0,restore},scope.signal)
+      await applyAccessReview(organization,answered.plugin,answered.candidate,{replace:replace && replacements(answered.permissions).length > 0,restore},scope.signal)
       answering = false
       answered = undefined
       await load()
-    } catch {
-      if (!scope.signal.aborted) error = 'The answer could not be saved. Try again.'
+    } catch (failure) {
+      if (scope.signal.aborted) return
+      if (failure instanceof ApiError && failure.status === 409) {
+        // The answer was for the release that the question showed.
+        answering = false
+        answered = undefined
+        await load()
+        error = 'The release or the access changed meanwhile, so the answer was not saved. Check the current state.'
+      } else error = 'The answer could not be saved. Try again.'
     } finally { busy = false }
   }
 
@@ -132,7 +139,7 @@
       const changing = (operation === 'install' || operation === 'upgrade') && replace && replacements(permissions).length > 0
       if (changing || (operation === 'install' && restore !== null)) {
         try {
-          await applyAccessReview(organization,pkg.pluginId,
+          await applyAccessReview(organization,pkg.pluginId,pkg.candidate,
             {replace:changing,restore:operation === 'install' ? restore : null},scope.signal)
         } catch { unsaved = true }
       }

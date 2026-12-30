@@ -761,6 +761,7 @@ try:
         assert status == 200, answer
         return next((item for item in answer["plugins"] if item["pluginId"] == plugin), None)
     described = {"pluginId": "org.example.notes", "name": notes2.manifest["name"], "version": "1.1.0", "state": "active",
+                 "candidate": notes2.candidate,
                  "permissions": [{"id": "org.example.notes.read", "name": "Read notes", "description": "Read calendars",
                                   "replaces": ["org.example.notes.use"], "routes": [route["id"] for route in notes2.manifest["registrations"]["routes"]]}]}
     assert permissions("org.example.notes") == described, permissions("org.example.notes")
@@ -768,7 +769,7 @@ try:
     assert post("catalog/permissions", {}, "permission-catalog", "another-org")[0] == 403
     # The confirmed release says from its signed package which permission replaces which.
     status, release = post("catalog/permissions", {"release": "org.example.notes"}, "permission-catalog", ORG)
-    assert (status, release) == (200, {"defined": ["org.example.notes.read"], "replacements": [
+    assert (status, release) == (200, {"candidate": notes2.candidate, "defined": ["org.example.notes.read"], "replacements": [
         {"from": "org.example.notes.use", "action": "org.example.notes.read", "routeId": route}
         for route in described["permissions"][0]["routes"]]}), release
     assert post("catalog/permissions", {"release": "org.example.absent"}, "permission-catalog", ORG)[0] == 404

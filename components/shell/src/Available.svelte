@@ -170,7 +170,7 @@
       const changing = replace && replacements(permissions).length > 0
       if (actions && (changing || waiting.length)) {
         try {
-          await applyAccessReview(organization, plugin.pluginId, {replace: changing, restore}, scope.signal)
+          await applyAccessReview(organization, plugin.pluginId, review.candidate, {replace: changing, restore}, scope.signal)
           actions = await administration.applicationActions(organization, scope.signal)
         } catch {
           message = `${plugin.name ?? plugin.pluginId} is being installed, but the earlier access could not be changed. Answer the question under Manage plugins or use Application access.`

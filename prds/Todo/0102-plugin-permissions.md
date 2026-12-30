@@ -22,7 +22,6 @@ Known limits:
 - When the installer updates an application whose new release splits or renames a permission, nobody gets the new permissions by themselves: only the reviews in the Shell offer them. This must be solved before the first split.
 - If what a rollback returns would exceed the limits of the policy, nothing returns and no page says so.
 - Application access answers with at most 500 members and all groups. If the answer exceeds 1 MiB, the page does not load, and access can be withdrawn only by the operator.
-- If another administrator confirms a different release while a review is open, the answer to that review applies to the release that was confirmed last.
 
 The release notes of the version with this PRD must say the first and the third.
 

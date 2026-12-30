@@ -1944,7 +1944,7 @@ paths:
     put:
       operationId: admitApplicationActions
       security: [{platformSession: []}]
-      description: '"Allow members to open <app>": admits an installed plugin''s route actions in this organization and grants one group the route entitlements. Only plugin.* actions of that plugin, never platform actions, within the operator ceiling. A decideSetAside command answers for access that an uninstallation set aside: with restore, the permissions that the confirmed release defines return to the same groups and members, and without it all of it is deleted. A replaceActions command gives permissions of the confirmed release to exactly the groups and members that have the earlier one that each replaces. The Gateway takes the permissions of the release from its signed package through the Registry, never from the command.'
+      description: '"Allow members to open <app>": admits an installed plugin''s route actions in this organization and grants one group the route entitlements. Only plugin.* actions of that plugin, never platform actions, within the operator ceiling. A decideSetAside command answers for access that an uninstallation set aside: with restore, the permissions that the confirmed release defines return to the same groups and members, and without it all of it is deleted. A replaceActions command gives permissions of the confirmed release to exactly the groups and members that have the earlier one that each replaces. The Gateway takes the permissions of the release from its signed package through the Registry, never from the command. Both commands name the reviewed release, and are refused if another one is confirmed meanwhile.'
       parameters:
         - $ref: '#/components/parameters/Organization'
         - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
@@ -1973,17 +1973,19 @@ paths:
                     groupId: {type: [string, 'null'], maxLength: 128}
                 - type: object
                   additionalProperties: false
-                  required: [kind, plugin, restore]
+                  required: [kind, plugin, candidate, restore]
                   properties:
                     kind: {const: decideSetAside}
                     plugin: {type: string, maxLength: 128}
+                    candidate: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The release that the administrator reviewed}
                     restore: {type: boolean}
                 - type: object
                   additionalProperties: false
-                  required: [kind, plugin]
+                  required: [kind, plugin, candidate]
                   properties:
                     kind: {const: replaceActions}
                     plugin: {type: string, maxLength: 128}
+                    candidate: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The release that the administrator reviewed}
       responses:
         '200':
           description: The policy revision
@@ -1993,7 +1995,7 @@ paths:
         '400': {description: Invalid command}
         '401': {description: Browser session required}
         '403': {description: Outside the ceiling or not permitted}
-        '409': {description: 'Stale revision or changed replay, or no confirmed release, or one without replacements'}
+        '409': {description: 'Stale revision or changed replay, or no confirmed release, or another one than the command names, or one without replacements'}
         '428': {description: Expected revision required}
         '503': {description: Authorization or the Registry is unavailable}
   /api/v1/admin/authentication-providers:
@@ -3053,11 +3055,12 @@ components:
           type: array
           items:
             type: object
-            required: [pluginId, name, version, state, permissions]
+            required: [pluginId, name, version, candidate, state, permissions]
             properties:
               pluginId: {type: string}
               name: {type: string}
               version: {type: string}
+              candidate: {type: string, description: The digest that identifies the signed release}
               state: {enum: [active, disabled]}
               permissions:
                 type: array

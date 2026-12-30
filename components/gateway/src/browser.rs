@@ -1496,8 +1496,30 @@ fn registry_admin(app: &App, organization: &str, path: &str, kind: &str, command
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
 enum ReleasePermissions {
-    DecideSetAside { plugin: String, restore: bool },
-    ReplaceActions { plugin: String },
+    DecideSetAside { plugin: String, candidate: String, restore: bool },
+    ReplaceActions { plugin: String, candidate: String },
+}
+
+impl ReleasePermissions {
+    fn plugin(&self) -> &str {
+        let (Self::DecideSetAside {plugin, ..} | Self::ReplaceActions {plugin, ..}) = self;
+        plugin
+    }
+
+    /// The command for Authorization. The administrator answered about the release that the page showed: if another one
+    /// is confirmed now, the answer is refused.
+    fn complete(self, release: &serde_json::Value) -> Result<serde_json::Value> {
+        let (Self::DecideSetAside {candidate, ..} | Self::ReplaceActions {candidate, ..}) = &self;
+        if release["candidate"] != json!(candidate) { return Err(StatusCode::CONFLICT); }
+        Ok(match self {
+            Self::DecideSetAside {plugin, restore, ..} =>
+                json!({"kind":"decideSetAside","plugin":plugin,"actions":release["defined"],"restore":restore}),
+            // A release without replacements has nothing to change.
+            Self::ReplaceActions {..} if release["replacements"] == json!([]) => return Err(StatusCode::CONFLICT),
+            Self::ReplaceActions {plugin, ..} =>
+                json!({"kind":"replaceActions","plugin":plugin,"replacements":release["replacements"]}),
+        })
+    }
 }
 
 /// Whether the member may do this for the organization now.
@@ -1518,7 +1540,7 @@ async fn permitted(app: &App, handle: &str, organization: &str, action: &str) ->
 /// package through the Registry, never from the browser: Authorization cannot tell which permission replaces which.
 async fn release_permissions(app: &App, handle: &str, organization: &str, action: &str, change: serde_json::Value) -> Result<serde_json::Value> {
     let change: ReleasePermissions = serde_json::from_value(change).map_err(|_| INVALID)?;
-    let (ReleasePermissions::DecideSetAside {plugin, ..} | ReleasePermissions::ReplaceActions {plugin}) = &change;
+    let plugin = change.plugin();
     if !super::identifier(plugin) { return Err(INVALID); }
     // Without the right, the answer must not tell which plugins the organization has.
     permitted(app, handle, organization, action).await?;
@@ -1533,14 +1555,7 @@ async fn release_permissions(app: &App, handle: &str, organization: &str, action
     }
     let release: serde_json::Value = serde_json::from_slice(&release.bytes().await.map_err(|_| UNAVAILABLE)?)
         .map_err(|_| UNAVAILABLE)?;
-    Ok(match change {
-        ReleasePermissions::DecideSetAside {plugin, restore} =>
-            json!({"kind":"decideSetAside","plugin":plugin,"actions":release["defined"],"restore":restore}),
-        // A release without replacements has nothing to change.
-        ReleasePermissions::ReplaceActions {..} if release["replacements"] == json!([]) => return Err(StatusCode::CONFLICT),
-        ReleasePermissions::ReplaceActions {plugin} =>
-            json!({"kind":"replaceActions","plugin":plugin,"replacements":release["replacements"]}),
-    })
+    change.complete(&release)
 }
 
 pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -2114,15 +2129,41 @@ mod release_permission_tests {
     use super::*;
 
     #[test]
-    fn a_browser_names_only_the_plugin_and_the_answer() {
+    fn a_browser_names_only_the_plugin_the_release_and_the_answer() {
         let read = |body| serde_json::from_value::<ReleasePermissions>(body).is_ok();
-        assert!(read(json!({"kind":"decideSetAside","plugin":"org.example.notes","restore":true})));
-        assert!(read(json!({"kind":"replaceActions","plugin":"org.example.notes"})));
-        assert!(!read(json!({"kind":"decideSetAside","plugin":"org.example.notes","restore":true,"actions":["org.example.notes.read"]})));
-        assert!(!read(json!({"kind":"replaceActions","plugin":"org.example.notes",
+        assert!(read(json!({"kind":"decideSetAside","plugin":"org.example.notes","candidate":"sha256:1","restore":true})));
+        assert!(read(json!({"kind":"replaceActions","plugin":"org.example.notes","candidate":"sha256:1"})));
+        assert!(!read(json!({"kind":"decideSetAside","plugin":"org.example.notes","candidate":"sha256:1","restore":true,
+            "actions":["org.example.notes.read"]})));
+        assert!(!read(json!({"kind":"replaceActions","plugin":"org.example.notes","candidate":"sha256:1",
             "replacements":[{"from":"org.example.notes.use","action":"org.example.notes.read","routeId":"notes"}]})));
-        assert!(!read(json!({"kind":"decideSetAside","plugin":"org.example.notes"})));
-        assert!(!read(json!({"kind":"other","plugin":"org.example.notes"})));
+        assert!(!read(json!({"kind":"decideSetAside","plugin":"org.example.notes","candidate":"sha256:1"})));
+        assert!(!read(json!({"kind":"decideSetAside","plugin":"org.example.notes","restore":true})));
+        assert!(!read(json!({"kind":"replaceActions","plugin":"org.example.notes"})));
+        assert!(!read(json!({"kind":"other","plugin":"org.example.notes","candidate":"sha256:1"})));
+    }
+
+    #[test]
+    fn an_answer_counts_only_for_the_release_that_was_reviewed() {
+        let answer = |body, release: &serde_json::Value| serde_json::from_value::<ReleasePermissions>(body).unwrap().complete(release);
+        let replacements = json!([{"from":"org.example.notes.use","action":"org.example.notes.read","routeId":"notes"}]);
+        let reviewed = json!({"candidate":"sha256:1","defined":["org.example.notes.read"],"replacements":replacements});
+        let decide = json!({"kind":"decideSetAside","plugin":"org.example.notes","candidate":"sha256:1","restore":true});
+        let replace = json!({"kind":"replaceActions","plugin":"org.example.notes","candidate":"sha256:1"});
+        assert_eq!(answer(decide.clone(), &reviewed), Ok(json!({"kind":"decideSetAside","plugin":"org.example.notes",
+            "actions":["org.example.notes.read"],"restore":true})));
+        assert_eq!(answer(replace.clone(), &reviewed), Ok(json!({"kind":"replaceActions","plugin":"org.example.notes",
+            "replacements":replacements})));
+        let mut other = reviewed.clone();
+        other["candidate"] = json!("sha256:2");
+        let mut unnamed = reviewed.clone();
+        unnamed.as_object_mut().unwrap().remove("candidate");
+        for release in [other, unnamed] {
+            assert_eq!(answer(decide.clone(), &release), Err(StatusCode::CONFLICT));
+            assert_eq!(answer(replace.clone(), &release), Err(StatusCode::CONFLICT));
+        }
+        let plain = json!({"candidate":"sha256:1","defined":["org.example.notes.read"],"replacements":[]});
+        assert_eq!(answer(replace, &plain), Err(StatusCode::CONFLICT));
     }
 }
 

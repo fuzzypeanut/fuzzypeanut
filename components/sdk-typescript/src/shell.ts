@@ -6,6 +6,7 @@ export type PermissionCatalog = {
     pluginId: string
     name: string
     version: string
+    candidate: string
     state: 'active' | 'disabled'
     permissions: {
       id: string
@@ -1028,10 +1029,12 @@ export type AdmitApplicationActionsRequest = {
 } | {
   kind: 'decideSetAside'
   plugin: string
+  candidate: string
   restore: boolean
 } | {
   kind: 'replaceActions'
   plugin: string
+  candidate: string
 }
 
 export type AdmitApplicationActionsResponse = {

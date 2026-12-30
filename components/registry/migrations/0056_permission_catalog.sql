@@ -13,7 +13,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
         SELECT d.plugin,d.candidate,d.architecture,'disabled' FROM registry_disabled_plugins(org) d
     )
     SELECT coalesce(jsonb_agg(jsonb_build_object('pluginId',i.plugin,'name',c.manifest->'name',
-        'version',c.manifest->'version','state',i.state,'permissions',coalesce((
+        'version',c.manifest->'version','candidate',i.candidate,'state',i.state,'permissions',coalesce((
             SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',definition->'id','name',definition->'name',
                 'description',definition->'description','replaces',coalesce(definition->'replaces','[]'::jsonb),'routes',coalesce((
                     SELECT jsonb_agg(route->'id' ORDER BY route->>'id')
@@ -28,7 +28,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
 $$;
 -- What the signed package of the release that the organization confirmed last says about its permissions: which it
 -- defines, and which take the place of earlier ones on which route. The Gateway passes this on to Authorization, so a
--- browser cannot name a replacement itself. A package from a source counts from its confirmation on, before it is loaded.
+-- browser cannot name a replacement itself, and refuses an answer about another candidate than this one. A package from a
+-- source counts from its confirmation on, before it is loaded.
 CREATE FUNCTION registry_permission_release(org text, plugin_id text, signing_issuer text, signing_key text, signing_pem text,
     deadline timestamptz) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -36,7 +37,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
         AND k.key_id=signing_key AND k.public_key=signing_pem AND k.allow_catalog_admin AND NOT k.withdrawn)
         AND NOT pg_is_in_recovery() AND clock_timestamp()<deadline
     THEN coalesce((
-        SELECT jsonb_build_object('defined',coalesce((
+        SELECT jsonb_build_object('candidate',candidate,'defined',coalesce((
                 SELECT jsonb_agg(definition->'id') FROM jsonb_array_elements(manifest#>'{permissions,definitions}') definition),'[]'),
             'replacements',coalesce((
                 SELECT jsonb_agg(jsonb_build_object('from',earlier,'action',definition->'id','routeId',route->'id'))
@@ -44,13 +45,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
                     jsonb_array_elements(coalesce(definition->'replaces','[]')) earlier,
                     jsonb_array_elements(manifest#>'{registrations,routes}') route
                 WHERE route->>'permission'=definition->>'id'),'[]'))
-        FROM (SELECT coalesce(
-            (SELECT convert_from(m.manifest,'UTF8')::jsonb FROM registry_source_install s JOIN registry_source_manifest m
+        FROM (
+            (SELECT 1 AS place,s.candidate,convert_from(m.manifest,'UTF8')::jsonb AS manifest
+                FROM registry_source_install s JOIN registry_source_manifest m
                 ON m.source=s.source AND m.plugin=s.plugin AND m.digest=s.command->>'manifestDigest' AND m.state='fetched'
-                WHERE s.organization=org AND s.plugin=plugin_id AND s.state='fetching' ORDER BY s.created_at DESC LIMIT 1),
-            (SELECT c.manifest FROM registry_approval a JOIN registry_candidate c ON c.digest=a.candidate
-                AND c.architecture=a.architecture WHERE a.organization=org AND a.plugin=plugin_id)) AS manifest) release
-        WHERE manifest IS NOT NULL),'{}'::jsonb) END
+                WHERE s.organization=org AND s.plugin=plugin_id AND s.state='fetching' ORDER BY s.created_at DESC LIMIT 1)
+            UNION ALL
+            SELECT 2,a.candidate,c.manifest FROM registry_approval a JOIN registry_candidate c ON c.digest=a.candidate
+                AND c.architecture=a.architecture WHERE a.organization=org AND a.plugin=plugin_id
+            ORDER BY place LIMIT 1) release),'{}'::jsonb) END
 $$;
 REVOKE ALL ON FUNCTION registry_permission_release(text,text,text,text,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION registry_permission_release(text,text,text,text,text,timestamptz) TO fp_registry_runtime;

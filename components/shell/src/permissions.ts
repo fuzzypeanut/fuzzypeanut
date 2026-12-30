@@ -31,14 +31,16 @@ export function replacements(permissions: ReviewedPermission[]) {
 /**
  * Applies what the administrator answered in a review: first the access that an earlier uninstallation set aside, because
  * without a yes nobody has access, then the new permissions for those who have the earlier ones. Without an answer (null)
- * nothing is decided and the question remains.
+ * nothing is decided and the question remains. candidate is the release that the review showed: the answer is refused if
+ * another one is confirmed meanwhile.
  */
-export async function applyAccessReview(organization: string, plugin: string,
+export async function applyAccessReview(organization: string, plugin: string, candidate: string,
   answer: {replace: boolean; restore: boolean | null}, signal: AbortSignal): Promise<void> {
   let {revision, setAside} = await administration.applicationActions(organization, signal)
   // Saving again after only the first part succeeded goes on with the second.
   if (answer.restore !== null && setAside.some(item => item.pluginId === plugin)) {
-    ({revision} = await administration.decideSetAside(organization, plugin, answer.restore, revision, crypto.randomUUID(), signal))
+    ({revision} = await administration.decideSetAside(organization, plugin, candidate, answer.restore, revision,
+      crypto.randomUUID(), signal))
   }
-  if (answer.replace) await administration.replaceActions(organization, plugin, revision, crypto.randomUUID(), signal)
+  if (answer.replace) await administration.replaceActions(organization, plugin, candidate, revision, crypto.randomUUID(), signal)
 }

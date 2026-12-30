@@ -512,15 +512,16 @@ export const administration = {
     groupId: string | null, revision: number, requestId: string, signal?: AbortSignal) =>
     shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
       body: {kind: 'admitActions', plugin, routes, groupId}}, {signal}),
-  /** Answers once for the access that the uninstallation of a plugin set aside. */
-  decideSetAside: (organization: string, plugin: string, restore: boolean, revision: number,
+  /** Answers once for the access that the uninstallation of a plugin set aside. candidate is the reviewed release. */
+  decideSetAside: (organization: string, plugin: string, candidate: string, restore: boolean, revision: number,
     requestId: string, signal?: AbortSignal) =>
     shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
-      body: {kind: 'decideSetAside', plugin, restore}}, {signal}),
+      body: {kind: 'decideSetAside', plugin, candidate, restore}}, {signal}),
   /** Gives permissions of a new release to exactly the groups and members that have the earlier one. */
-  replaceActions: (organization: string, plugin: string, revision: number, requestId: string, signal?: AbortSignal) =>
+  replaceActions: (organization: string, plugin: string, candidate: string, revision: number, requestId: string,
+    signal?: AbortSignal) =>
     shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
-      body: {kind: 'replaceActions', plugin}}, {signal}),
+      body: {kind: 'replaceActions', plugin, candidate}}, {signal}),
   configuredProviders: async (organization:string, signal?:AbortSignal): Promise<ConfiguredProviderProfile[]> =>
     (await shell.listConfiguredProviderProfiles({organization}, {signal})).providers as ConfiguredProviderProfile[],
   changeConfiguredProvider: (organization:string, providerId:string, operation:'stage'|'activate', generation:number,
