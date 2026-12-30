@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PRD 0100: the browser test connections.mjs with the built Shell. FP_TEST_SHELL_DIST is its dist directory. Without it
-# the files come from FP_TEST_SHELL_IMAGE. FP_TEST_SCREENSHOTS: an existing directory for pictures of the page.
+# The browser tests connections.mjs (PRD 0100) and content-picker-browser.mjs (PRD 0101) with the built Shell.
+# FP_TEST_SHELL_DIST is its dist directory. Without it the files come from FP_TEST_SHELL_IMAGE. FP_TEST_SCREENSHOTS: an existing directory for pictures of the page.
 set -euo pipefail
 work=$(mktemp -d "${TMPDIR:-/tmp}/fp-connections.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -20,3 +20,4 @@ run() { # TEST [DOCKER OPTION...]
         "${FP_TEST_BROWSER_IMAGE:-fp-ci-browser:local}" 120 node "$test"
 }
 for browser in chromium firefox; do run connections.mjs -e "FP_BROWSER=$browser"; done
+for browser in chromium firefox; do run content-picker-browser.mjs -e "FP_BROWSER=$browser"; done

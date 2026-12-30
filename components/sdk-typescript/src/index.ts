@@ -13,6 +13,8 @@ import * as appearance from './appearance.js'
 export {shell, appearance}
 export * as settings from './settings.js'
 export * as pluginSettings from './plugin-settings.js'
+export * as content from './content.js'
+export * as contentSources from './content-sources.js'
 
 export interface AuthenticationMethods {
   local: boolean
@@ -116,6 +118,20 @@ export interface MountContext {
   services?: ApplicationServices
   /** A one-shot contextual action this application contributed and the member chose. The values are untrusted input. */
   action?: Readonly<{handler: string; values: Readonly<Record<string, string>>}>
+  /**
+   * Content of other applications (contracts/content-picker-v1.md). Only an action of the member may start these. Absent
+   * when the Shell does not offer them.
+   */
+  content?: Readonly<{
+    pick(pluginId: string, options?: {signal?: AbortSignal}): Promise<{reference: string; name: string; live: boolean} | null>
+    /** Leaves this application. False when the source cannot be opened. */
+    open(pluginId: string, reference: string): Promise<boolean>
+  }>
+  /** This application offers its content in a dialog of the Shell, at the location /content-picker. */
+  contentPicker?: Readonly<{interface: 'fp.content.provider'; major: 1
+    choose(choice: {reference: string; name: string; live: boolean}): void; cancel(): void}>
+  /** The member opens the source of content, at the location /content-source. The reference is untrusted input. */
+  contentSource?: Readonly<{reference: string}>
   signal: AbortSignal
   request: <T>(relativePath: string, options?: RequestInit) => Promise<T>
 }
