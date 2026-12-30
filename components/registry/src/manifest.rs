@@ -316,6 +316,16 @@ mod tests {
     }
 
     #[test]
+    fn a_release_replaces_at_most_64_permissions() {
+        let manifest = |count: usize| json!({"id":"org.example.app","permissions":{"definitions":[{"id":"org.example.app.read",
+                "replaces":(0..count).map(|number| format!("org.example.app.old{number}")).collect::<Vec<_>>()}]},
+            "registrations":{"routes":[{"id":"main","prefix":"/api/v1/plugins/org.example.app","methods":["GET"],
+                "permission":"org.example.app.read"}]}});
+        assert_ne!(validate(&manifest(64)), Err("REPLACEMENT_LIMIT"));
+        assert_eq!(validate(&manifest(65)), Err("REPLACEMENT_LIMIT"));
+    }
+
+    #[test]
     fn a_contribution_permission_names_a_provider_route_permission() {
         let manifest = |permission: &str| json!({"id":"org.example.app",
             "services":[{"id":"api","storage":{"database":false}}],

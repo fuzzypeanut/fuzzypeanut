@@ -428,7 +428,7 @@ try:
     assert summary["state"] == "ready" and summary["candidate"] == notes.candidate, summary
     assert summary["manifestDigest"] == notes.entry["manifest"]["digest"] and summary["frontend"] is True
     assert summary["permissions"] == [{"id": "org.example.notes.read", "optional": False,
-                                       "description": "Read calendars"}], summary["permissions"]
+                                       "description": "Read calendars", "name": None, "replaces": []}], summary["permissions"]
     assert summary["providers"] == []
     assert summary["provisioning"] == {"required": False, "available": True}
     assert summary["routes"] and summary["egress"] == [] and summary["secrets"] == []

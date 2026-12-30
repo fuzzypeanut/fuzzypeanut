@@ -41,9 +41,9 @@ BEGIN
                         FROM jsonb_array_elements(p.manifest#>'{registrations,routes}') route
                         WHERE route->>'permission'=request->>'id'),'[]'::jsonb)) ORDER BY request->>'id')
                     FROM jsonb_array_elements(p.manifest->'permissions'->'requests') request
-                    LEFT JOIN LATERAL (SELECT found AS definition
-                        FROM jsonb_array_elements(p.manifest->'permissions'->'definitions') found
-                        WHERE found->>'id'=request->>'id' LIMIT 1) one ON true),'[]'::jsonb),
+                    LEFT JOIN LATERAL (SELECT declared AS definition
+                        FROM jsonb_array_elements(p.manifest->'permissions'->'definitions') declared
+                        WHERE declared->>'id'=request->>'id' LIMIT 1) one ON true),'[]'::jsonb),
                 'providers',coalesce((
                     SELECT jsonb_agg(provider || jsonb_build_object('version', (
                         SELECT offer->'version' FROM jsonb_array_elements(p.manifest->'capabilities'->'provided') offer
