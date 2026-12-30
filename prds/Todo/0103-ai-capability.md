@@ -85,7 +85,7 @@ Name and address of a listed service are fixed. A changed address is a new entry
 | --- | --- |
 | The member loses the permission | No new request and no more pieces within 5 seconds. Requests with an own model have a route of their own that needs this permission, so the Gateway ends them. The key is deleted when the plugin next asks as described [below](#a-hold-on-a-members-access). |
 | An administrator switches own models off, or deletes a service or an address in the settings | The same, but here the AI plugin itself ends the running answers ([AC-06](#answers-stopping-and-limits-ac-06)). The affected keys are deleted at once, and turning it on again does not bring them back. |
-| The operator's list no longer permits a service for members | The members' keys for it are unusable at once, and the AI plugin ends the running answers. It deletes the keys only if the service is still missing after 24 hours, and never while the list is empty, missing or unreadable, so that a mistake in the list costs nobody a key. |
+| The operator's list no longer permits a service for members | The members' keys for it are unusable at once, and the AI plugin ends the running answers. The keys are deleted later, as described [below](#a-service-that-leaves-the-operators-list), so that a mistake in the list costs nobody a key. |
 | An application is taken off the list | The AI plugin ends its requests in the same way. The keys stay. |
 | Member leaves the organization, or the account is disabled | Unusable within 5 seconds, because the member's requests are refused |
 | The same, a deleted account, or a lost permission | The key is deleted within a minute while the plugin runs, otherwise after its next start, and never used before that. Coming back does not bring it back. **Missing today:** the [0098](../Done/0098-background-access.md) answer tells only who may use the plugin now, so the plugin does not notice somebody who left and came back in between. This PRD needs the addition [below](#a-hold-on-a-members-access). Until it exists, own models are not released. The platform has no deletion of accounts today. |
@@ -93,6 +93,20 @@ Name and address of a listed service are fixed. A changed address is a new entry
 | Backup restored, with `restore` or `rollback` of `suite.sh` | Own models are off, and all own keys are deleted. A member enters the key again. Every company connection, inside ones too, is unavailable to members and grants until an administrator confirms it again. The page lists the grants that then work again. The members' own confirmations are gone. |
 
 Deleting here does not end the key at the service, and does not remove it from earlier backups. A backup holds the sealed keys and what opens them, so it must be protected like the keys. The page reminds the member to end the key at the service.
+
+### A service that leaves the operator's list
+
+The operator can take a service off the list on purpose or by mistake, and the plugin cannot tell which. So it stops using the keys at once and deletes them later.
+
+| The list | Keys of the members for the service |
+| --- | --- |
+| Permits other servers or public hosts, but no longer this service | Deleted after 24 hours |
+| Permits no server and no public host, as after `outside-access model-servers off` | Deleted after 30 days |
+| Missing or unreadable | Nothing is deleted. The plugin does not start with such a list, so it uses no key either. |
+
+- The time counts from the moment at which the plugin first saw the service missing. This moment is stored in the database, so a restart does not change it. If the list changes from one row to the other, the moment stays and the time of the new row applies.
+- Until then the member and the administrator see that the key is stored and not usable, and when it will be deleted. Both can delete it at once.
+- If the service comes back before that, the key works again only if the entry is the same one with the same address, the member's [hold](#a-hold-on-a-members-access) still stands, and own models were not switched off in between. The time then starts anew with the next absence.
 
 ### A hold on a member's access
 
@@ -195,7 +209,7 @@ Example: suggesting a queue for mail to support@. Such work uses a **company mod
 
 For each member and for the organization: requests at once, requests in a minute and requests in a day. For each request: size of the input and of the answer. For company models also a daily number of tokens for a member and for the organization. All have defaults, and the administrator can change them.
 
-Each grant has limits of its own for a minute and a day, and also the limits of one member. All jobs of applications together get at most half of each limit of the organization: at once, in a minute, in a day, and tokens. Otherwise anybody who writes to support@ could use up everybody's day.
+Each grant has limits of its own for a minute and a day, and also the limits of one member. All jobs of applications together get at most half of each limit of the organization: at once, in a minute, in a day, and tokens. Half is rounded down, so with a limit of 1 at once no job runs, and the settings say so. Otherwise anybody who writes to support@ could use up everybody's day.
 
 Requests with a member's own model count for the limits of requests, but not for tokens, because the organization does not pay for them.
 
@@ -280,7 +294,7 @@ Tests use a small server that answers in a fixed way. In addition, each supporte
 | --- | --- |
 | AC-01 | A signed AI plugin and a second one from another publisher: the administrator selects one, and Documents works with both unchanged. Plugin absent, disabled and stopped: no command or a clear message, and all other functions work. |
 | AC-02 | Real runs with Ollama, a second server and one outside service. A private address that the operator did not list is refused by the plugin on Compose and Kubernetes, and separately by the network on Kubernetes. A listed name that suddenly leads to another address is refused. Another model, key or side pauses the grants. The key is in no answer, log, Audit record or export. |
-| AC-03 | Off after installation. Each row of the table of events, with the time measured against 5 seconds and the database checked for the deleted key. No server operation returns the key, and none uses it for another member or for a grant. Hostile addresses: names that change their answer, mixed public and private answers, IPv6 forms, redirects, the installation itself under another name, endless and slow answers. A backup from a time when own models were on, with a key and a company connection that were deleted since, restored with both commands. A service that is missing in the operator's list for less and for more than 24 hours, and a list that is empty, missing or unreadable. The hold: each way to lose access, several changes between two questions, plugin away, member gone and back, a disabled and enabled account. |
+| AC-03 | Off after installation. Each row of the table of events, with the time measured against 5 seconds and the database checked for the deleted key. No server operation returns the key, and none uses it for another member or for a grant. Hostile addresses: names that change their answer, mixed public and private answers, IPv6 forms, redirects, the installation itself under another name, endless and slow answers. A backup from a time when own models were on, with a key and a company connection that were deleted since, restored with both commands. A service that leaves the operator's list: back within 24 hours with the same and with another address, missing for longer, a restart of the plugin in between, and a deliberate `off` for less and for more than 30 days. With a missing or unreadable list the plugin does not start, and the keys are still there afterwards. The hold: each way to lose access, several changes between two questions, plugin away, member gone and back, a disabled and enabled account. |
 | AC-04 | Browser: text and destination are visible before anything leaves, checked with a recording server. The chosen model stops: no request reaches any other one. The connection is withdrawn between showing and sending: nothing is sent. Keyboard and screen reader (WCAG 2.2 AA). |
 | AC-05 | With no member signed in: a call with a grant works. Refused: no grant, another connection, a member's own model, another organization. Withdrawal and restart during a job, and an attempt to fetch it with another grant. A mail with hostile instructions gives one of the allowed labels or an error, and changes nothing. |
 | AC-06 | Pieces through the real Gateway. After Stop, closing the page, sign-out, withdrawn access, and a connection, service or application that was withdrawn during the answer, the recording server sees its connection closed, with the time. Each time limit. A repeated job start leads to one request. |
