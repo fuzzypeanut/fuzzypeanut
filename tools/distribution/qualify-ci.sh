@@ -250,6 +250,8 @@ case "${1:-}" in
     # The step ends after 35 minutes and usually takes 13. Two groups that run out of time leave room for the others. After those two something
     # general is wrong: stop, and name the groups that did not run.
     failed=() skipped=() expired=0
+    # Without services: an application that keeps the page busy, in Chromium and Firefox.
+    bash components/shell/tests/run-standstill-live.sh || failed+=(run-standstill-live.sh)
     for modes in 'FP_TEST_APPEARANCE=1' \
         'FP_TEST_OPTIONAL_BINDINGS=1' \
         'FP_TEST_SETTINGS_DECLARATIONS=1' \

@@ -299,6 +299,7 @@ async fn authorized_optional(app: Arc<App>, handle: &str, organization: &str,
     visible: &Applications, claims: Vec<OptionalRoute>) -> OptionalCapabilities
 {
     use futures_util::StreamExt;
+    let until = tokio::time::Instant::now() + LINKED_ANSWER;
     let routes = claims.into_iter().filter(|route| visible.get(&route.consumer)
         .is_some_and(|consumer| consumer.candidate == route.consumer_candidate));
     let checks = futures_util::stream::iter(routes.map(|route| {
@@ -311,7 +312,7 @@ async fn authorized_optional(app: Arc<App>, handle: &str, organization: &str,
                 let binding = access.route().await?;
                 if binding["route"]["pluginId"] != route.plugin_id ||
                     binding["destination"]["candidate"] != route.candidate { return Err(DENIED); }
-                access.authorize(&binding).await
+                access.authorize_by(&binding, Some(until)).await
             }).await;
             matches!(accepted, Ok(Ok(_))).then_some((route.consumer,route.capability,route.version))
         }
@@ -346,6 +347,9 @@ struct ActionOffer {
 /// out or is still running then is dropped. The catalog itself is never affected.
 const ACTION_BOUND: std::time::Duration = std::time::Duration::from_millis(650);
 const MAX_ACTIONS: usize = 64;
+/// How long optional capabilities and actions wait for the answer of a provider's workload. The rest of the 650 ms is
+/// for the other checks: one provider that hangs must not take the connections of the others with it.
+const LINKED_ANSWER: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The actions this member may see: host and provider are in the member's authorized catalog at the candidates the
 /// Registry resolved, and `check` allows the provider route that carries the contribution's permission.
@@ -375,6 +379,7 @@ where
 async fn authorized_actions(app: Arc<App>, handle: &str, organization: &str, visible: &Applications,
     offers: Vec<ActionOffer>) -> Vec<ActionOffer>
 {
+    let until = tokio::time::Instant::now() + LINKED_ANSWER;
     bounded_actions(visible, offers, ACTION_BOUND, |offer| {
         let access = super::Access {app:app.clone(),org:organization.into(),handle:handle.into(),
             method:axum::http::Method::GET,path:offer.path.clone(),capability:None};
@@ -383,7 +388,7 @@ async fn authorized_actions(app: Arc<App>, handle: &str, organization: &str, vis
                 let binding = access.route().await?;
                 if binding["route"]["pluginId"] != offer.provider ||
                     binding["destination"]["candidate"] != offer.provider_candidate { return Err(DENIED); }
-                access.authorize(&binding).await
+                access.authorize_by(&binding, Some(until)).await
             }).await;
             let allowed = matches!(allowed, Ok(Ok(_)));
             (offer, allowed)
@@ -426,27 +431,28 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
     Ok((visible_applications, degraded))
 }
 
-/// Until when after its start a catalog check without an answer is asked again. An application that is really away must
-/// not hold up the catalog of the others: the Shell waits 1.8 seconds for it.
+/// Until when after its start a catalog check without an answer is asked again, and how long it waits for the
+/// application's own answer. An application that is away or hangs must not hold up the catalog of the others: the Shell
+/// waits 1.8 seconds for it.
 const REPEAT_UNTIL: std::time::Duration = std::time::Duration::from_millis(800);
 
 /// Asks CHECK once more when it got no answer, never after a refusal and never when Identity had no free place: more
 /// questions would only keep it busy. The pause is random, so that checks which failed
-/// together do not come back together. The caller's time limit covers all attempts.
-async fn repeated<T, F: Future<Output = Result<T>>>(check: impl Fn() -> F) -> Result<T> {
-    let started = tokio::time::Instant::now();
-    match check().await {
-        Err(UNAVAILABLE) if started.elapsed() < REPEAT_UNTIL => {
+/// together do not come back together. The caller's time limit covers all attempts. CHECK learns when REPEAT_UNTIL ends.
+async fn repeated<T, F: Future<Output = Result<T>>>(check: impl Fn(tokio::time::Instant) -> F) -> Result<T> {
+    let until = tokio::time::Instant::now() + REPEAT_UNTIL;
+    match check(until).await {
+        Err(UNAVAILABLE) if tokio::time::Instant::now() < until => {
             let random = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
             tokio::time::sleep(std::time::Duration::from_millis(50 + random / 2)).await;
-            check().await
+            check(until).await
         }
         answer => answer,
     }.map_err(super::plain)
 }
 
 async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(Vec<CandidateRoute>, serde_json::Value)> {
-    if timeout(CHECK_TIMEOUT, repeated(|| distinct_lookup(app, handle, Some(organization))))
+    if timeout(CHECK_TIMEOUT, repeated(|_| distinct_lookup(app, handle, Some(organization))))
         .await.map_err(|_| UNAVAILABLE)??.is_none() {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -467,25 +473,28 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
     let (routes, catalog) = catalog_routes(&app, handle, organization).await?;
     use futures_util::StreamExt;
     let checks = futures_util::stream::iter(routes.into_iter()
-        .filter(|route| only_plugin.is_none_or(|plugin| plugin == route.plugin_id)).map(|route| {
+        .filter(|route| only_plugin.is_none_or(|plugin| plugin == route.plugin_id)).enumerate().map(|(place, route)| {
         let access = super::Access { app:app.clone(), org:organization.to_owned(), handle:handle.to_owned(),
             path:route.path.clone(), method:axum::http::Method::GET, capability:None };
         async move {
-            if !super::canonical_path(&access.path) { return (route, RouteCheck::Unavailable); }
-            let checked = timeout(CHECK_TIMEOUT, repeated(|| async {
+            if !super::canonical_path(&access.path) { return (place, route, RouteCheck::Unavailable); }
+            let checked = timeout(CHECK_TIMEOUT, repeated(|until| { let (access, route) = (&access, &route); async move {
                 let binding = access.route().await?;
                 if binding["route"]["pluginId"] != route.plugin_id ||
                     binding["destination"]["candidate"] != route.candidate {
                     return Err(DENIED);
                 }
-                access.authorize(&binding).await?;
+                // Only the list of a page bridges a slow answer, never a request for one application.
+                access.authorize_by(&binding, only_plugin.is_none().then_some(until)).await?;
                 Ok(())
-            })).await.ok();
-            (route, RouteCheck::of(checked))
+            }})).await.ok();
+            (place, route, RouteCheck::of(checked))
         }
     }));
-    let checked: Vec<(CandidateRoute, RouteCheck)> = checks.buffered(8).collect().await;
-    let (visible, degraded) = assemble_catalog(checked, only_plugin)?;
+    let mut checked: Vec<_> = checks.buffer_unordered(8).collect().await;
+    // The Registry's order decides which of two routes beside each other leads to an application, not their speed.
+    checked.sort_by_key(|(place, ..)| *place);
+    let (visible, degraded) = assemble_catalog(checked.into_iter().map(|(_, route, check)| (route, check)).collect(), only_plugin)?;
     if !degraded.is_empty() {
         // One unavailable application is left out instead of hiding every other one (architecture gap D-4).
         eprintln!("Gateway catalog for {organization} omits unavailable applications: {}",
@@ -2229,6 +2238,184 @@ mod sign_in_tests {
 }
 
 #[cfg(test)]
+mod hanging_tests {
+    use super::*;
+    use std::{collections::BTreeSet, sync::Mutex, time::Duration};
+    use axum::{Json, routing::post};
+
+    /// What the services and the applications answer now.
+    #[derive(Default)]
+    struct World {
+        /// Applications whose server takes the question and never answers.
+        hanging: Mutex<BTreeSet<String>>,
+        failing: Mutex<BTreeSet<String>>,
+        /// Applications whose permission the member does not have.
+        denied: Mutex<BTreeSet<String>>,
+        /// Applications that the Registry still lists but no longer routes.
+        withdrawn: Mutex<BTreeSet<String>>,
+        /// Applications at the image of their next version.
+        replaced: Mutex<BTreeSet<String>>,
+        /// Applications whose first route is answered later than the second.
+        first_is_slow: Mutex<BTreeSet<String>>,
+    }
+
+    fn has(set: &Mutex<BTreeSet<String>>, name: &str) -> bool { set.lock().unwrap().contains(name) }
+    fn put(set: &Mutex<BTreeSet<String>>, name: &str) { set.lock().unwrap().insert(name.into()); }
+
+    fn workload(name: &str) -> String {
+        format!("fp.workload.{}", ring::digest::digest(&ring::digest::SHA256, name.as_bytes()).as_ref().iter()
+            .map(|byte| format!("{byte:02x}")).collect::<String>())
+    }
+
+    async fn serve(router: axum::Router) -> crate::Peer {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}/", listener.local_addr().unwrap()).parse().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        crate::Peer { origin, client: reqwest::Client::builder().no_proxy().build().unwrap() }
+    }
+
+    /// The Gateway in front of the applications NAMES. The first one uses the last one as an optional capability.
+    async fn gateway(names: &'static [&'static str]) -> (Arc<World>, Arc<App>) {
+        type Input = Json<serde_json::Value>;
+        let world = Arc::new(World::default());
+        let (listing, routing, checking) = (world.clone(), world.clone(), world.clone());
+        let path = |name: &str| format!("/api/v1/plugins/{name}");
+        let services = axum::Router::new()
+            .route("/internal/v1/identity/sessions/lookup", post(|| async { Json(json!({"actorId":uuid::Uuid::nil().to_string()})) }))
+            .route("/internal/v1/registry/applications", post(move || async move {
+                let last = names[names.len() - 1];
+                let mut routes: Vec<_> = names.iter().map(|name| json!({"pluginId":name,"label":name,"path":path(name),
+                    "candidate":"one"})).collect();
+                for name in listing.first_is_slow.lock().unwrap().iter() {
+                    routes.push(json!({"pluginId":name,"label":name,"path":format!("{}/second", path(name)),"candidate":"one"}));
+                }
+                Json(json!({"routes":routes, "optional":[{"consumer":names[0],"consumerCandidate":"one",
+                    "capability":"linked","version":"1.0.0","pluginId":last,"candidate":"one","path":path(last)}]}))
+            }))
+            .route("/internal/v1/registry/routes/resolve", post(move |Json(input): Input| async move {
+                let route = input["path"].as_str().unwrap();
+                let name = route.split('/').nth(4).unwrap();
+                if has(&routing.first_is_slow, name) && !route.ends_with("/second") { tokio::time::sleep(Duration::from_millis(200)).await; }
+                if has(&routing.withdrawn, name) { return Err(StatusCode::NOT_FOUND); }
+                let image = if has(&routing.replaced, name) { "two" } else { "one" };
+                Ok(Json(json!({"route":{"pluginId":name,"routeId":"main","permission":"open","prefix":input["path"]},
+                    "destination":{"workloadIdentity":workload(&format!("{name}{image}")),"candidate":"one","image":image}})))
+            }))
+            .route("/internal/v1/identity/delegations", post(|| async { Json(json!({"proof":"member"})) }))
+            .route("/api/v1/authorization/check", post(move |Json(input): Input| async move {
+                let denied = has(&checking.denied, input["resource"]["owner"].as_str().unwrap());
+                Json(json!({"decision":if denied { "deny" } else { "allow" }}))
+            }))
+            .route("/internal/v1/identity/workloads/readiness-proof", post(|input: Input| async move { input }));
+        let mut app = crate::upload::tests::with_provider(axum::Router::new()).await;
+        app.registry = serve(services).await;
+        let same = |peer: &crate::Peer| crate::Peer { origin: peer.origin.clone(), client: peer.client.clone() };
+        (app.identity, app.authorization) = (same(&app.registry), same(&app.registry));
+        for name in names {
+            for image in ["one", "two"] {
+                let world = world.clone();
+                let peer = serve(axum::Router::new().route("/.well-known/fp/readiness", post(move || async move {
+                    if has(&world.hanging, name) { std::future::pending::<()>().await; }
+                    if has(&world.failing, name) { return Err(StatusCode::INTERNAL_SERVER_ERROR); }
+                    Ok(Json(json!({"proof":"ready"})))
+                }))).await;
+                app.workloads.insert(workload(&format!("{name}{image}")),
+                    Arc::new(crate::Workload { peer, candidate: "one".into(), image: image.into() }));
+            }
+        }
+        (world, Arc::new(app))
+    }
+
+    /// The applications in the list, whether the optional capability is there, and how long the answer took.
+    async fn catalog(app: &Arc<App>) -> (Vec<String>, bool, Duration) {
+        let started = std::time::Instant::now();
+        let catalog = authorized_catalog(app.clone(), "member", "one", None).await.unwrap();
+        (catalog.visible.into_keys().collect(), !catalog.optional.is_empty(), started.elapsed())
+    }
+
+    /// Clearly less than the 1.8 seconds after which the Shell gives up.
+    const SOON: Duration = Duration::from_millis(1500);
+    const NINE: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+
+    #[tokio::test]
+    async fn one_application_that_hangs_never_holds_up_the_others() {
+        // The first of nine, so that it was asked before the ninth.
+        let (world, app) = gateway(NINE).await;
+        assert_eq!(catalog(&app).await.0, NINE);
+        put(&world.hanging, "a");
+        let hangs = std::time::Instant::now();
+        let mut left = None;
+        while hangs.elapsed() < Duration::from_secs(9) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let (listed, _, took) = catalog(&app).await;
+            assert!(took < SOON, "{took:?}");
+            assert!(listed.ends_with(&NINE[1..].iter().map(|name| name.to_string()).collect::<Vec<_>>()), "{listed:?}");
+            if listed.len() < NINE.len() { left.get_or_insert(hangs.elapsed()); }
+            else { assert!(left.is_none(), "it came back without an answer"); }
+        }
+        assert!(left.unwrap() < Duration::from_secs(6), "{left:?}");
+        world.hanging.lock().unwrap().clear();
+        // A check that began during the hang is shared for a second at most.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        assert_eq!(catalog(&app).await.0, NINE);
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_hangs_costs_the_others_neither_time_nor_their_connections() {
+        let (world, app) = gateway(&["a", "b", "c"]).await;
+        assert!(catalog(&app).await.1);
+        put(&world.hanging, "c");
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            let (listed, _, took) = catalog(&app).await;
+            assert!(took < SOON && listed.starts_with(&["a".into(), "b".into()]), "{listed:?} {took:?}");
+        }
+        assert!(!catalog(&app).await.1);
+    }
+
+    #[tokio::test]
+    async fn a_withdrawal_acts_at_once_also_while_the_application_hangs() {
+        for (withdraw, name) in [((|world| put(&world.denied, "a")) as fn(&World), "permission"),
+            (|world| put(&world.withdrawn, "a"), "route"), (|world| put(&world.replaced, "a"), "server")]
+        {
+            let (world, app) = gateway(&["a", "b"]).await;
+            assert_eq!(catalog(&app).await.0, ["a", "b"]);
+            put(&world.hanging, "a");
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            assert_eq!(catalog(&app).await.0, ["a", "b"], "the last answer still counts");
+            withdraw(&world);
+            assert_eq!(catalog(&app).await.0, ["b"], "{name}");
+        }
+        // Nor does the last answer cover a server that answers with a failure.
+        let (world, app) = gateway(&["a", "b"]).await;
+        assert_eq!(catalog(&app).await.0, ["a", "b"]);
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        put(&world.failing, "a");
+        assert_eq!(catalog(&app).await.0, ["b"]);
+    }
+
+    #[tokio::test]
+    async fn the_order_of_the_registry_and_not_the_speed_decides_the_route_of_an_application() {
+        let (world, app) = gateway(&["a", "b"]).await;
+        put(&world.first_is_slow, "a");
+        for only in [None, Some("a")] {
+            let catalog = authorized_catalog(app.clone(), "member", "one", only).await.unwrap();
+            assert_eq!(catalog.visible["a"].path, "/api/v1/plugins/a/second");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_for_one_application_does_not_use_the_last_answer() {
+        let (world, app) = gateway(&["a", "b"]).await;
+        assert_eq!(catalog(&app).await.0, ["a", "b"]);
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        put(&world.hanging, "a");
+        assert!(authorized_catalog(app.clone(), "member", "one", Some("a")).await.is_err());
+        assert!(authorized_catalog(app, "member", "one", Some("b")).await.is_ok());
+    }
+}
+
+#[cfg(test)]
 mod catalog_tests {
     use super::*;
 
@@ -2305,7 +2492,7 @@ mod catalog_tests {
         let asked = AtomicUsize::new(0);
         let ask = |answers: &'static [Result<()>]| {
             asked.store(0, Relaxed);
-            repeated(|| async { answers[asked.fetch_add(1, Relaxed).min(answers.len() - 1)] })
+            repeated(|_| async { answers[asked.fetch_add(1, Relaxed).min(answers.len() - 1)] })
         };
         assert_eq!(ask(&[Err(UNAVAILABLE), Ok(())]).await, Ok(()));
         assert_eq!(asked.load(Relaxed), 2);
@@ -2323,7 +2510,7 @@ mod catalog_tests {
         assert!(started.elapsed() < std::time::Duration::from_millis(1000));
         // A check that failed late is not asked again.
         asked.store(0, Relaxed);
-        let late = repeated(|| async {
+        let late = repeated(|_| async {
             asked.fetch_add(1, Relaxed);
             tokio::time::sleep(REPEAT_UNTIL).await;
             Err::<(), _>(UNAVAILABLE)
