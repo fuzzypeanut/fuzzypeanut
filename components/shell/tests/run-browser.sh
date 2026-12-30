@@ -19,7 +19,7 @@ oidc="${FP_TEST_OIDC_IMAGE:-fuzzypeanut-oidc-wrapper:retention}"
 compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml ${FP_TEST_COMPOSE_OVERRIDE:+-f "$FP_TEST_COMPOSE_OVERRIDE"} "$@"; }
 cleanup() {
     if [[ -n "$k3s" ]]; then
-        docker rm -fv "$k3s" >/dev/null 2>&1 || true
+        docker rm -fv "$k3s-forward" "$k3s" >/dev/null 2>&1 || true
         docker network rm "$k3s" >/dev/null 2>&1 || true
     fi
     docker rm -f "$service" "$dex" "$browser" >/dev/null 2>&1 || true
@@ -138,7 +138,7 @@ fi
 timeout -k 10 "${FP_TEST_BROWSER_SECONDS:-300}" docker run --rm --name "$browser" --pull never --network "$browser_network" "${browser_options[@]}" \
     -e FP_TEST_PUBLIC_STYLING -e FP_TEST_APPEARANCE -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PROVIDER_MIGRATION -e FP_TEST_FEDERATED_ENROLLMENT -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_SETTINGS_DECLARATIONS -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_CONTEXTUAL_ACTIONS -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_SERVER_SETTINGS -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -e FP_TEST_SOURCE_TRUST -e FP_TEST_PROVIDER_SWITCH -e FP_TEST_SOURCE_INSTALL -e FP_TEST_SLOW_PROVIDER -v "$root/ready:/fixture-ready" \
     -v "$PWD/tools/installer/tests/withhold-errors.mjs:/withhold-errors.mjs:ro" -e NODE_OPTIONS=--import=/withhold-errors.mjs "$headless" "${browser_command[@]}" ||
-    { status=$?; echo "The browser tests ended with status $status (124 or 137: out of time)" >&2; docker logs "$service"; docker logs "$dex"; exit "$status"; }
+    { status=$?; echo "The browser tests ended with status $status (124 or 137: out of time)" >&2; [[ -z "$k3s" ]] || k3s_browser_records; docker logs "$service"; docker logs "$dex"; exit "$status"; }
 docker run --rm --network none --user 999:999 -v "$root/ready:/ready" --entrypoint touch "$postgres" /ready/done
 timeout 60 docker wait "$service" | grep -x 0 || { echo "The services did not end well" >&2; docker logs "$service"; exit 1; }
 docker logs "$service"
