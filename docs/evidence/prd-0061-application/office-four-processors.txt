@@ -7,7 +7,8 @@ taken out of pull request #315 again (eed06de3) because of this result. All othe
 A changed copy of the test script recorded each question of the Shell and its answer time.
 
 "Reloads" is the count of the test from the start of the editing. "Opened" is when all six members had the file open.
-No reload followed a refusal; every one was a missing answer. No edit was lost in any run.
+The reason was recorded for 13 of the 19 reloads before the change, and for 322 of 326 and 269 of 307 with it: always no
+answer in time, never a refusal. No edit was lost in any run.
 
 Run             Result  Application    Opened   Edits  Edit to peer p50 / p95 / max   Reloads
 before          passed  Documents       6.4 s    349    3.3 /  7.7 /  15.5 s             12
