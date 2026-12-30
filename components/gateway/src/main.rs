@@ -6,6 +6,7 @@ mod held;
 mod places;
 mod readiness;
 mod sealed;
+mod services;
 mod upload;
 
 use axum::{
@@ -115,6 +116,8 @@ struct Config {
     authorization: AuthorityConfig,
     registry_key: KeyConfig,
     identity_key: KeyConfig,
+    /// Signs only questions about calls between applications. With it, the private listener for them opens (PRD 0100).
+    service_key: Option<KeyConfig>,
     /// Statically configured workloads, written by the installer for applications it enrolled itself.
     #[serde(default)]
     workloads: BTreeMap<String, WorkloadConfig>,
@@ -302,6 +305,8 @@ struct App {
     authorization: Peer,
     registry_key: Signer,
     identity_key: Signer,
+    service_key: Option<Signer>,
+    calls: Arc<services::Budget>,
     workloads: BTreeMap<String, Arc<Workload>>,
     dynamic: Option<DynamicWorkloads>,
     places: places::Places,
@@ -359,6 +364,9 @@ impl App {
         let authorization = Peer::new(&config.authorization.origin, &config.authorization.ca_file, None)?;
         let registry_key = Signer::load(config.registry_key)?;
         let identity_key = Signer::load(config.identity_key)?;
+        // The Gateway of the administrators carries no calls of applications.
+        if config.administration_only && config.service_key.is_some() { return Err(INVALID); }
+        let service_key = config.service_key.map(Signer::load).transpose()?;
         let mut workloads = BTreeMap::new();
         for (name, config) in config.workloads {
             if !name.strip_prefix("fp.workload.").is_some_and(hex_digest)
@@ -427,7 +435,7 @@ impl App {
             return Err(INVALID);
         }
         if config.authentication_policy_administration && account_administration_key.is_none() { return Err(INVALID); }
-        Ok(Self { public_origin, application_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, local_auth, federation, audit, session_key, session_revocation_key, membership_key,
+        Ok(Self { public_origin, application_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, service_key, calls: Arc::default(), local_auth, federation, audit, session_key, session_revocation_key, membership_key,
             local_provider_id:config.local_provider_id,
             account_administration_key, local_enrollment:config.local_enrollment,
             account_role_administration:config.account_role_administration,
@@ -632,20 +640,30 @@ impl Access {
 
     /// Permission, then the workload's readiness, then the route again. Returns when the readiness check began.
     async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<Instant> {
+        self.permitted(binding, delegated).await?;
+        let ready = self.workload_ready(binding).await?;
+        if self.route().await? != *binding {
+            return Err(DENIED);
+        }
+        Ok(ready)
+    }
+
+    async fn permitted(&self, binding: &Value, delegated: &str) -> Result<()> {
         let authority = &self.app.authorization;
         let decision = json_reply(authority.client.post(authority.url("/api/v1/authorization/check", None))
             .bearer_auth(delegated).json(&self.route_check(binding)?)).await?;
         if decision["decision"] != "allow" {
             return Err(DENIED);
         }
+        Ok(())
+    }
+
+    /// When the shared check began that the bound workload still answers with its own identity.
+    async fn workload_ready(&self, binding: &Value) -> Result<Instant> {
         let (workload, principal) = self.peer(binding)?;
         let app = self.app.clone();
         let subject = readiness::Subject::new(&principal, &workload);
-        let ready = self.app.readiness.ready(subject, move || async move { proven(&app, &workload, &principal).await }).await?;
-        if self.route().await? != *binding {
-            return Err(DENIED);
-        }
-        Ok(ready)
+        self.app.readiness.ready(subject, move || async move { proven(&app, &workload, &principal).await }).await
     }
 
     /// Whether the bound workload answers a new challenge with its own identity. This never uses a shared check.
@@ -1274,6 +1292,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
         .route_layer(axum::middleware::from_fn_with_state(app.clone(), held::bounded))
+        // Only the private listener carries calls between applications.
+        .route("/internal/v1/services/{*tail}", axum::routing::any(|| async { StatusCode::NOT_FOUND }))
         .fallback(proxy)
         // Nothing outside of this layer may answer a request itself: it counts the request as begun, and a request that
         // is not counted looks like a head that never ends.
@@ -1292,6 +1312,22 @@ async fn serve() -> Result<()> {
             INVALID
         })?;
     let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await.map_err(|_| INVALID)?;
+    if app.service_key.is_some() {
+        let private = listener(env::var("FP_GATEWAY_SERVICES_LISTEN").unwrap_or_else(|_| "0.0.0.0:8445".into())).map_err(|reason| {
+            eprintln!("FP_GATEWAY_SERVICES_LISTEN {reason}");
+            INVALID
+        })?;
+        let mut server = axum_server::bind(private).acceptor(RustlsAcceptor::new(tls.clone()).acceptor(connection::Connections::workloads()));
+        connection::limit(server.http_builder(), connection::KEPT_TIME);
+        server.http_builder().http1().max_buf_size(16 * 1024);
+        let calls = Router::new().fallback(services::handle).layer(axum::middleware::from_fn(connection::bounded)).with_state(app.clone());
+        tokio::spawn(async move {
+            // Without this listener no application reaches another one, and nothing else would show it.
+            let _ = server.serve(calls.into_make_service()).await;
+            eprintln!("Gateway lost its listener for calls between applications");
+            std::process::exit(1);
+        });
+    }
     let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::default()));
     connection::limit(server.http_builder(), connection::KEPT_TIME);
     server.serve(router(app).into_make_service()).await.map_err(|_| UNAVAILABLE)

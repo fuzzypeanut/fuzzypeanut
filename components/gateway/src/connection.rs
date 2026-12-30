@@ -179,6 +179,11 @@ impl Default for Connections {
     fn default() -> Self { Self { open: Arc::default(), head_time: HEAD_TIME } }
 }
 
+impl Connections {
+    /// For the listener of the workloads, whose heads are small and come at once.
+    pub(crate) fn workloads() -> Self { Self { head_time: Duration::from_secs(5), ..Self::default() } }
+}
+
 /// One client can have many IPv6 addresses, but they share a network of 64 bits.
 pub(crate) fn network(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
