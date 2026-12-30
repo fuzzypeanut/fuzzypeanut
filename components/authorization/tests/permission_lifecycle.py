@@ -23,6 +23,8 @@ ORG, OTHER_ORG = f"home-{uuid4()}", f"away-{uuid4()}"
 PLUGIN, NEIGHBOUR = "org.example.notes", "org.example.notes.extra"
 USE, SHARE, READ, WRITE = (f"{PLUGIN}.{name}" for name in ("use", "share", "read", "write"))
 FOREIGN = f"{NEIGHBOUR}.use"
+# As the installer writes it: the ceiling names the permission, and the policy admits none of the plugin.
+LISTED = "org.example.listed"
 INSTALL, MANAGE, REVIEW = ("platform.plugins.install", "platform.application-access.manage",
                            "platform.groups.permissions.read")
 BASE = "https://localhost:8443"
@@ -91,7 +93,7 @@ def main():
             return str(path)
 
         (folder / "ceiling.json").write_text(json.dumps(
-            {"allow": [*platform, "platform.audit.read"], "applicationActions": "administrator-approved"}))
+            {"allow": [*platform, "platform.audit.read", f"{LISTED}.use"], "applicationActions": "administrator-approved"}))
         operator = dict(os.environ, FP_DATABASE_URL_FILE=str(folder / "migration"))
         subprocess.run([executable, "migrate"], env=operator, check=True)
         for name in keys:
@@ -427,6 +429,24 @@ def main():
                 store(current)
                 assert SHARE in current["organization"]["allow"]
                 assert report("released", [SHARE], [USE, READ])[0] == 200 and review()["replaceable"] == []
+                # The ceiling names the earlier permission only, as after an installation by the installer.
+                reset()
+                old, new = f"{LISTED}.use", f"{LISTED}.read"
+                current = snapshot()
+                current["organization"]["allow"].append(old)
+                current["entitlements"].append({"groupId": "members", "action": old, "effect": "allow",
+                                                "resource": route(LISTED, "workspace")})
+                store(current)
+                def listed_access():
+                    return [allowed(anna, old, "workspace", plugin=LISTED), allowed(anna, new, "read", plugin=LISTED)]
+                assert LISTED not in current["application_actions"] and listed_access() == [True, False]
+                assert change({"kind": "replaceActions", "plugin": LISTED, "replacements": [
+                    {"from": old, "action": new, "routeId": "read"}]})[0] == 200
+                assert listed_access() == [True, True]
+                assert report("released", [old], [new], plugin=LISTED)[0] == 200 and listed_access() == [False, True]
+                assert report("rolledBack", [new], [old], plugin=LISTED)[0] == 200 and listed_access() == [True, False]
+                assert LISTED not in snapshot()["application_actions"] and held() == before
+                print("PASS a replacement works for a permission that only the ceiling names, as the installer writes it")
                 # The operator refuses one member the new route.
                 reset()
                 assert change(renamed)[0] == 200 and report("released", [SHARE], [USE, READ])[0] == 200

@@ -411,6 +411,9 @@ BEGIN
                     WHERE s.organization_id=org AND s.plugin_id=plugin AND s.action=old_action AND s.reason='release') held;
         -- Refusals below are copied also when nobody has the old permission: a group may get the new one later.
         IF items IS NOT NULL THEN
+            -- The installer names permissions in the installation's ceiling and admits none. The new one is not in that
+            -- list, so it needs an admission of its own, which the service has checked.
+            items := array_append(items,'{"kind":"admitted"}'::jsonb);
             -- One name for each item.
             names := array_fill(new_action,ARRAY[cardinality(items)]);
             updated := policy_with_permissions(updated,plugin,names,items);
