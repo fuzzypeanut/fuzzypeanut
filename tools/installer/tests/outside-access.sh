@@ -93,7 +93,8 @@ egress_networks
 [[ "$(kinds)" == 'true true true true none' ]]
 FP_MAIL_PUBLIC_HOSTS=1 FP_FILES_EXTERNAL_STORAGE=1
 echo '{"public":false,"servers":[{"host":"ollama","port":11434,"cidrs":["10.1.2.3/32"]}]}' >"$state/model-servers.json"
-show_outside_access | grep -qx 'model-servers            ollama:11434'
+show_outside_access >"$work/out"
+grep -qx 'model-servers            ollama:11434' "$work/out"
 egress_networks
 [[ "$(kinds)" == 'false true false true false' && "$(network calendar Internal)" == true ]]
 other() { docker run -d --name "$project-calendar" --network "${project}_models" "$@" --entrypoint sleep "$python_image" 600 >/dev/null; }
@@ -105,7 +106,7 @@ grep -q 'Nothing was changed' "$work/err"
 docker rm -f "$project-calendar" >/dev/null
 other --label fuzzypeanut.io/execution=other
 if (model_network_free 1) 2>"$work/err"; then echo 'another plugin would keep the earlier list' >&2; exit 1; fi
-grep -q 'Another plugin uses the model servers' "$work/err"
+grep -q 'uses the model servers (container' "$work/err"
 docker rm -f "$project-calendar" >/dev/null
 [[ "$(network models Id)" == "$opened" ]]
 echo 'PASS the AI plugin has a network only after the first list, and another user of it stops the command first'
