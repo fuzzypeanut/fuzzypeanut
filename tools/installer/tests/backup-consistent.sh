@@ -26,17 +26,128 @@ cleanup() {
         { kubectl get pods -A -o wide; kubectl get events -A --sort-by=.lastTimestamp | tail -30; kubectl -n fuzzypeanut-system logs deployment/storage --tail 5; } >&2 || true
     fi
     if [[ $status != 0 && $target == compose ]]; then
-        { docker logs --tail 5 "$project-storage"; docker logs --tail 15 "$project-postgres"; cat "$work/out"; } >&2 || true
+        { docker logs --tail 5 "$project-storage"; docker logs --tail 15 "$project-postgres"; } >&2 || true
     fi
+    if [[ $status != 0 && -f "$work/out" ]]; then { echo 'The last backup said:'; cat "$work/out"; } >&2; fi
     # After a failure a suspended backup would stay for ever.
     pkill -KILL -f -- "$work" || true
     docker rm -f -v "$project-k3s" "$project-postgres" "$project-storage" "$project-app" "$project-controller" "$project-foreign" "$project-migration" >/dev/null 2>&1 || true
-    docker volume rm "${project}_storage-data" "${project}_secrets" >/dev/null 2>&1 || true
+    docker volume rm "${project}_storage-data" "${project}_secrets" "$project-from_storage-data" "$project-to_storage-data" >/dev/null 2>&1 || true
     docker network rm "${project}_postgres" >/dev/null 2>&1 || true
     docker run --rm --network none -v "$work:/work" --entrypoint sh "$postgres_image" -ec 'find /work -mindepth 1 -delete' || true
     rmdir "$work" || true
 }
 trap cleanup EXIT
+
+# The two copies of the storage alone, on a real disk, whose inode numbers are used again soon. Meanwhile directories are
+# made, deleted, renamed, and renamed away and back, and files are rewritten with the same size. Then nothing writes, as in
+# the pause. Each restore must give back exactly what was there.
+if grep -q '^copy_objects()' "$installer/suite.sh"; then
+    copies() (
+        project=$project-$1
+        dc() { :; }
+        fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+        source <(sed -n '/^# The object store is copied twice/,/^# Removes the PostgreSQL and object-storage/p' "$installer/suite.sh")
+        shift
+        "$@"
+    )
+    same() {
+        docker run --rm --network none -v "$project-from_storage-data:/from:ro" -v "$project-to_storage-data:/to:ro" --entrypoint diff \
+            "$postgres_image" -r --no-dereference /from /to
+    }
+    cat >"$work/churn" <<'CHURN'
+trap 'exit 0' TERM
+for k in $(seq 1 60); do mkdir -p "/data/blobs/s$k"; echo "$k" >"/data/blobs/s$k/object"; done
+mkdir "/data/an empty one" /data/-rf
+echo odd >/data/blobs/$'a\nb\t\\ c\303\244'
+echo dash >/data/-rf/--help
+ln /data/blobs/s60/object /data/blobs/linked
+ln -s /etc /data/outside
+ln -s ../../etc/passwd /data/blobs/passwd
+touch /data/ready
+i=0
+while true; do
+    i=$((i + 1)) k=$((i % 50 + 1))
+    mkdir "/data/blobs/c$i"; echo "$i" >"/data/blobs/c$i/object"
+    [[ $i -le 15 ]] || rm -r "/data/blobs/d$((i - 15))"
+    [[ $i -le 5 ]] || mv "/data/blobs/c$((i - 5))" "/data/blobs/d$((i - 5))"
+    mv "/data/blobs/s$k" /data/blobs/away; mv /data/blobs/away "/data/blobs/s$k"
+    printf '%06d\n' "$i" >/data/blobs/rewritten
+done
+CHURN
+    chmod 0755 "$work"
+    chmod 0644 "$work/churn"
+    docker run -d --name "$project-storage" --network none --memory 256m --cpus 1 -v "$project-from_storage-data:/data" \
+        -v "$work/churn:/churn:ro" --entrypoint bash "$postgres_image" /churn >/dev/null
+    for _ in $(seq 1 100); do ! docker exec "$project-storage" test -e /data/ready || break; sleep 0.2; done
+    for round in $(seq 1 8); do
+        mkdir "$work/copies"
+        copies from copy_objects "$work/copies"
+        docker pause "$project-storage" >/dev/null
+        copies from copy_changes "$work/copies"
+        if [[ $round == 1 ]]; then
+            cp -r "$work/copies" "$work/lacking"
+            printf 'f 5 1 1 1 ./blobs/lost\0' >>"$work/lacking/.now"
+            if copies from check_copies "$work/lacking" 2>"$work/out"; then broken 'a second copy that lacks a file was accepted'; fi
+            grep -q '^5 ./blobs/lost' "$work/out" || broken 'the missing file is not named'
+            rm -rf "$work/lacking"
+        fi
+        copies from check_copies "$work/copies"
+        copies from check_objects "$work/copies" || broken "round $round: a complete backup was refused"
+        docker volume rm "$project-to_storage-data" >/dev/null 2>&1 || true
+        copies to restore_objects "$work/copies"
+        same || broken "round $round: the restored storage differs"
+        docker unpause "$project-storage" >/dev/null
+        [[ $round == 8 ]] || rm -rf "$work/copies"
+    done
+    # Each damage is refused while the old data is still there, and a missing file also by the restore itself.
+    damaged() {
+        if copies from check_objects "$work/copies" 2>"$work/out"; then broken "$1 was accepted"; fi
+        grep -q "$2" "$work/out" || broken "$1: the reason is not given"
+    }
+    cp "$work/copies/storage-files.gz" "$work/list"
+    printf 'f 3 ./blobs/lost\0' | gzip >>"$work/copies/storage-files.gz"
+    damaged 'a backup that lacks a file' 'In neither archive'
+    if copies to restore_objects "$work/copies" >"$work/out" 2>&1; then broken 'a restore that lacks a file was accepted'; fi
+    grep -q 'not what the backup lists' "$work/out" || broken 'the reason is not given'
+    { cat "$work/list"; printf 'd 0 ./blobs/../../tmp\0' | gzip; } >"$work/copies/storage-files.gz"
+    damaged 'a list with a path that leaves the storage' 'Not a list'
+    cp "$work/list" "$work/copies/storage-files.gz"
+    head -c 2000 "$work/copies/storage.tar.gz" >"$work/short"
+    mv "$work/short" "$work/copies/storage.tar.gz"
+    damaged 'a damaged archive' 'unexpected end of file'
+    pass 'the copies give back every file, whatever was deleted, renamed or rewritten meanwhile, and damage is noticed'
+
+    # Backups of an earlier installer: tar's incremental archives and no list. New directories get the names and the inode
+    # numbers of deleted ones, for which tar's own restore fails or gives wrong content.
+    docker stop "$project-storage" >/dev/null
+    earlier() {
+        docker run --rm --network none -v "$project-from_storage-data:/data:ro" -v "$work/earlier:/snapshot" --entrypoint tar "$postgres_image" \
+            czf - --listed-incremental=/snapshot/.objects --no-check-device -C /data . >"$work/earlier/$1.tar.gz"
+    }
+    docker run --rm --network none -v "$project-from_storage-data:/data" --entrypoint bash "$postgres_image" -euc \
+        'rm -r /data/blobs/a*; echo odd >/data/blobs/$'"'"'b \\ c\303\244'"'"
+    for round in 1 2 3 4; do
+        mkdir "$work/earlier"
+        earlier storage
+        docker run --rm --network none -v "$project-from_storage-data:/data" --entrypoint bash "$postgres_image" -euc '
+            RANDOM=$1; mkdir -p /data/pool
+            for i in $(seq 1 40); do
+                name=/data/pool/$((RANDOM % 12))
+                if [[ -d $name ]]; then rm -r "$name"; else mkdir "$name"; echo "$1 $i" >"$name/object"; fi
+            done' bash "$round"
+        earlier storage-changes
+        copies from check_objects "$work/earlier" || broken 'a backup of an earlier installer was refused'
+        docker volume rm "$project-to_storage-data" >/dev/null
+        copies to restore_objects "$work/earlier"
+        same || broken 'the storage restored from an earlier backup differs'
+        docker run --rm --network none -v "$work:/work" --entrypoint rm "$postgres_image" -rf /work/earlier
+    done
+    pass 'a backup of an earlier installer is restored'
+    docker rm -f "$project-storage" >/dev/null
+    docker volume rm "$project-from_storage-data" "$project-to_storage-data" >/dev/null
+    rm -rf "$work/copies" "$work/out" "$work/list" "$work/churn"
+fi
 
 mkdir -p "$home/state" "$home/runtime/packages" "$home/runtime/sources" "$home/backups" "$work/scripts"
 touch "$home/settings" "$home/state/directory"
@@ -58,6 +169,8 @@ while [ ! -e /data/stop ]; do
     cp "/data/blobs/$i/chunk" "/data/blobs/$i/object"
     keep "UPDATE blob SET layout='object' WHERE id=$i"
     rm "/data/blobs/$i/chunk"
+    mv "/data/blobs/$i" /data/away
+    mv /data/away "/data/blobs/$i"
     if [ $i -gt 15 ]; then
         keep "DELETE FROM blob WHERE id=$((i - 15))"
         rm -r "/data/blobs/$((i - 15))"
@@ -267,6 +380,15 @@ sql <<<"$schema"
 
 written() { sql -d files -c 'SELECT (SELECT max(id) FROM blob) + (SELECT max(id) FROM link)'; }
 sessions() { sql -c "SELECT count(*) FROM pg_stat_activity WHERE query LIKE '%pg_export_snapshot%' AND pid <> pg_backend_pid()"; }
+# reached MARKER PID CASE waits until the backup PID makes the file MARKER. One that ends before did not get that far.
+reached() {
+    for _ in $(seq 1 600); do
+        [[ ! -e "$work/$1" ]] || return 0
+        kill -0 "$2" 2>/dev/null || broken "$3: the backup ended before the test could interrupt it"
+        sleep 0.2
+    done
+    broken "$3: the backup did not get as far as '$1'"
+}
 progress() {
     local before now
     before=$(written)
@@ -316,7 +438,7 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
         rm -f "$work/copying"
         hook='sleep 6' drive backup "$work/refused" >"$work/out" 2>&1 &
         local job=$! status=0
-        for _ in $(seq 1 300); do [[ -e "$work/copying" ]] && break; sleep 0.2; done
+        reached copying "$job" "$1"
         [[ "$(states)" == *paused* ]] || broken "$1: nothing was paused"
         # The driver, not the function that runs it.
         kill "-$1" "$(pgrep -P "$job" -f "$work/suite.sh" || echo "$job")"
@@ -350,7 +472,7 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
     rm -f "$work/writing"
     hook=: LATER='sleep 15' drive backup "$work/refused" >"$work/out" 2>&1 &
     writing=$!
-    for _ in $(seq 1 600); do [[ -e "$work/writing" ]] && break; sleep 0.2; done
+    reached writing "$writing" 'KILL while the databases are written'
     [[ "$(sessions)" -gt 0 ]] || broken 'no session keeps the databases'
     kill -KILL "$(pgrep -P "$writing" -f "$work/suite.sh" || echo "$writing")"
     wait "$writing" || true
@@ -367,7 +489,7 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
     rm -f "$work/stopped"
     hook=: SLOW_READ=20 drive backup "$work/refused" >"$work/out" 2>&1 &
     stopping=$!
-    for _ in $(seq 1 600); do [[ -e "$work/stopped" ]] && break; sleep 0.2; done
+    reached stopped "$stopping" 'KILL before the pause'
     kill -KILL "$(pgrep -P "$stopping" -f "$work/suite.sh" || echo "$stopping")"
     wait "$stopping" || true
     for _ in $(seq 1 60); do [[ "$(states)" != "$all_running" ]] || break; sleep 1; done
@@ -380,7 +502,7 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
     rm -f "$work/stopped"
     hook=: SLOW_READ=20 drive backup "$work/refused" >"$work/out" 2>&1 &
     stopping=$!
-    for _ in $(seq 1 600); do [[ -e "$work/stopped" ]] && break; sleep 0.2; done
+    reached stopped "$stopping" 'KILL and the next command at once'
     kill -KILL "$(pgrep -P "$stopping" -f "$work/suite.sh" || echo "$stopping")"
     drive eval 'stopped_controllers=$(running_controllers)
         [[ -n "$stopped_controllers" ]] || fail "the controllers do not run yet"
@@ -398,7 +520,7 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
         rm -f "$work/copying"
         hook='sleep 6' drive backup "$work/refused" >"$work/out" 2>&1 &
         job=$!
-        for _ in $(seq 1 300); do [[ -e "$work/copying" ]] && break; sleep 0.2; done
+        reached copying "$job" 'TERM, then TSTP'
         driver=$(pgrep -P "$job" -f "$work/suite.sh" || echo "$job")
         kill -TERM "$driver"
         # The services continue in the first step of ending it.
@@ -480,7 +602,7 @@ TERMINAL
     rm -f "$work/copying"
     hook='sleep 25' FP_BACKUP_PAUSE_LIMIT=5 drive backup "$work/refused" >"$work/out" 2>&1 &
     hanging=$!
-    for _ in $(seq 1 300); do [[ -e "$work/copying" ]] && break; sleep 0.2; done
+    reached copying "$hanging" 'a copy that hangs'
     if drive true >"$work/second" 2>&1; then broken 'a second command was accepted during a backup'; fi
     grep -q 'Another command is working on this installation' "$work/second" || broken 'the second command got no reason'
     pass 'a second command during a backup is refused'
