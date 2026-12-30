@@ -16,6 +16,8 @@ components="registry deployment-controller identity authorization gateway"
 if [ "${FP_TEST_CATALOG_ONLY:-0}" = 1 ]; then
  components=registry
  unset FP_TEST_HANDOFF FP_TEST_HANDOFF_CLIENT FP_TEST_READINESS FP_TEST_GATEWAY
+ # Calls between applications (PRD 0100): the four services and signed packages, whose activation is a fixture.
+ if [ "${FP_TEST_SERVICES:-0}" = 1 ]; then components="registry identity authorization gateway"; fi
 else
  export FP_TEST_HANDOFF=1 FP_TEST_HANDOFF_CLIENT=1 FP_TEST_READINESS=1 FP_TEST_GATEWAY=1
 fi
@@ -24,8 +26,8 @@ for component in $components; do
    registry) image=${FP_TEST_REGISTRY_IMAGE:-fuzzypeanut-registry:prd0003-route-bound} ;;
    deployment-controller) image=fuzzypeanut-deployment-controller:prd0003-activation-bound ;;
    gateway) image=${FP_TEST_GATEWAY_IMAGE:-fuzzypeanut-gateway:prd0003} ;;
-   authorization) image=fuzzypeanut-authorization:prd0003-readiness-fixture ;;
-   identity) image=fuzzypeanut-identity:prd0003-readiness ;;
+   authorization) image=${FP_TEST_AUTHORIZATION_IMAGE:-fuzzypeanut-authorization:prd0003-readiness-fixture} ;;
+   identity) image=${FP_TEST_IDENTITY_IMAGE:-fuzzypeanut-identity:prd0003-readiness} ;;
  esac
  cid=$(docker create --pull never --network none "$image")
  docker cp "$cid:/usr/local/bin/fp-$component" "$root/bin/fp-$component"
@@ -38,10 +40,10 @@ compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/f
   sh /etc/fp/provision-db.sh identity /fixture/second-migration /fixture/second-runtime >/dev/null
   sh /etc/fp/provision-db.sh authorization /fixture/third-migration /fixture/third-runtime >/dev/null'
 docker run --rm --network "${project}_postgres" --user 999:999 \
- -e FP_GATEWAY_WITHDRAW -e FP_GATEWAY_REPLICAS -e FP_TEST_RELEASE_CHANGE -e FP_TEST_UNINSTALL -e FP_TEST_RELEASE_TRANSITION -e FP_TEST_CATALOG=1 -e FP_TEST_HANDOFF -e FP_TEST_HANDOFF_CLIENT -e FP_TEST_READINESS -e FP_TEST_GATEWAY \
+ -e FP_GATEWAY_WITHDRAW -e FP_GATEWAY_REPLICAS -e FP_TEST_RELEASE_CHANGE -e FP_TEST_UNINSTALL -e FP_TEST_RELEASE_TRANSITION -e FP_TEST_CATALOG=1 -e FP_TEST_HANDOFF -e FP_TEST_HANDOFF_CLIENT -e FP_TEST_READINESS -e FP_TEST_GATEWAY -e FP_TEST_SERVICES \
  -v "$root/bin:/app:ro" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$FP_SECRETS_DIR/client:/run/fp:ro" \
- -v "$PWD/components/gateway/tests:/gateway-tests:ro" -v "$PWD/contracts:/contracts:ro" -v "$PWD/components/registry/tests:/tests:ro" \
+ -v "$PWD/components/sdk-python/fuzzypeanut_sdk:/sdk/fuzzypeanut_sdk:ro" -v "$PWD/components/gateway/tests:/gateway-tests:ro" -v "$PWD/contracts:/contracts:ro" -v "$PWD/components/registry/tests:/tests:ro" \
  -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro" -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" \
  python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 sh -ec \
  'python -m pip install --no-cache-dir --no-index --find-links /wheels --require-hashes -r /tmp/requirements.lock --target /tmp/deps >/dev/null
-  PYTHONPATH=/tmp/deps:/gateway-tests python -Bu /tests/conformance.py'
+  PYTHONPATH=/tmp/deps:/gateway-tests:/sdk python -Bu /tests/conformance.py'
