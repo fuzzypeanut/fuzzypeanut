@@ -784,8 +784,71 @@
           "revision": {
             "type": "integer",
             "minimum": 1
+          },
+          "consumer": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "interface": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "major": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          },
+          "destinationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "directions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "items": {
+              "enum": [
+                "call",
+                "return"
+              ]
+            }
           }
-        }
+        },
+        "description": "The fields of the grant are there for every state except unknown. Compare them with what the grant is used for.",
+        "oneOf": [
+          {
+            "properties": {
+              "state": {
+                "const": "unknown"
+              }
+            }
+          },
+          {
+            "properties": {
+              "state": {
+                "enum": [
+                  "requested",
+                  "valid",
+                  "paused",
+                  "withdrawn"
+                ]
+              }
+            },
+            "required": [
+              "revision",
+              "consumer",
+              "provider",
+              "interface",
+              "major",
+              "destinationId",
+              "directions"
+            ]
+          }
+        ]
       },
       "ServiceGrantStates": {
         "type": "object",
