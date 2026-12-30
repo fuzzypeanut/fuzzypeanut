@@ -1336,29 +1336,140 @@ query_registry() {
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
         exec psql -X -v ON_ERROR_STOP=1 -U postgres -d "$2" -Atc "$1"' sh "$1" "${2:-fp_registry}" </dev/null
 }
-# archive_objects DIRECTORY TOLERATED writes the object store the first time, and what changed or was deleted since then
-# the second time: GNU tar keeps what it saw in the snapshot DIRECTORY/.objects. TOLERATED is 1 while services write
-# (tar's status when a file changes as it reads it; the second archive then has that file again), and 0 otherwise.
-object_archive='tar czf - --listed-incremental="$1" --no-check-device -C /data . || [ $? = "$2" ]'
-archive_objects() {
-    docker run --rm --network none -v "${project}_storage-data:/data:ro" -v "$1:/snapshot" --entrypoint sh "$postgres_image" \
-        -ec "$object_archive" sh /snapshot/.objects "$2"
+# The object store is copied twice: completely while the services write, then, during the pause, what is new or changed.
+# Nothing here trusts that the first copy is complete, because content is written, deleted and renamed meanwhile. A list
+# of all files is made before it, and what it really holds is read back. A file counts as copied only if it is in the
+# archive and its size, times and inode are the same in the first list and in the list made during the pause. Everything
+# else goes into the second archive. The second list, storage-files.gz, says what the two together must give back.
+#
+# in_objects SCRIPT ARGUMENTS... runs a bash script where the object store is at /data. objects_access is ro or rw.
+objects_access=ro
+in_objects() {
+    local script=$1
+    shift
+    docker run --rm -i --network none -v "$project"_storage-data:/data:"$objects_access" --entrypoint bash "$postgres_image" \
+        -euo pipefail -c "$script" bash "$@"
 }
-# Reads what the second archive compares, the names and times of all objects, so that the system has them in memory during
+# For copies: makes the object store reachable for in_objects.
+prepare_objects() { :; }
+# in_backup DIRECTORY SCRIPT: the same for the files of a backup, at /backup.
+in_backup() {
+    docker run --rm --network none -v "$1:/backup:ro" --entrypoint bash "$postgres_image" -euo pipefail -c "$backup_tools$2" </dev/null
+}
+# TYPE SIZE CHANGED CHANGED INODE PATH, each ended by a zero byte. With "settled" only files that were last changed more
+# than two seconds ago, since a second change within one tick of the clock would not show; what vanishes meanwhile is
+# left out.
+list_objects='cd /data
+if [[ "$1" == settled ]]; then
+    find . -mindepth 1 -type f ! -newerct "@$(($(date +%s) - 2))" -printf "%y %s %T@ %C@ %i %p\0" 2>/dev/null || [[ $? == 1 ]]
+else
+    # The last entry shows that nothing of the list was lost on its way.
+    find . -mindepth 1 -printf "%y %s %T@ %C@ %i %p\0"
+    printf "end\0"
+fi'
+# files_in prints "SIZE PATH" of the files in an archive, and "d PATH" of its directories. tar writes a name with other
+# characters than printable ASCII, or with a backslash, in its own way. Such an unusual name never counts as copied by
+# the first archive. plain gives the entries of a list without them, one in each line, and unusual those, as they are.
+# Sorted files on the disk, not tables in memory, so that millions of objects need no more memory.
+backup_tools='export LC_ALL=C
+cd /tmp
+sorted() { sort -S 64M "$@"; }
+files_in() {
+    tar tvzf "$1" --numeric-owner --quoting-style=escape | awk '"'"'
+        /^[-d]/ { type = substr($0, 1, 1); size = $3; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "")
+                  if (type == "d") { sub(/\/$/, ""); print "d " $0 } else print size " " $0 }'"'"'
+}
+plain() { sed -z "/[^ -~]/d; /\\\\/d" | tr "\0" "\n"; }
+unusual() { sed -zn "/[^ -~]/{p;d}; /\\\\/p"; }
+unusual_files() { unusual | { grep -zc "^f " || [[ $? == 1 ]]; }; }
+# "SIZE PATH", a tab, and the times and inode of a file; "TYPE PATH" of anything else.
+keys() {
+    awk '"'"'{ type = $1; size = $2; rest = $3 " " $4 " " $5; sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "")
+        if (type == "f") print size " " $0 "\t" rest; else print type " " $0 }'"'"' | sorted
+}
+# The entries of the second list.
+now() {
+    [[ "$(tail -zn 1 /backup/.now | tr -d "\0")" == end ]] || { echo "The list of the object storage is not complete." >&2; exit 1; }
+    sed -z "\$d" /backup/.now
+}
+none() { if [[ -s "$2" ]]; then echo "$1:" >&2; head -5 "$2" >&2; exit 1; fi; }
+'
+# The first copy, into DIRECTORY, and the keys of what is proved to be in it (.copied).
+copy_objects() {
+    prepare_objects
+    in_objects "$list_objects" settled </dev/null >"$1/.before"
+    # 1: a file changed or vanished while tar read it.
+    in_objects 'tar czf - --hard-dereference -C /data . || [[ $? == 1 ]]' </dev/null >"$1/storage.tar.gz"
+    in_backup "$1" 'files_in /backup/storage.tar.gz | sorted >archived
+        plain </backup/.before | keys | join -t "$(printf "\t")" - archived >files
+        { grep "^d " archived || [[ $? == 1 ]]; } | sorted - files' >"$1/.copied"
+}
+# The second copy, while nothing writes.
+# Its commands return their failure themselves, because the caller tells the reason.
+copy_changes() {
+    in_objects "$list_objects" all </dev/null >"$1/.now" || return
+    in_backup "$1" 'now | plain | keys | comm -23 - /backup/.copied | cut -f 1 | cut -d " " -f 2- | tr "\n" "\0"
+        now | unusual | sed -zE "s/^([^ ]+ ){5}//"' >"$1/.needed" || return
+    in_objects 'cd /data; tar czf - --hard-dereference --no-recursion --null -T - || exit 1' <"$1/.needed" >"$1/storage-changes.tar.gz"
+}
+# Proves that the second archive holds every file that the first one was not proved to hold, and writes storage-files.gz:
+# TYPE SIZE PATH (the size of a file, otherwise 0).
+check_copies() {
+    in_backup "$1" 'files_in /backup/storage-changes.tar.gz | { grep -v "^d " || [[ $? == 1 ]]; } | sorted >changes
+        now | plain | keys | comm -23 - /backup/.copied | { grep "^[0-9]" || [[ $? == 1 ]]; } | cut -f 1 | sorted | comm -23 - changes >missing
+        none "Not copied" missing
+        [[ "$({ grep -cF "\\" changes || [[ $? == 1 ]]; })" == "$(now | unusual_files)" ]]' ||
+        fail 'The copies of the object storage are not complete, so this backup could not be restored. Run backup again.'
+    in_backup "$1" 'now | sed -zE "s/^([^f]) [0-9]+/\1 0/; s/^(. [0-9]+) [^ ]+ [^ ]+ [^ ]+ /\1 /" | sorted -z | gzip' >"$1/storage-files.gz"
+    # As restore will check it, now that everything is written.
+    check_objects "$1" || fail 'The copies of the object storage are not complete, so this backup could not be restored. Run backup again.'
+    rm -f "$1/.before" "$1/.now" "$1/.copied" "$1/.needed"
+}
+# Whether the archives of BACKUP give back what its list names. A backup of an earlier installer has no list.
+check_objects() {
+    [[ -f "$1/storage-files.gz" ]] || return 0
+    in_backup "$1" 'gunzip -c /backup/storage-files.gz >list
+        { grep -zEv "^[a-z] [0-9]+ \./." list || [[ $? == 1 ]]; } >wrong
+        { grep -zE "/\.\.(/|$)" list || [[ $? == 1 ]]; } >>wrong
+        none "Not a list of the object storage" wrong
+        plain <list | { grep "^f " || [[ $? == 1 ]]; } | cut -d " " -f 2- | sorted >listed
+        for archive in storage storage-changes; do files_in "/backup/$archive.tar.gz" | { grep -v "^d " || [[ $? == 1 ]]; } | sorted >"$archive"; done
+        sorted -mu storage storage-changes | comm -23 listed - >missing
+        none "In neither archive" missing
+        # The second archive replaces what the first one holds.
+        { grep -vF "\\" storage-changes || [[ $? == 1 ]]; } | comm -13 listed - >other
+        none "Not in the list" other
+        [[ "$({ grep -cF "\\" storage-changes || [[ $? == 1 ]]; })" == "$(unusual_files <list)" ]]'
+}
+# Reads what the second list reads, the names and times of all objects, so that the system has them in memory during
 # the pause. From a disk under load this took minutes for 300,000 objects, and about 15 seconds from memory.
 warm_objects='find /data -size +0 >/dev/null 2>&1 || true'
-read_objects() {
-    docker run --rm --network none -v "${project}_storage-data:/data:ro" --entrypoint sh "$postgres_image" -ec "$warm_objects"
+read_objects() { in_objects "$warm_objects" </dev/null; }
+# unpack_objects BACKUP DIRECTORY [TAR OPTIONS...] restores the object store into DIRECTORY and proves it against the list:
+# the first archive, without what is not in the list, then the second.
+unpack_objects() {
+    local source=$1 archive
+    shift
+    if [[ ! -f "$source/storage-files.gz" ]]; then
+        # A backup of an earlier installer: tar's incremental archives. This can fail with "Cannot rename" (INSTALL.md).
+        for archive in "$source/storage.tar.gz" "$source/storage-changes.tar.gz"; do
+            [[ -f "$archive" ]] || continue
+            in_objects 'cd "$1"; shift; tar xzf - --listed-incremental=/dev/null "$@"' "$@" <"$archive"
+        done
+        return
+    fi
+    in_objects 'cd "$1"; shift; tar xzf - "$@"' "$@" <"$source/storage.tar.gz"
+    in_objects 'export LC_ALL=C; cd "$1"; gunzip | sed -zE "s/^(.) [0-9]+ /\1 /" | sort -z -S 64M >/tmp/listed
+        find . -mindepth 1 -printf "%y %p\0" | sort -z -S 64M | comm -z23 - /tmp/listed | sed -z "s/^. //" | xargs -0r rm -rf --' "$1" <"$source/storage-files.gz"
+    in_objects 'cd "$1"; shift; tar xzf - "$@"' "$@" <"$source/storage-changes.tar.gz"
+    in_objects 'export LC_ALL=C; cd "$1"; gunzip >/tmp/listed
+        find . -mindepth 1 \( -type f -printf "%y %s %p\0" -o -printf "%y 0 %p\0" \) | sort -z -S 64M | cmp - /tmp/listed' "$1" <"$source/storage-files.gz" ||
+        fail 'The restored object storage is not what the backup lists.'
 }
-# Restores the object store from BACKUP: the complete archive, then the changes, deletions included.
 restore_objects() {
-    local archive
+    local objects_access=rw
     dc create storage >/dev/null 2>&1
-    for archive in "$1/storage.tar.gz" "$1/storage-changes.tar.gz"; do
-        [[ -f "$archive" ]] || continue
-        docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" \
-            -ec 'tar xzf - --listed-incremental=/dev/null -C /data' <"$archive"
-    done
+    unpack_objects "$1" /data
 }
 # Removes the PostgreSQL and object-storage volumes before a restore, once teardown has stopped everything using them.
 reset_data() { docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true; }
@@ -1651,6 +1762,16 @@ EOF
     exit "$status"
 }
 
+# still_paused STATES ends the backup unless the pause lasts and every service is as STATES says. From the limit on
+# services may have written, also before their states were noted; abandon_backup names the limit.
+still_paused() {
+    local now
+    [[ -z "$paused_at" ]] || ((SECONDS - paused_at < pause_limit)) || exit 1
+    now=$(writer_states) || fail 'The state of the services could not be read, so the copies may not belong together. Run backup again.'
+    [[ "$now" == "$1" ]] ||
+        fail 'A service started or continued during the pause, so the copies may not belong together. Run backup again.'
+}
+
 backup() {
     local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)} partial paused_for states owner limit=0
     [[ "$pause_limit" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'FP_BACKUP_PAUSE_LIMIT must be a number of seconds from 1 to 9999.'
@@ -1670,7 +1791,7 @@ backup() {
     database_up
     say 'Copying the object storage while the services run'
     # Only what changes from here on is copied again during the pause.
-    archive_objects "$partial" 1 >"$partial/storage.tar.gz"
+    copy_objects "$partial"
     # An update, or the operator, has stopped the services: then there is nothing to pause and no limit.
     if [[ -n "$(running_writers)" ]]; then
         stopped_controllers=$(running_controllers)
@@ -1686,17 +1807,18 @@ backup() {
     states=$(writer_states)
     # Only their state is kept now; they are written after the pause, which therefore does not depend on their size.
     start_dump "$partial/postgres.sql" "$limit" || exit 1
-    archive_objects "$partial" 0 >"$partial/storage-changes.tar.gz"
+    # Files that vanish make it fail: then a service may have continued, which is the reason to name.
+    if ! copy_changes "$partial"; then
+        still_paused "$states"
+        fail 'The last changes in the object storage could not be copied. Run backup again.'
+    fi
     archive_cluster "$partial"
     # Some private files belong to the service accounts, so the archive is written as root in a container. A release
     # installation's verified plan, which names its application versions, belongs to the backup too.
     docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; set -- settings tag state runtime; [ ! -d /home/verified-plan ] || set -- "$@" verified-plan
          tar cf /backup/installation.tar --anchored --exclude=runtime/packages --exclude=runtime/sources -C /home "$@"'
-    # From the limit on services may have written, also before their states were noted. abandon_backup names the limit.
-    [[ -z "$paused_at" ]] || ((SECONDS - paused_at < pause_limit)) || exit 1
-    [[ "$(writer_states)" == "$states" ]] ||
-        fail 'A service started or continued during the pause, so the copies may not belong together. Run backup again.'
+    still_paused "$states"
     if [[ -n "$paused_at" ]]; then
         unpause_writers || fail 'Not every service continued after the pause.'
         paused_for=$((SECONDS - paused_at)) paused_at=
@@ -1707,13 +1829,14 @@ backup() {
     finish_dump
     end_guard || true
     start_controllers
+    check_copies "$partial"
     # Packages are named by their digest, and nothing removes or changes one: these include all that the databases name.
     archive_packages "$partial"
     docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; cd /home; owner=$1; set --
          for directory in runtime/packages runtime/sources; do [ ! -d "$directory" ] || set -- "$@" "$directory"; done
          [ $# = 0 ] || tar rf /backup/installation.tar "$@" || [ $? = 1 ]
-         gzip /backup/installation.tar; rm -f /backup/.objects
+         gzip /backup/installation.tar
          chown "$owner" /backup/installation.tar.gz' sh "$owner"
     gzip "$partial/postgres.sql"
     (cd "$partial" && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS)
@@ -1793,6 +1916,7 @@ check_backup() {
         # shellcheck disable=SC2046
         require_images "$tag" $(tar tzf "$source/installation.tar.gz" | sed -n 's|^state/workload-\([a-z-]*\)$|\1|p')
     fi
+    check_objects "$source" || fail 'The storage in the backup is not complete. Nothing was changed.'
 }
 
 restore() {

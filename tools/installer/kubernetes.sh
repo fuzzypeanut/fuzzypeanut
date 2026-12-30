@@ -713,12 +713,13 @@ query_registry() {
     ns exec statefulset/postgres -- sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
         exec psql -X -v ON_ERROR_STOP=1 -U postgres -d "$2" -Atc "$1"' sh "$1" "${2:-fp_registry}" </dev/null
 }
-# The helper, and with it the snapshot, stays from the first archive to the second (start_controllers removes it).
-archive_objects() {
-    if [[ "$2" == 1 ]]; then start_helper fp-objects storage-data true; fi
-    ns exec fp-objects -- sh -ec "$object_archive" sh /tmp/objects "$2"
+# The helper stays from the first copy to the second (start_controllers removes it).
+prepare_objects() { start_helper fp-objects storage-data true; }
+in_objects() {
+    local script=$1
+    shift
+    ns exec -i fp-objects -- bash -euo pipefail -c "$script" bash "$@"
 }
-read_objects() { ns exec fp-objects -- sh -ec "$warm_objects"; }
 
 # Pausing for a backup (suite.sh). Kubernetes cannot pause a Pod, but the node's containerd can pause its containers.
 # Prints "CONTAINER STATUS" for this installation's Pods, except PostgreSQL and the helpers that make the copies.
@@ -804,7 +805,6 @@ unpause_writers() {
 }
 # Restores the object store from BACKUP, as on Compose.
 restore_objects() {
-    local archive
     # The restored state names Secrets of the cluster it was backed up from; create every Secret afresh.
     rm -f "$state"/.synced-* "$home"/.rendered-*
     ensure_cluster
@@ -814,11 +814,7 @@ restore_objects() {
     # The helper may not change the claim's root, whose mode and time the archive's ./ entry carries, so the archive
     # is extracted into a directory the helper creates and its entries are then moved to the root.
     ns exec fp-objects -- sh -ec 'rm -rf /data/.restore; mkdir /data/.restore'
-    for archive in "$1/storage.tar.gz" "$1/storage-changes.tar.gz"; do
-        [[ -f "$archive" ]] || continue
-        ns exec -i fp-objects -- tar xzf - --listed-incremental=/dev/null -C /data/.restore --no-same-owner \
-            --no-same-permissions -m <"$archive"
-    done
+    unpack_objects "$1" /data/.restore --no-same-owner --no-same-permissions -m
     ns exec fp-objects -- sh -ec 'find /data/.restore -mindepth 1 -maxdepth 1 -exec mv -t /data {} +
         rmdir /data/.restore'
     stop_helper fp-objects

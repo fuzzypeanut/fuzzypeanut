@@ -415,14 +415,27 @@ If a backup fails, is interrupted or runs out of disk space, the services contin
 | File | Contents |
 | --- | --- |
 | `postgres.sql.gz` | Every database |
-| `storage.tar.gz`, `storage-changes.tar.gz` | Files content in object storage, and what changed while it was copied |
+| `storage.tar.gz`, `storage-changes.tar.gz`, `storage-files.gz` | Files content in object storage, what was new or changed when the services were paused, and the list of all files at that moment |
 | `generated-secrets.json`, `packages.tar.gz` | On Helm only: the generated secrets and the packages kept in the cluster |
 | `installation.tar.gz` | `FP_HOME`: CA, keys, credentials, signed packages, settings and installer state |
 | `SHA256SUMS` | Checksums, verified before restore |
 
 Backups contain credentials and are written with owner-only permissions. Keep them off shared folders and out of Git, and copy them to separate storage.
 
-`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that it was made by the revision of this checkout, and that every image it needs is on this host. It also refuses a backup that would make a revoked publisher key trusted again ([docs/release-keys.md](docs/release-keys.md#rollback-and-revoked-keys)). If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
+`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that its storage archives hold every file that its list names, that it was made by the revision of this checkout, and that every image it needs is on this host. It also refuses a backup that would make a revoked publisher key trusted again ([docs/release-keys.md](docs/release-keys.md#rollback-and-revoked-keys)). If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
+
+**Backups from before 1.0.** With the development installers from 28 December 2026 until 1.0.0, a restore can end with `tar: Cannot rename`, when content was deleted and stored while the backup was made. The data of the installation is already deleted then, but the backup can be repaired. Make a copy of the backup directory, change into the copy, run these commands, and restore the copy with the same installer:
+
+```bash
+docker run --rm --network none -v "$PWD:/backup" --entrypoint bash \
+    postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc -euc '
+    mkdir /tmp/changes
+    tar xzpf /backup/storage-changes.tar.gz --numeric-owner -C /tmp/changes
+    tar czf /backup/storage-changes.tar.gz --numeric-owner -C /tmp/changes .'
+rm SHA256SUMS && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS
+```
+
+Content that was deleted during the backup can come back in the storage, where nobody sees it. In rare cases such a backup lacks a file that was stored while it was made. So make a new backup right after the update to 1.0.0.
 
 ### Updating and rolling back
 
