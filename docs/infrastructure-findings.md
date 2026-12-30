@@ -57,7 +57,9 @@ CVE-2026-124747 is in Alpine's busybox, in the FTP resume of `wget`. The contain
 
 ## Decision of the owner
 
-**Accepted on 2026-12-30 until fixed images exist, at most until 2027-03-31:** the findings of the PostgreSQL, Python and ORAS images above, with the digests and advisories that the [list](infrastructure-findings.tsv) had on that day.
+**Accepted on 2026-12-30 until fixed images exist, at most until 2027-03-31:** the findings of the PostgreSQL, Python and ORAS images above, with the digests and advisories that this page and the [list](infrastructure-findings.tsv) had from the scan of 2026-12-28.
+
+**Not accepted: CVE-2026-159452** (SQLite, in the PostgreSQL and Python images). It was added on 2026-12-30, after the owner had been asked. The owner has not decided on it yet, and 1.0.0 waits for that.
 
 - **Until they are fixed, approve only trusted plugins,** because a plugin can run SQL on the shared server. The libxml2 findings are the only ones that our use is known or likely to reach.
 - **A new high or critical finding is not covered.** It goes back to the owner, also shortly before a release.
