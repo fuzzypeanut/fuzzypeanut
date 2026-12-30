@@ -1,6 +1,6 @@
 # VersityGW licence and security review
 
-VersityGW is the object storage bundled for Files. Reviewed for [PRD 0061](../../prds/Todo/0061-foundation-release-qualification.md) on 2026-12-27, and again on 2026-12-30 for our own image. No exception has been granted.
+VersityGW is the object storage bundled for Files. Reviewed for [PRD 0061](../../prds/Todo/0061-foundation-release-qualification.md) on 2026-12-27, and again on 2026-12-30 for our own image. No exception for a security finding has been granted.
 
 The suite runs version 1.12.0 (upstream commit `830eaa9e09dc69ac2c9305d27bc1682d264f83c9`) in an image that we build from the unchanged source, [components/object-storage](../../components/object-storage/README.md). The owner approved this on 2026-12-30. The upstream image, `versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158`, now serves only the development storage of `owner-dev`.
 

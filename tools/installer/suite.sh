@@ -1892,8 +1892,13 @@ require_images() {
         require_release_images "$tag" <"$home/verified-plan/plan.json"
         return
     fi
-    # Revisions before components/object-storage ran the upstream image of the object storage.
-    if git -C "$checkout" cat-file -e "$tag:components/object-storage/Dockerfile" 2>/dev/null; then set -- object-storage "$@"; fi
+    # Revisions before components/object-storage ran an upstream image of the object storage. On Kubernetes the node held it.
+    if git -C "$checkout" cat-file -e "$tag:components/object-storage/Dockerfile" 2>/dev/null; then
+        set -- object-storage "$@"
+    elif [[ "$FP_TARGET" == compose ]]; then
+        image=$(git -C "$checkout" show "$tag:tools/installer/compose.yaml" 2>/dev/null | grep -o 'versity/versitygw@sha256:[0-9a-f]*') || image=
+        [[ -z "$image" ]] || docker image inspect "$image" >/dev/null 2>&1 || missing+=("$image")
+    fi
     for image in identity "$auth_image" authorization audit registry shell deployment-controller "$@"; do
         docker image inspect "fuzzypeanut-$image:$tag" >/dev/null 2>&1 || missing+=("fuzzypeanut-$image:$tag")
     done

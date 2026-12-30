@@ -10,7 +10,7 @@ All original FuzzyPeanut software and documentation is licensed under [Apache-2.
 | [summary.generated.md](summary.generated.md) | License counts and the entries that need review |
 | [generate.sh](generate.sh), [inventory.py](inventory.py) | Regenerate the inventory from the lock files, using pinned containers |
 
-The applications and fp-auth are in repositories of their own. The licenses of what they ship are in the notice bundle of each image, described [below](#notice-bundles-in-images). The review in this file still covers them.
+The applications and fp-auth are in repositories of their own. The licenses of what they ship, and of the Go modules in the object storage image, are in the notice bundle of each image, described [below](#notice-bundles-in-images). The review in this file still covers them.
 
 Regenerate with `bash docs/licenses/generate.sh` after changing any lock file. The script downloads crate metadata from crates.io and license fields from pypi.org.
 
@@ -28,7 +28,7 @@ Regenerate with `bash docs/licenses/generate.sh` after changing any lock file. T
 | --- | --- | --- | --- |
 | `webauthn-rs`, `webauthn-rs-core`, `webauthn-rs-proto`, `webauthn-attestation-ca`, `crypto-glue` | fp-auth (passkeys) | MPL-2.0 | Used unmodified as separate files. MPL-2.0 covers only those files. Ship their notices and say where their source is available (crates.io). Any modification to those files must stay MPL-2.0. |
 | `cssparser`, `dtoa-short` | Mail (HTML sanitizer) | MPL-2.0 | Same as above |
-| `go-cleanhttp`, `go-retryablehttp`, `go-rootcerts`, `go-secure-stdlib/strutil`, `vault-client-go` (HashiCorp) | Object storage (VersityGW) | MPL-2.0 | Used unmodified. VersityGW needs them to keep its accounts in Vault, which the suite does not use, and leaving them out would change its source. No other version of VersityGW avoids them. The notices say where their source is available (the Go module proxy). |
+| `go-cleanhttp`, `go-retryablehttp`, `go-rootcerts`, `go-secure-stdlib/strutil`, `vault-client-go` (HashiCorp) | Object storage (VersityGW) | MPL-2.0 | Used unmodified, as separate files; any change to those files must stay MPL-2.0. VersityGW needs them to keep its accounts in Vault, which the suite does not use. Leaving them out would change its source. Another storage server was not evaluated, because changing to it would mean moving every installation's files. Companies can use and redistribute the image without publishing code of their own; whoever redistributes it passes on the notices, which name the source of these modules (the Go module proxy). |
 | RabbitMQ (infrastructure image) | Optional infrastructure | MPL-2.0 | Runs as a separate, unmodified service |
 | `lightningcss` | Office frontend build tooling | MPL-2.0 | Build tool only. Not distributed. |
 | `axe-core` | Browser test image (`components/shell/tests/Dockerfile`), a dev dependency of the Shell | MPL-2.0 | Accessibility test engine, used unmodified. No permissive engine covers the WCAG rules as completely. Not distributed: the accessibility test fails if a script served by an installation contains it. |

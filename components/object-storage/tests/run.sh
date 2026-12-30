@@ -115,7 +115,9 @@ pass 'after going back, the upstream image does the same with the volume of our 
 start "$image"
 [[ "$(docker inspect "$name" --format '{{.Config.User}}')" == 999:999 ]] || fail 'the user is not 999:999'
 ! docker inspect "$name" | grep -qF -e "$(cat "$work/access")" -e "$(cat "$work/secret")" || fail 'the container definition holds a credential'
-! docker top "$name" -eo args | grep -qF -e "$(cat "$work/access")" -e "$(cat "$work/secret")" || fail 'the command line holds a credential'
+docker top "$name" -eo pid,args >"$work/processes"
+grep -q versitygw "$work/processes" || fail 'the gateway is not in the list of processes'
+! grep -qF -e "$(cat "$work/access")" -e "$(cat "$work/secret")" "$work/processes" || fail 'the command line holds a credential'
 status=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$work/tls.crt" "https://localhost:$port/bucket/large")
 [[ "$status" == 403 ]] || fail "an unsigned request got $status"
 docker stop -t 10 "$name" >/dev/null

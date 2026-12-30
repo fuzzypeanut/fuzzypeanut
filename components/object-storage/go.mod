@@ -84,7 +84,7 @@ require (
 	github.com/zeebo/xxh3 v1.1.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20260813180055-c1d0aacb2297 // indirect
-	// Upstream's version, with CVE-2026-97044 open. v0.64.0 has the fix and needs golang.org/x/crypto v0.60.0 (README.md).
+	// Upstream's version, with CVE-2026-97044 open. v0.64.0 has the fix and needs golang.org/x/crypto v0.60.0 (docs/licenses/versitygw.md).
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
