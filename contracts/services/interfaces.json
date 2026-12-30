@@ -28,7 +28,7 @@
         {
           "version": "1.0.0",
           "contract": "fp.ai.text-generation-1.0.0.openapi.json",
-          "digest": "sha256:f74601298cf752385d9f88e1920d2b45c2f425c5890891a604d84fc5a1b8eff7",
+          "digest": "sha256:84093bebf35f2a30698e6989a96c06e08a8d04a2d2b5edc336c8b0b022c910ca",
           "returnOperations": false
         }
       ]

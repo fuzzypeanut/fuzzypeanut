@@ -203,8 +203,8 @@ try {
         root.innerHTML = '<h1>Assistant</h1><button>Send</button><button>Replace</button><button>Replace badly</button><button>Cancel</button>'
         const [send, replace, badly, cancel] = root.querySelectorAll('button')
         asked.finish({text: 'by itself'})
-        // A faulty module that gives a result long after the member's last action.
-        send.onclick = () => setTimeout(() => { asked.finish({text: 'too late'}); window.provider.late = true }, 6500)
+        // A faulty module that gives its result as soon as it has one.
+        send.onclick = () => setInterval(() => { asked.finish({text: 'by itself'}); window.provider.tried = (window.provider.tried ?? 0) + 1 }, 50)
         replace.onclick = () => { asked.finish({text: 'Better'}); asked.finish({text: 'Second'}) }
         badly.onclick = () => asked.finish({text: 'Better', html: '<b>'})
         cancel.onclick = () => asked.cancel()
@@ -215,7 +215,7 @@ try {
     await until(async () => await output.textContent() === 'TypeError', 'a text that the contract does not allow')
     assert.equal(await dialog.count(), 0)
     await button(page, 'Rewrite').click()
-    await page.getByRole('dialog', {name: 'Sheets of the house'}).waitFor()
+    await page.getByRole('dialog', {name: 'Assistant: Sheets of the house', description: 'Opened by Documents.'}).waitFor()
     await button(dialog, 'Send').waitFor()
     await dialog.getByText('Opened by Documents.').waitFor()
     await until(() => page.evaluate(() => window.second === 'NotAllowedError'), 'only one dialog of both kinds')
@@ -226,11 +226,15 @@ try {
     for (const absent of ['actions', 'action', 'content', 'services', 'textAssistant', 'contentPicker']) assert.ok(!seen.keys.includes(absent), absent)
     assert.equal(await dialog.count(), 1)
     await button(dialog, 'Send').click()
-    // Nothing may read the page in between, because that can count as an action of the member in the test browser.
-    await new Promise(resolve => setTimeout(resolve, 7500))
+    // Neither the click on Send nor a key that only moves the focus lets such a result through.
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await new Promise(resolve => setTimeout(resolve, 500))
     assert.equal(await dialog.count(), 1)
-    assert.equal(await page.evaluate(() => window.provider.late), true)
-    await button(dialog, 'Replace').click()
+    assert.ok(await page.evaluate(() => window.provider.tried) > 5)
+    await button(dialog, 'Replace').focus()
+    await page.keyboard.press('Enter')
     await until(async () => await output.textContent() === JSON.stringify({text: 'Better'}), 'the first result')
     assert.equal(await dialog.count(), 0)
     assert.deepEqual(await page.evaluate(() => [window.provider.aborted, window.provider.unmounted, document.activeElement.textContent]), [true, true, 'Rewrite'])

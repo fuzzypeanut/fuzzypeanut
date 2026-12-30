@@ -739,7 +739,7 @@
       const {text, use} = readRequest(given)
       const application = Object.freeze({pluginId: plugin!, name: catalog.find(app => app.pluginId === plugin)?.label ?? plugin!})
       return ask(id, assistantInterface, assistantMajor, options, {
-        heading: name => name ?? 'Assistant', note: 'Opened by ' + application.name + '.', acting: true,
+        heading: name => name ? 'Assistant: ' + name : 'Assistant', note: 'Opened by ' + application.name + '.', acting: true,
         failure: 'The application gave no usable text.', location: '/text-assistant', read: readResult,
         offer: (finish, cancel) => ({textRequest: Object.freeze({interface: assistantInterface, major: assistantMajor, application, text, use, finish, cancel})}),
       })

@@ -14,7 +14,7 @@
     /** What the member reads when the provider does not keep the contract. */
     failure: string
     location: string
-    /** Whether the answer needs an action of the member at that moment. Otherwise any since the dialog opened is enough. */
+    /** Whether the answer must come while a click of the member on a button is handled. Otherwise any action before it is enough. */
     acting?: boolean
     /** The field of the mount context with which the provider answers. */
     offer: (answer: (value: unknown) => void, cancel: () => void) => Partial<MountContext>
@@ -41,6 +41,7 @@
   let mounted: MountHandle | undefined
   let host: HTMLElement | undefined
   let acted = false
+  let clicking = false
   let ended = false
   const controller = new AbortController()
 
@@ -66,7 +67,8 @@
   }
   function answer(value: unknown) {
     // Without an action of the member in this dialog, the application decided and not the member.
-    if (ended || controller.signal.aborted || !acted || acting && !navigator.userActivation.isActive) return
+    if (ended || controller.signal.aborted) return
+    if (acting ? !clicking : !acted) return console.warn('The answer was ignored: it did not come from a click of the member.')
     const result = read(value)
     if (result !== undefined) return finish(result)
     fail()
@@ -100,7 +102,12 @@
     const stop = () => finish(null)
     signal.addEventListener('abort', stop, {once: true})
     // Before the application sees them, so that it can neither hide nor forge them.
-    const action = (event: Event) => { if (event.isTrusted && event.target instanceof Node && place.contains(event.target)) acted = true }
+    const action = (event: Event) => {
+      if (!event.isTrusted || !(event.target instanceof Element) || !place.contains(event.target)) return
+      acted = true
+      // Enter and Space on a button make a click too. The next task runs after all listeners of this one.
+      if (event.type === 'click' && event.target.closest('button')) { clicking = true; setTimeout(() => { clicking = false }) }
+    }
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
@@ -123,12 +130,12 @@
   })
 </script>
 
-<dialog class="fp-dialog" bind:this={dialog} aria-labelledby={id} onclose={() => finish(null)}>
+<dialog class="fp-dialog" bind:this={dialog} aria-labelledby={id} aria-describedby={note ? `${id}-note` : undefined} onclose={() => finish(null)}>
   <header><h2 id={id}>{title}</h2><Button onclick={() => finish(null)}>Close</Button></header>
   {#if phase === 'loading'}<Status kind="loading">Loading…</Status>
   {:else if phase === 'unavailable'}<Status kind="error">This application is no longer available.</Status>
   {:else if phase === 'failed'}<Status kind="error">{failure}</Status>{/if}
-  {#if note}<p class="fp-subtle">{note}</p>{/if}
+  {#if note}<p class="fp-subtle" id={`${id}-note`}>{note}</p>{/if}
   <div class="fp-app-root" bind:this={place}></div>
 </dialog>
 
