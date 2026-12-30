@@ -58,6 +58,9 @@ async fn in_time(work: impl Future<Output = Answer<Value>>) -> Response {
     reply(timeout(TIME, work).await.unwrap_or(Err(Refused::Status(UNAVAILABLE))))
 }
 
+/// The name of an application, or its ID if the name could deceive the reader.
+fn shown_name<'a>(name: &'a Value, id: &'a str) -> &'a str { plain_text(name, 100).unwrap_or(id) }
+
 /// Text of an application that is shown to people: no control characters and none that change its direction.
 fn plain_text(value: &Value, most: usize) -> Option<&str> {
     value.as_str().filter(|text| !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(|c| c.is_control()
@@ -181,7 +184,8 @@ impl Person {
             capability: None };
         let binding = crate::within_limit(access.route()).await?;
         if !offers_route(offer, &binding) { return Err(conflict("INTERFACE_UNAVAILABLE")); }
-        let (proof, _) = access.check(&binding).await?;
+        // The person asks about a destination and does not use the provider, so it gets nothing to act for them with.
+        let (proof, _) = crate::within_limit(access.delegated(&binding, false)).await.map_err(crate::plain)?;
         let (workload, _) = access.peer(&binding)?;
         let request = workload.peer.client.get(workload.peer.url(&access.path, None)).bearer_auth(proof)
             .header(header::ACCEPT, "application/json");
@@ -344,7 +348,8 @@ pub(crate) async fn providers(State(app): State<Arc<App>>, query: std::result::R
         let shown: Vec<_> = checked.into_iter().flatten().map(|offer| {
             let operations: Vec<_> = offer["operations"].as_array().into_iter().flatten().filter(|operation| operation["kind"] == "browser")
                 .map(|operation| json!({"method":operation["method"],"path":operation["path"]})).collect();
-            json!({"pluginId":offer["pluginId"],"name":offer["name"],"version":offer["version"],"path":offer["path"],"operations":operations})
+            let name = shown_name(&offer["name"], offer["pluginId"].as_str().unwrap_or_default());
+            json!({"pluginId":offer["pluginId"],"name":name,"version":offer["version"],"path":offer["path"],"operations":operations})
         }).collect();
         if shown.is_empty() && missing { return Err(UNAVAILABLE.into()); }
         Ok(json!({"providers":shown}))
@@ -361,8 +366,8 @@ pub(crate) async fn admin_list(State(app): State<Arc<App>>, request: Request) ->
         let _place = person.app.places.open(&person.handle).await?;
         let grants = person.shown(person.grants(None).await?).await?;
         let (routes, _) = catalog_routes(&person.app, &person.handle, &person.organization).await?;
-        let names: BTreeMap<_, _> = routes.into_iter().filter(|route| plain_text(&json!(route.label), 100).is_some())
-            .map(|route| (route.plugin_id, route.label)).collect();
+        let names: BTreeMap<_, _> = routes.into_iter()
+            .map(|route| { let name = shown_name(&json!(route.label), &route.plugin_id).to_owned(); (route.plugin_id, name) }).collect();
         let labels = person.labels(&grants).await;
         // An application that does not run now has no name in the catalog. Its ID says enough for a withdrawal.
         let name = |id: &Value| id.as_str().map(|id| names.get(id).map_or(id, String::as_str).to_owned());

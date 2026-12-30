@@ -481,6 +481,10 @@ def main():
                 assert reference == claims_of(again)["session_ref"] and reference not in fresh[2]["handle"]
                 assert reference != claims_of(mint(native[2]["handle"], **mail)[2]["proof"])["session_ref"]
                 assert lookup(reference)[0] in (400, 401), "the reference is no credential"
+                single = mint(fresh[2]["handle"], **mail, onBehalf=False)[2]["proof"]
+                assert claims_of(single)["session_ref"] is None
+                refused = on_behalf(single)
+                assert (refused[0], refused[2]["code"]) == (403, "DELEGATION_REFUSED"), refused
                 chain, owners = first, ["org.example.mail", "org.example.desk", "org.example.crm", "org.example.last"]
                 for depth in (1, 2, 3):
                     status, _, answer = on_behalf(chain, resourceOwner=owners[depth], action=owners[depth]+".use")

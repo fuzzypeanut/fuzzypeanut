@@ -384,6 +384,8 @@ struct Delegation {
     capability_version: String,
     membership: Option<MembershipTarget>,
     command_digest: Option<String>,
+    /// False: the application that receives it cannot turn it into one for another application.
+    on_behalf: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -428,7 +430,8 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         Err(_) => return unavailable(),
     };
     // Only a delegation for an application's route can be turned into one for another application.
-    let session = (body.resource_type == "platform.route" && !body.action.starts_with("platform.")).then_some(session);
+    let session = (body.resource_type == "platform.route" && !body.action.starts_with("platform.")
+        && body.on_behalf != Some(false)).then_some(session);
     let membership = if let Some(target) = body.membership {
         if body.action != "platform.organizations.members.add" || body.resource_owner != "fp.authorization"
             || body.resource_type != "platform.organization" || body.resource_id != body.organization_id

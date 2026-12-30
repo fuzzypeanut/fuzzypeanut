@@ -616,7 +616,11 @@ impl Access {
     }
 
     /// The delegated proof, and when the readiness check that it rests on began.
-    async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> {
+    async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> { self.delegated(binding, true).await }
+
+    /// Without ON_BEHALF the application can answer this request and nothing more: Identity gives it no delegation for
+    /// another application in exchange.
+    async fn delegated(&self, binding: &Value, on_behalf: bool) -> Result<(String, Instant)> {
         let identity = &self.app.identity;
         let route = &binding["route"];
         let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
@@ -624,10 +628,12 @@ impl Access {
         let action = route["permission"].as_str().ok_or(UNAVAILABLE)?;
         let delegate = self.app.identity_key.proof("fp.identity", "identity:delegate",
             json!({"jti":Uuid::new_v4().to_string()}))?;
+        let mut wanted = json!({"handle":self.handle, "organizationId":self.org,
+            "action":action,"resourceOwner":owner,"resourceType":"platform.route",
+            "resourceId":id,"capabilityVersion":"1.0.0"});
+        if !on_behalf { wanted["onBehalf"] = json!(false); }
         let delegated = identity_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
-            .bearer_auth(delegate).json(&json!({"handle":self.handle, "organizationId":self.org,
-                "action":action,"resourceOwner":owner,"resourceType":"platform.route",
-                "resourceId":id,"capabilityVersion":"1.0.0"}))).await?;
+            .bearer_auth(delegate).json(&wanted)).await?;
         let delegated = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
         let ready = self.check_delegation(binding,delegated).await?;
         Ok((delegated.to_owned(), ready))

@@ -32,6 +32,8 @@ struct World {
     stranger: AtomicBool,
     outsider: AtomicBool,
     silent: AtomicBool,
+    /// Authorization stores a request and its answer does not arrive.
+    lost: AtomicBool,
     asked: Mutex<Vec<(String, Value)>>,
 }
 
@@ -45,7 +47,8 @@ impl World {
                     "operations":[operation("/destinations/{id}", "browser"), operation("/destination", "call")]}]})),
             grants: Mutex::new(json!([grant("requested")])),
             destination: Mutex::new((200, destination())),
-            stranger: AtomicBool::default(), outsider: AtomicBool::default(), silent: AtomicBool::default(), asked: Mutex::default(),
+            stranger: AtomicBool::default(), outsider: AtomicBool::default(), silent: AtomicBool::default(),
+            lost: AtomicBool::default(), asked: Mutex::default(),
         })
     }
 
@@ -64,6 +67,7 @@ impl World {
             "/.well-known/fp/readiness" => Json(json!({"proof":"ready"})).into_response(),
             "/api/v1/authorization/check" => Json(json!({"decision":if self.outsider.load(Ordering::Acquire) { "deny" } else { "allow" }})).into_response(),
             GRANTS if parts.method == Method::GET => allowed(json!({"grants":*self.grants.lock().unwrap()})),
+            GRANTS if self.lost.swap(false, Ordering::AcqRel) => StatusCode::BAD_GATEWAY.into_response(),
             GRANTS => allowed(json!({"grant":grant("requested")})),
             CONFIRM => {
                 let mut active = grant("active");
@@ -148,6 +152,9 @@ async fn a_request_names_what_the_member_may_open_and_the_installations_that_the
     let signed = world.asked("/internal/v1/identity/delegations").into_iter().rfind(|asked| asked["action"] == MANAGE).unwrap();
     assert_eq!(signed["commandDigest"], URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, sent.to_string().as_bytes())));
     assert_eq!(world.questions(), (1, 1));
+    // The provider answers this question and can do nothing more with it.
+    let asked: Vec<_> = world.asked("/internal/v1/identity/delegations").into_iter().filter(|asked| asked["resourceType"] == "platform.route").collect();
+    assert_eq!(asked.iter().map(|asked| &asked["onBehalf"]).collect::<Vec<_>>(), [&json!(false)]);
 
     for (field, value) in [("requestId", json!("x")), ("consumer", json!(TRACKER)), ("major", json!(0)), ("destinationId", json!("..")),
         ("destinationId", json!("a/b")), ("directions", json!([])), ("directions", json!(["return"])), ("directions", json!(["call", "call"])),
@@ -156,6 +163,18 @@ async fn a_request_names_what_the_member_may_open_and_the_installations_that_the
         wrong[field] = value;
         assert_eq!(create(&app, wrong).await.0, 400, "{field}");
     }
+}
+
+#[tokio::test]
+async fn a_request_whose_answer_was_lost_is_repeated_as_the_same_command() {
+    let world = World::new();
+    let app = start(&world, false).await;
+    world.lost.store(true, Ordering::Release);
+    assert_eq!(create(&app, creation()).await.0, 503);
+    let (status, shown) = create(&app, creation()).await;
+    assert_eq!((status, &shown["grantId"]), (200, &json!(GRANT)));
+    let sent: Vec<_> = world.asked(GRANTS).into_iter().filter(|input| !input.is_null()).collect();
+    assert_eq!((sent.len(), &sent[0]), (2, &sent[1]));
 }
 
 #[tokio::test]
@@ -206,6 +225,15 @@ async fn only_the_administrative_gateway_confirms_and_reads_the_destination_agai
     let (status, shown) = confirm(&administration, 1).await;
     assert_eq!((status, &shown["state"], &shown["revision"]), (200, &json!("valid"), &json!(2)));
     assert_eq!(world.asked(CONFIRM), [json!({"grantId":GRANT,"revision":1,"consumerInstallation":1,"providerInstallation":3})]);
+    // A repeat passes the installations that were confirmed, not those of today, and asks nobody about the destination.
+    let mut active = grant("active");
+    active["revision"] = json!(2);
+    *world.grants.lock().unwrap() = json!([active]);
+    world.sides.lock().unwrap()["providers"][0]["installation"] = json!(4);
+    let before = world.questions();
+    confirm(&administration, 1).await;
+    assert_eq!(world.asked(CONFIRM).pop(), Some(json!({"grantId":GRANT,"revision":1,"consumerInstallation":1,"providerInstallation":3})));
+    assert_eq!(world.questions().1, before.1);
     *world.grants.lock().unwrap() = json!([]);
     assert_eq!(confirm(&administration, 1).await.0, 404);
 }
@@ -249,6 +277,7 @@ async fn the_list_shows_names_and_labels_and_does_not_wait_for_a_silent_provider
     assert_eq!(status, 200);
     let (first, second) = (&found["connections"][0], &found["connections"][1]);
     assert_eq!((&first["consumerName"], &first["providerName"], &first["destinationLabel"]), (&json!("Mail"), &json!(TRACKER), &json!("Support")));
+    assert!(world.asked("/internal/v1/identity/delegations").iter().all(|asked| asked["resourceType"] != "platform.route" || asked["onBehalf"] == false));
     assert_eq!((&first["grant"]["state"], &second["grant"]["state"], &second["grant"]["reason"]), (&json!("valid"), &json!("paused"), &json!("SET_ASIDE")));
     world.silent.store(true, Ordering::Release);
     let (status, found) = send(&app, list()).await;
@@ -268,6 +297,10 @@ async fn a_member_sees_the_providers_that_they_may_use_without_the_permission_to
         "operations":[{"method":"GET","path":"/destinations/{id}"}]}]})));
     for wrong in ["consumer=a&interface=b", "consumer=a&interface=b&major=0", "consumer=a&interface=b&major=1&x=1"] {
         assert_eq!(send(&app, browse(wrong)).await.0, 400, "{wrong}");
+    }
+    for name in [json!(format!("Tracker{}", char::from_u32(0x202E).unwrap())), json!("Tra\ncker"), Value::Null] {
+        world.sides.lock().unwrap()["providers"][0]["name"] = name;
+        assert_eq!(send(&app, browse(&query)).await.1["providers"][0]["name"], TRACKER);
     }
     world.sides.lock().unwrap()["providers"][0]["selected"] = json!(false);
     assert_eq!(send(&app, browse(&query)).await, (200, json!({"providers":[]})));
