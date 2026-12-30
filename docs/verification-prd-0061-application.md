@@ -95,8 +95,9 @@ images are those that GitHub built, Shell and Gateway for #314 (run 52614193395)
 was then taken out, and failed on both targets in this step: a runner with about four processors also carries the 18
 browsers. On K3s and on Compose no edit was lost in Documents and Spreadsheets. Presentations gave no result: its page did
 not open within 90 seconds on either target. On four processors of the development host, stack and browsers together, that Shell loaded
-its pages again 326 and 307 times, and the test failed twice. The Shell of 1.0 did so 19 times in its one run there, and the
-test passed: edits reached the other members after 3 to 7 s (median) and after up to 66 s, and none was lost. A small server whose
+its pages again 326 and 307 times, and the test failed twice. The Shell of 1.0 did so 19 and 5 times. Edits
+reached the other members after 3 to 7 s (median) and after up to 66 s, and none was lost. Its first run passed. The second
+failed because one edit made while disconnected needed 56 s to arrive, and the test allows 45 s. A small server whose
 members use their own computers was not measured ([figures](evidence/prd-0061-application/office-four-processors.txt)).
 
 ### Earlier runs
