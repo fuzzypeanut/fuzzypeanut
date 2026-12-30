@@ -125,6 +125,20 @@ assert client.read_bytes() == installed and (app / "client.pem").read_bytes() ==
 assert json.loads(Path("/owner/operator/policy.json").read_text()) == policy
 print("PASS", os.environ["FP_TARGET"], "independent administrative client, client-only certificate and repeat startup")
 
+# PRD 0102: one key of its own for the Registry's permission reports, kept on a repeated start.
+def permission_events():
+    subprocess.run(["python","/configure.py","permission-events"],check=True)
+    return (Path("/owner/registry/authorization.key").read_bytes(),
+            json.loads(Path("/owner/authorization/trust.json").read_text()))
+before = json.loads(Path("/owner/authorization/trust.json").read_text())
+first = permission_events()
+reporter = first[1]["owner-registry-authorization"]
+assert reporter["scopes"] == ["authorization:permission-lifecycle"], reporter
+assert {name:entry for name,entry in first[1].items() if name != "owner-registry-authorization"} == \
+    {name:entry for name,entry in before.items() if name != "owner-registry-authorization"}
+assert permission_events() == first
+print("PASS", os.environ["FP_TARGET"], "the Registry's key for permission reports has one scope and stays on a repeated start")
+
 # A long-lived installation must be able to renew this client along with the other leaves.
 key = public(client)
 check = subprocess.check_output(["python", "/certificates.py", "check", "1"], text=True)

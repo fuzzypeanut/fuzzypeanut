@@ -689,12 +689,21 @@ start_platform() {
     # Authorization trusts the controller to bind each workload it enrolls to its plugin for the sharing directory
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
+    # The Registry reports to Authorization what happens to a plugin's permissions (PRD 0102). Until Authorization
+    # admits this key, a plugin that was uninstalled cannot be installed again.
+    configure permission-events
     configure settings-gateway
     announce_certificates
     if ! done_stage authorization-controller; then
         dc up -d --wait postgres >/dev/null
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
         mark authorization-controller
+    fi
+    if ! done_stage permission-events; then
+        dc up -d --wait postgres >/dev/null
+        operator authorization authorization workload-key admit installer owner-registry-authorization \
+            /bootstrap/owner-registry-authorization.pub >/dev/null
+        mark permission-events
     fi
     if ! done_stage storage-volume; then
         # The provider runs as 999:999 and serves one bucket from its private volume.

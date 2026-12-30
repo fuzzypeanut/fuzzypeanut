@@ -23,6 +23,8 @@ interruption converges on the same state. Nothing here prints a secret.
   settings-gateway              administrative Gateway client identity for approved workloads
   authorization-controller      Authorization's trust in the controller's key, which binds each workload it enrolls
                                 to its plugin for the recipient directory
+  permission-events             the Registry's key for reporting to Authorization that a plugin was uninstalled, purged,
+                                upgraded or rolled back, and Authorization's trust in it; keeps a key that exists
   inputs APP SCOPE UID          the operator inputs of Mail, Files, Calendar or Contacts: Files' storage credential,
                                 Contacts' OAuth clients for imports (none until contacts-migration), and on
                                 Kubernetes each egress profile's destination document (the Compose controller delivers
@@ -357,6 +359,22 @@ def authorization_controller():
     # The controller signs with key ID "default" (FP_CONTROLLER_KEY_ID), as it does for Identity and Audit.
     entries["owner-controller"] = {"keys": {"default": "/run/fp/owner-controller.pub"},
                                    "scopes": ["authorization:workload-admission"]}
+    secure(root / "authorization" / "trust.json", entries)
+
+
+def permission_events():
+    """The Registry's own key for reporting to Authorization what happens to a plugin's permissions (PRD 0102), and
+    Authorization's trust in it. Installations created before that gain both; a key that exists stays."""
+    name = "owner-registry-authorization"
+    private, public = operator / f"{name}.pem", operator / f"{name}.pub"
+    if not private.exists():
+        secure(private, openssl("genpkey", "-algorithm", "ED25519"), 0o600, -1, 0)
+    if not public.exists():
+        secure(public, openssl("pkey", "-in", private, "-pubout"))
+    secure(root / "registry" / "authorization.key", private.read_bytes())
+    secure(root / "authorization" / f"{name}.pub", public.read_bytes())
+    entries = json.loads((root / "authorization" / "trust.json").read_text())
+    entries[name] = {"keys": {"default": f"/run/fp/{name}.pub"}, "scopes": ["authorization:permission-lifecycle"]}
     secure(root / "authorization" / "trust.json", entries)
 
 
@@ -842,6 +860,7 @@ COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, b
                    "contacts-migration": contacts_migration, "mail-public-hosts": mail_public_hosts,
                    "calendar-subscriptions": calendar_subscriptions,
                    "audit-writers": audit_writers, "authorization-controller": authorization_controller,
+                   "permission-events": permission_events,
                    "settings-gateway": settings_gateway})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
     raise SystemExit(__doc__)

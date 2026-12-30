@@ -124,6 +124,14 @@ audit_writers() {
         touch "$FP_SECRETS_DIR/audit-settings-history"
     fi
 }
+# The Registry's key for reporting to Authorization what happens to a plugin's permissions (PRD 0102). Admission is idempotent.
+permission_events() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$PWD/tools/installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py permission-events
+    dc up -d --wait postgres
+    operator authorization authorization workload-key admit owner-bootstrap owner-registry-authorization \
+        /bootstrap/owner-registry-authorization.pub >/dev/null
+}
 # Both authentication endpoints share this exact provider revision. Keep
 # development overrides and the contributor cache out of credential handling.
 build_owner_provider() (
@@ -229,6 +237,7 @@ case "${1:-}" in
     done
     operator audit audit workload-key admit owner-bootstrap owner-admin /bootstrap/owner-admin.pub
     audit_writers
+    permission_events
     operator identity identity operator owner-bootstrap add-provider fp_auth urn:fp:auth:local fp.local.provider
     operator identity identity operator owner-bootstrap enable-provider fp_auth
     actor=$(operator identity identity operator owner-bootstrap create-user 'Development owner')
@@ -437,6 +446,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     ;;
   start)
     audit_writers
+    permission_events
     dc up -d --wait "${services[@]}"
     if [[ -f "$FP_SECRETS_DIR/contacts-complete" ]]; then
         mapfile -t contacts <"$FP_SECRETS_DIR/contacts-workload"
@@ -514,6 +524,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
         -v "$PWD/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
         python /generate.py upgrade-trust
     audit_writers
+    permission_events
     dc up -d --wait "${services[@]}"
     native_application start owner-calendar calendar-native-workload 'calendar-native-dev[23]'
     native_application start owner-documents documents-native-workload 'documents-native-dev[0-9]*'

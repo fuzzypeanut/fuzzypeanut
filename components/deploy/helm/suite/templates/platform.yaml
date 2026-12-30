@@ -74,7 +74,9 @@
   (dict "name" "audit" "memoryLimit" "256Mi" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json") $db))
   (dict "name" "registry" "memoryLimit" "128Mi" "args" (list "serve-handoff") "packages" true "env" (merge (dict
       "FP_REGISTRY_PACKAGE_BLOBS" "/packages" "FP_REGISTRY_PACKAGE_ARCH" .Values.architecture
-      "FP_REGISTRY_NATIVE_INSTALL_TARGET" "kubernetes" "FP_AUDIT_ISSUER" "owner-registry-audit")
+      "FP_REGISTRY_NATIVE_INSTALL_TARGET" "kubernetes" "FP_AUDIT_ISSUER" "owner-registry-audit"
+      "FP_AUTHORIZATION_ORIGIN" "https://authorization:8443" "FP_AUTHORIZATION_CA_FILE" "/run/fp/ca.crt"
+      "FP_AUTHORIZATION_ISSUER" "owner-registry-authorization" "FP_AUTHORIZATION_KEY_FILE" "/run/fp/authorization.key")
       (omit $audit "FP_AUDIT_ORGANIZATION") $db))
   (dict "name" "app" "image" "shell" "component" "gateway" "packages" true "memoryLimit" .Values.gateway.memoryLimit "env" (dict
       "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json" "FP_FRONTEND_BLOBS" "/packages"
