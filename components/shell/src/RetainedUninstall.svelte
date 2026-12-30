@@ -139,7 +139,7 @@
         {/each}
       </ul>
     {:else}
-      <p>Uninstall {command.pluginId} for this organization? Its data will be retained.</p>
+      <p>Uninstall {command.pluginId} for this organization? Its data will be retained. The access that people have to it is set aside and can return when it is installed again.</p>
       {#if error}<Status kind="error">{error}</Status>{/if}
       <Button primary disabled={busy} onclick={() => uninstall(command)}>Confirm uninstall</Button>
     {/if}

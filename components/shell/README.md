@@ -18,6 +18,8 @@ Authorization owns the group transaction. An operator may grant `platform.groups
 
 The application Shell lists eligible installed modules as links. A mounted module fills the workspace and owns the contents of its container. It may use the optional SDK `location` and `navigate` hooks to implement internal views, toolbar actions and secondary navigation. The Shell validates every address against current organization and module eligibility before mounting. Browser history and reloads preserve the destination. The shell reserves `/apps/` on the application hostname and denies it on the administrative hostname.
 
+Application access lists the permissions of the installed plugins by name, for each group and member. The names come from the signed packages through the Registry. While the Registry does not answer, access can be withdrawn but not given.
+
 Operators can separately grant `platform.groups.remove` on the same organization resource. The Groups page offers removal for groups with no members or permission rules. The Shell confirms the selected group, and Authorization checks the exact policy revision and group eligibility inside the journaled removal transaction. Group removal leaves canonical identities, memberships and permission rules in place.
 
 ## Official artwork

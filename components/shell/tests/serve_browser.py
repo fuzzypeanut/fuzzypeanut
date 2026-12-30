@@ -89,14 +89,15 @@ def configure_browser(folder, origin):
                 "identity:administer-provider-policy","identity:administer-server-provider-policy"])
             if test_provider_activation:
                 trust["fixture-account-admin"]["scopes"].append("identity:activate-provider")
-    if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_PLUGIN_DISABLE", "FP_TEST_SOURCE_TRUST", "FP_TEST_SOURCE_INSTALL", "FP_TEST_PROVIDER_SWITCH")):
+    if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_PLUGIN_DISABLE", "FP_TEST_SOURCE_TRUST", "FP_TEST_SOURCE_INSTALL", "FP_TEST_PROVIDER_SWITCH",
+                                                       "FP_TEST_APPLICATION_ACCESS", "FP_TEST_GROUP_MEMBERSHIP")):
         registry_admin = Ed25519PrivateKey.generate()
         private = folder/"registry-admin.der"
         private.write_bytes(registry_admin.private_bytes(Encoding.DER,PrivateFormat.PKCS8,NoEncryption()))
         (folder/"registry-admin.pub").write_bytes(
             registry_admin.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
         config["registryCatalogKey"] = {"issuer":"fixture-registry-admin","keyId":"default","privateKeyFile":str(private)}
-        if os.environ.get("FP_TEST_PLUGIN_UNINSTALL") == "1":
+        if os.environ.get("FP_TEST_PLUGIN_UNINSTALL") == "1" or os.environ.get("FP_TEST_SOURCE_INSTALL") == "1":
             config["registryUninstallTarget"] = "compose"
         if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_PLUGIN_ADMISSION", "FP_TEST_SOURCE_INSTALL", "FP_TEST_PROVIDER_SWITCH")):
             config["registryPackageAdmission"] = True
@@ -292,7 +293,15 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         admin("identity","first","operator","fixture","admit-account-administrator",backup)
         ordinary["backupAdministrator"] = backup
     auth_trust = folder/"membership-trust.json"
-    auth_trust.write_text(json.dumps({"fixture-shell-session":{
+    # PRD 0102: the Registry reports what happens to a plugin's permissions.
+    reporter = Ed25519PrivateKey.generate()
+    (folder/"registry-permissions.pem").write_bytes(
+        reporter.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()))
+    (folder/"registry-permissions.pub").write_bytes(
+        reporter.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
+    auth_trust.write_text(json.dumps({"fixture-registry-permissions":{
+        "keys":{"default":str(folder/"registry-permissions.pub")},"scopes":["authorization:permission-lifecycle"]},
+        "fixture-shell-session":{
         "keys":{"default":str(folder/"shell.pub")},"scopes":["authorization:list-organizations"]},
         "fixture-delegate":{"public_key_file":str(folder/"delegate.pub"),"scopes":["authorization:check"]}}))
     ceiling = folder/"ceiling.json"
@@ -355,7 +364,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     if test_sources:
         actions.append(manage_sources)
     if test_source_install:
-        actions.extend(install_actions)
+        # PRD 0102: the plugin is also disabled, uninstalled and installed again, and its access is managed.
+        actions.extend([*install_actions, disable_plugin, "platform.plugins.uninstall", manage_access])
     if test_switch:
         actions.extend([manage_providers, *(f"{owner}.{action}" for owner, action, _ in provider_routes)])
     if test_server_settings or test_provider_policy or test_switch:
@@ -375,6 +385,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     admin("authorization", "second", "migrate")
     admin("authorization", "second", "workload-key", "admit", "fixture", "fixture-shell-session", str(folder/"shell.pub"))
     admin("authorization", "second", "workload-key", "admit", "fixture", "fixture-delegate", str(folder/"delegate.pub"))
+    admin("authorization", "second", "workload-key", "admit", "fixture", "fixture-registry-permissions",
+          str(folder/"registry-permissions.pub"))
     policy = folder/"policy.json"
     permission = "org.fuzzypeanut.calendar.read"
     for organization, eligible in (("org-household", True), ("org-work", True), ("org-unrelated", False)):
@@ -428,12 +440,17 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
         if test_source_install and organization == "org-household":
-            for name in install_actions:
+            for name in (*install_actions, disable_plugin, "platform.plugins.uninstall"):
                 scopes.append(name)
                 entitlements.append({"actorId":actor,"effect":"allow","action":name,
                     "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                                 "id":organization,"capabilityVersion":"1.0.0"}})
             groups = {**groups, "household-members":{}}
+        if test_source_install and organization in ("org-household", "org-work"):
+            scopes.append(manage_access)
+            entitlements.append({"actorId":actor,"effect":"allow","action":manage_access,
+                "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
+                            "id":organization,"capabilityVersion":"1.0.0"}})
         if test_sources and organization == "org-household":
             scopes.append(manage_sources)
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_sources,
@@ -464,6 +481,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             groups["platform-operators"] = {"allow":[manage_access]}
             groups["self-managed"] = {}
             members[actor]["groupIds"] = ["self-managed"]
+            # PRD 0102 PP-02: an ordinary group with a member and no rule of its own.
+            groups["readers"] = {}
+            members[ordinary["actor"]]["groupIds"] = ["readers"]
             organization_only.append("org.fuzzypeanut.calendar.write")
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_access,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
@@ -487,7 +507,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_members,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
-            groups.update({"helpers":{}, "privileged":{"allow":["platform.audit.read"]},
+            groups.update({"helpers":{}, "privileged":{"allow":["platform.audit.read", permission]},
                            "restricted":{"deny":["platform.audit.read"]}})
         # The provider fixture grants both organizations the same action. Only the
         # designated administration organization may exercise it on the server.
@@ -537,18 +557,20 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         with connect(Path(database("registry","third","migration")).read_text()) as db:
             assert db.execute("""SELECT count(*) FROM registry_eligible_activation
                 WHERE organization='org-household' AND plugin='org.fuzzypeanut.calendar'""").fetchone()[0] == 1
-    if test_switch:
+    if test_switch or test_access or test_membership:
         enable()
-    if (test_sources or test_source_install or test_switch) and not test_plugin_disable:
+    if (test_sources or test_source_install or test_switch or test_access or test_membership) and not test_plugin_disable:
         admin("registry","third","catalog","controller-key","admit-admin",
             "fixture-registry-admin","org-household","default",str(folder/"registry-admin.pub"))
     if test_source_install:
+        admin("registry","third","catalog","controller-key","admit-admin",
+            "fixture-registry-admin","org-work","default",str(folder/"registry-admin.pub"))
         from source_fixture import prepare as prepare_source
         (folder/"sources").mkdir()
         (folder/"source-blobs").mkdir()
         # The catalog commands, the fetcher and the serving Registry resolve local sources under one root.
         os.environ["FP_SOURCES_ROOT"] = str(folder/"sources")
-        publish_second, activate_source, unstaged, prepare_admission = prepare_source(folder, admin,
+        publish_second, activate_source, unstaged, prepare_admission, clean_source = prepare_source(folder, admin,
             Path(database("registry","third","migration")).read_text(), folder/"sources")
         fetcher = stack.enter_context(subprocess.Popen(["/app/fp-registry", "watch-fetches"], env=dict(os.environ,
             FP_DATABASE_URL_FILE=database("registry","third","runtime"), FP_SOURCES_ROOT=str(folder/"sources"),
@@ -628,6 +650,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             str(folder/"blobs") if test_admission or test_actions else "",
         FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission or test_source_install else "",
         FP_SOURCES_ROOT=str(folder/"sources"), **({"FP_REGISTRY_NATIVE_INSTALL_TARGET":"compose"} if test_source_install else {}),
+        FP_AUTHORIZATION_ORIGIN="https://localhost:8445", FP_AUTHORIZATION_CA_FILE="/fixture/ca.crt",
+        FP_AUTHORIZATION_ISSUER="fixture-registry-permissions",
+        FP_AUTHORIZATION_KEY_FILE=str(folder/"registry-permissions.pem"),
         FP_AUDIT_ORIGIN="https://localhost:8450", FP_AUDIT_CA_FILE="/fixture/ca.crt",
         FP_AUDIT_ISSUER="fixture-registry-audit", FP_AUDIT_KEY_FILE=str(folder/"registry-audit.pem"))))
     stack.callback(registry.terminate)
@@ -902,7 +927,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 execute()
         if test_source_install:
             for command, execute in (("source-second-index", publish_second), ("source-activate", activate_source),
-                                     ("source-prepare-provider", prepare_admission)):
+                                     ("source-prepare-provider", prepare_admission), ("source-clean", clean_source)):
                 if (state/command).exists():
                     (state/command).unlink()
                     execute()
@@ -1070,9 +1095,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                     events = db.execute("""SELECT r.command->>'kind',r.actor::text,j.actor
                         FROM access_change_receipt r JOIN policy_operator_journal j USING(organization_id,revision)
                         ORDER BY r.revision""").fetchall()
-                # PRD 0004 role and grant changes, then PRD 0018 edits of the assigned role: deny, remove, deny write.
-                assert events == [(kind,actor,actor) for kind in ("grant","role","grant","grant","role","rule","rule",
-                                                                  "role","grant","rule","rule","rule")], events
+                # PRD 0004 role changes and PRD 0102 access of a member and a group, then PRD 0018 edits of the assigned
+                # role: deny, remove, deny write.
+                assert events == [(kind,actor,actor) for kind in ("grant","role","access","access","access","access","role",
+                                                                  "rule","rule","role","access","rule","rule","rule")], events
                 print("PASS one canonical actor-attributed receipt per application access change, including assigned role rule edits")
             if os.environ.get("FP_TEST_ROTATE_RECOVERY") == "1":
                 from psycopg import connect

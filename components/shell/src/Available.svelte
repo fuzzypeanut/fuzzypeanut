@@ -4,6 +4,8 @@
   import {administration, ApiError, type ApplicationActions, type AvailablePlugin, type AvailablePlugins,
     type InstallReview} from '../../sdk-typescript/src/index'
   import ProviderReview from './ProviderReview.svelte'
+  import AccessReview from './AccessReview.svelte'
+  import {applyAccessReview, permissionLabel, replacements, type ReviewedPermission} from './permissions'
   import Reselection from './Reselection.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
@@ -25,6 +27,8 @@
   let frontend = $state(false)
   let values = $state<Record<string, string>>({})
   let actions = $state<ApplicationActions>()
+  let restore = $state<boolean | null>(null)
+  let replace = $state(true)
   let allowMembers = $state(false)
   let group = $state('')
   // Routes whose permission is optional (for example an application's administration) are never admitted with the
@@ -108,6 +112,8 @@
     optional = []
     frontend = false
     values = {}
+    restore = null
+    replace = true
     allowMembers = false
     group = ''
     optionalGroups = {}
@@ -141,6 +147,9 @@
   const isOptional = (action: string) => !!review?.permissions.some(item => item.id === action && item.optional)
   let memberRoutes = $derived(review?.routes.filter(route => !isOptional(route.action)) ?? [])
   let optionalRoutes = $derived(review?.routes.filter(route => isOptional(route.action) && optional.includes(route.action)) ?? [])
+  let permissions = $derived<ReviewedPermission[]>((review?.permissions ?? []).map(permission => ({...permission,
+    routes: review!.routes.filter(route => route.action === permission.id).map(route => route.routeId)})))
+  let waiting = $derived((actions?.setAside ?? []).filter(item => item.pluginId === selected?.plugin.pluginId))
   let blocked = $derived(!!review && review.provisioning.required && !review.provisioning.available)
   let administratorSecrets = $derived(review?.provisioning.available ? review.secrets.filter(item => !item.generated) : [])
 
@@ -158,6 +167,15 @@
         frontend, grants: [...review.permissions.filter(item => !item.optional).map(item => item.id), ...optional],
         ...(review.provisioning.available ? {egress: Object.fromEntries(review.egress.map(item => [item.profile, item.binding])),
           secrets, values} : {})}, confirmation.revision, confirmation.requestId, scope.signal)
+      const changing = replace && replacements(permissions).length > 0
+      if (actions && (changing || waiting.length)) {
+        try {
+          await applyAccessReview(organization, plugin.pluginId, {replace: changing, restore}, scope.signal)
+          actions = await administration.applicationActions(organization, scope.signal)
+        } catch {
+          message = `${plugin.name ?? plugin.pluginId} is being installed, but the earlier access could not be changed. Answer the question under Manage plugins or use Application access.`
+        }
+      }
       if (actions?.administratorApproved) {
         let revision = actions.revision
         const admit = async (routes: typeof memberRoutes, groupId: string | null) => {
@@ -275,9 +293,9 @@
             {#each review.permissions as permission (permission.id)}
               {#if permission.optional}
                 <label class="consent"><input type="checkbox" value={permission.id} bind:group={optional}>
-                  <span>{#if permission.description}{permission.description} {/if}<code>{permission.id}</code></span></label>
+                  <span>{permissionLabel(permission)} <code>{permission.id}</code></span></label>
               {:else}
-                <p>{#if permission.description}{permission.description} {/if}<code>{permission.id}</code> (required)</p>
+                <p>{permissionLabel(permission)} <code>{permission.id}</code> (required)</p>
               {/if}
             {/each}
           </fieldset>
@@ -308,6 +326,8 @@
           <label class="consent"><input type="checkbox" bind:checked={frontend} disabled={busy || !!confirmation}>
             <span>Allow the signed frontend to run in the application Shell</span></label>
         {/if}
+        <AccessReview plugin={review.pluginId} name={review.name ?? review.pluginId} {permissions} {waiting}
+          disabled={busy || !!confirmation} bind:restore bind:replace />
         {#if actions?.administratorApproved && memberRoutes.length}
           <label class="consent"><input type="checkbox" bind:checked={allowMembers} disabled={busy || !!confirmation}>
             <span>Allow members to open {review.name ?? review.pluginId}</span></label>
@@ -330,7 +350,7 @@
       {#if reviewError}<Status kind="error">{reviewError}</Status>{/if}
       <div class="fp-actions">
         <Button primary onclick={confirm} disabled={busy || !review || blocked || (review.frontend && !frontend)
-          || administratorSecrets.some(item => !values[item.reference])}>
+          || (waiting.length > 0 && restore === null) || administratorSecrets.some(item => !values[item.reference])}>
           {selected.operation === 'upgrade' ? 'Confirm upgrade' : 'Confirm installation'}</Button>
       </div>
     </div>

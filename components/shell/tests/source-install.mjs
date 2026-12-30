@@ -17,6 +17,7 @@ function totp() {
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function harness(command) {
+  await unlink(`/fixture-ready/${command}-complete`).catch(() => {})
   await writeFile(`/fixture-ready/${command}`, '')
   for (let attempt = 0; attempt < 120; attempt++) {
     try { await readFile(`/fixture-ready/${command}-complete`); return } catch { await sleep(250) }
@@ -184,5 +185,66 @@ try {
   assert.equal(await provider.textContent(), signedReview)
   await page.keyboard.press('Escape')
   console.log('PASS the admitted Search release displays the same provider limitations and contracts as its source')
+
+  // PRD 0102 PP-03: uninstallation sets the group's access aside; the reinstallation asks once and gives it back.
+  await harness('source-activate')
+  await page.reload()
+  const access = async (organization, holder) => {
+    await nav.getByRole('combobox', {name:'Organization'}).selectOption(organization)
+    await nav.getByRole('button', {name:'Application access', exact:true}).click()
+    if (holder) await page.getByRole('combobox', {name:'Group or member', exact:true}).selectOption(holder)
+  }
+  const permission = page.getByRole('table', {name:'Notes', exact:true}).getByRole('row').filter({hasText:'Open Notes'})
+  await access('org-household', 'group:household-members')
+  await permission.getByRole('cell', {name:'Yes', exact:true}).waitFor()
+  await access('org-work')
+  const member = await page.getByRole('combobox', {name:'Group or member', exact:true})
+    .locator('option[value^="member:"]').first().getAttribute('value')
+  await access('org-work', member)
+  await page.getByText('No application is installed in this organization.', {exact:true}).waitFor()
+  assert.equal(await page.getByRole('table', {name:'Notes', exact:true}).count(), 0)
+  console.log('PASS each organization lists the permissions of its own plugins only')
+
+  await nav.getByRole('combobox', {name:'Organization'}).selectOption('org-household')
+  await nav.getByRole('button', {name:'Manage plugins', exact:true}).click()
+  await page.getByRole('button', {name:'Disable Notes', exact:true}).click()
+  await page.getByRole('dialog', {name:'Disable plugin'}).getByRole('button', {name:'Confirm plugin disablement'}).click()
+  const uninstall = page.getByRole('button', {name:/^Uninstall (Notes|org\.example\.notes)$/})
+  await uninstall.waitFor()
+  await access('org-household', 'group:household-members')
+  await page.getByRole('table', {name:'Notes (disabled)', exact:true}).getByRole('row').filter({hasText:'Open Notes'})
+    .getByRole('cell', {name:'Yes', exact:true}).waitFor()
+  console.log('PASS a disabled plugin keeps the access and is shown as disabled')
+  await nav.getByRole('button', {name:'Manage plugins', exact:true}).click()
+  await harness('source-clean')
+  await uninstall.click()
+  await page.getByRole('dialog', {name:'Uninstall plugin and keep its data'}).getByRole('button', {name:'Confirm uninstall'}).click()
+  await uninstall.waitFor({state:'detached', timeout:60_000})
+
+  await openAvailable()
+  const again = notes.getByRole('button', {name:'Install Notes 1.1.0'})
+  await again.waitFor({timeout:60_000})
+  await again.click()
+  dialog = page.getByRole('dialog', {name:'Review plugin installation'})
+  const earlier = dialog.getByRole('group', {name:'Earlier access to Notes'})
+  await earlier.getByText('Open Notes: group household-members', {exact:true}).waitFor({timeout:30_000})
+  await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+  const reinstall = dialog.getByRole('button', {name:'Confirm installation'})
+  assert.equal(await reinstall.isDisabled(), true, 'the question about earlier access needs an answer')
+  await earlier.getByLabel('Give the same people this access again').check()
+  await reinstall.click()
+  await dialog.waitFor({state:'hidden'})
+  await progress.getByRole('row').filter({hasText:'1.1.0'}).getByText('Waiting for deployment and readiness').first()
+    .waitFor({timeout:90_000})
+  await harness('source-activate')
+  await page.reload()
+  await access('org-household', 'group:household-members')
+  await permission.getByRole('cell', {name:'Yes', exact:true}).waitFor({timeout:30_000})
+  console.log('PASS the access of an uninstalled plugin was set aside and returned after one confirmation')
   assert.deepEqual(errors, [])
+} catch (error) {
+  for (const page of browser.contexts().flatMap(context => context.pages())) {
+    console.log(`FAILED on this page: ${(await page.locator('body').innerText().catch(() => '')).slice(0,1500)}`)
+  }
+  throw error
 } finally { await browser.close() }
