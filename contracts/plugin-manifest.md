@@ -98,6 +98,8 @@ What happens to access that people already have:
 
 Between the confirmation of an upgrade and its activation, people have both the earlier permission and the one that replaces it. If an administrator takes the earlier one away in that time, or refuses it for a group, this covers the new one too. This also applies if the new permission replaces a second one that people still have: give the new one again if they should keep it. Lifting a refusal lifts only the one that is named.
 
+If the new permission is given only after the upgrade is active, everyone who had the earlier one at the upgrade gets it, also people from whom an administrator took a new one away since. The dialog says so before.
+
 ## Signed settings declarations
 
 The top-level `settings` array contains public metadata only. Use `[]` for a plugin with no settings. The Registry refuses a new package that omits it with `SETTINGS_DECLARATION_REQUIRED` ([PRD 0066 S-2](../prds/Done/0066-settings-levels.md)). The same exception applies to a package admitted before that rule: it keeps its whole life cycle and can be reinstalled from its source with the same digest. Each declaration has a unique ID under the plugin namespace, a title, a description, a type and a nonempty set of levels drawn from `server`, `organization` and `personal`. The order in the manifest does not affect precedence.

@@ -150,9 +150,13 @@
       await load()
     } catch (failure) {
       if (scope.signal.aborted) return
-      error = failure instanceof ApiError && failure.status === 409
-        ? 'The release or the access changed meanwhile, so nothing was saved. Close this window and check the current state.'
-        : 'This could not be saved. Try again.'
+      if (failure instanceof ApiError && failure.status === 409) {
+        // Also the answer to a second try after the first one was saved without a reply. The lists show which it was.
+        answering = false
+        answered = undefined
+        await load()
+        error = 'The release or the access changed meanwhile. Check the current state.'
+      } else error = 'This could not be saved. Try again.'
     } finally { busy = false }
   }
 
