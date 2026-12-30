@@ -1,6 +1,6 @@
 # Vulnerability register of the infrastructure images
 
-Third-party images that an installation runs, scanned on 2026-12-28 for [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) (AMD64, high and critical). **Every finding here is open.** None is mitigated, marked not applicable or suppressed. On 2026-12-30 the owner accepted those of the PostgreSQL, Python and ORAS images for a limited time ([decision](#decision-of-the-owner)). Only the owner can accept one.
+Third-party images that an installation runs, scanned on 2026-12-28, and again on 2026-12-30, for [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) (AMD64, high and critical). **Every finding here is open.** None is mitigated, marked not applicable or suppressed. On 2026-12-30 the owner accepted those of the PostgreSQL, Python and ORAS images for a limited time, except CVE-2026-159452, which was added later that day ([decision](#decision-of-the-owner)). Only the owner can accept one.
 
 [infrastructure-findings.tsv](infrastructure-findings.tsv) lists each finding by image digest, severity, advisory and package. The `Infrastructure findings` workflow scans the pinned images again weekly and when a pin changes. It fails on a finding that the list lacks and on a listed image that is no longer pinned. To add or remove rows, run `tools/distribution/scan-infrastructure.sh --write` and describe every new advisory below in the same pull request.
 
@@ -8,8 +8,8 @@ Third-party images that an installation runs, scanned on 2026-12-28 for [PRD 006
 
 | Image | Used for | Critical / high before | Now | Open advisories |
 | --- | --- | ---: | ---: | ---: |
-| PostgreSQL 18.7 (Debian 13), `6ffe8a1f…` | The database, and helper containers of `suite.sh` | 2 / 128 | 2 / 114 | 57 |
-| Python 3.13.18 slim (Debian 13), `8ecf205d…` | Short-lived installer scripts; on Kubernetes also the readiness check | 0 / 69 | 0 / 58 | 21 |
+| PostgreSQL 18.7 (Debian 13), `6ffe8a1f…` | The database, and helper containers of `suite.sh` | 2 / 128 | 2 / 115 | 58 |
+| Python 3.13.18 slim (Debian 13), `8ecf205d…` | Short-lived installer scripts; on Kubernetes also the readiness check | 0 / 69 | 0 / 59 | 22 |
 | ORAS 1.5.0, `c5ae490b…` | Fetching a published release | 0 / 18 | 0 / 3 | 1 |
 | VersityGW 1.11.0 to 1.12.0, `6c597c8e…` | Object storage for Files | 0 / 19 | 0 / 9 | 6 |
 
@@ -39,6 +39,7 @@ No newer image of PostgreSQL 18 on Debian fixes any of these. Debian lists every
 | krb5: CVE-2026-137717, CVE-2026-144713, CVE-2026-144715 | No path found. Two concern the Kerberos server programs, which the image lacks. The third needs Kerberos sign-in, and `pg_hba.conf` allows only passwords. | Low. The library is linked into the server. |
 | glibc: CVE-2026-146838 | No. It needs the `yi_US` locale, which the image lacks. | None known. |
 | SQLite: CVE-2026-119373, 119374, 119379, 119586, 154739, 154740 | No path found. PostgreSQL does not link SQLite; `gpg` and login tools do. The SQLite shell is absent. | Low. |
+| SQLite: CVE-2026-159452 (added on 2026-12-30), heap overflow in the full-text search FTS5 before 3.55.0 | No path found. It needs a crafted database or index. In this image only `gpg`, `keyboxd`, `lslogins` and `liblastlog2` link SQLite, and our scripts call none of them. The server, its 81 extension libraries and its running processes do not load it. | Low. |
 | util-linux: CVE-2026-76642, 78408, 78409, 78410 | No path found. They need `mount` with privileges or `nsenter` as root. The database runs without capabilities or new privileges. | Low. |
 | systemd: CVE-2026-16742 | No. It is in `systemd-homed`, which the image lacks. | None known. |
 | GnuPG: CVE-2026-24882 | No. It is in `tpm2daemon`, which the image lacks. | None known. |
@@ -46,7 +47,7 @@ No newer image of PostgreSQL 18 on Debian fixes any of these. Debian lists every
 
 ## Python: what is open
 
-The Debian findings are the PostgreSQL ones for SQLite, util-linux, glibc, systemd, acl, dpkg, ncurses and Perl, with the same vendor status. The installer's scripts do not use `sqlite3` or run those programs, and the image has no `yi_US` locale.
+The Debian findings are the PostgreSQL ones for SQLite, util-linux, glibc, systemd, acl, dpkg, ncurses and Perl, with the same vendor status. The installer's scripts do not use `sqlite3` or run those programs, and the image has no `yi_US` locale. For CVE-2026-159452, checked on 2026-12-30: only Python's `sqlite3` module, `lslogins` and `liblastlog2` link SQLite in this image. No script in `tools/installer` imports that module or runs `lslogins`, and importing the standard modules that they use did not load SQLite.
 
 Five more are in libraries inside `pip`: setuptools CVE-2025-47273, msgpack CVE-2026-114613 and GHSA-6v7p-g79w-8964, urllib3 CVE-2026-97687 and CVE-2026-97689. The installer never runs `pip`. Fixed library versions exist, but no 3.13 image contains them yet.
 
