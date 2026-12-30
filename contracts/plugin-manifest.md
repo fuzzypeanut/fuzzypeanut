@@ -47,6 +47,26 @@ A later minor release of the platform can add optional fields while `schemaVersi
 
 Names that begin with `fp.` belong to the platform. A package defines names only below its own plugin ID, and an operator should never approve `fp` as a publisher's prefix.
 
+### Interfaces and calls between applications
+
+[PRD 0100](../prds/Todo/0100-application-services.md) adds three optional fields. Their meaning is in [Calls between applications](services/v1.md). Without them a capability works as before, with one provider.
+
+| Field | Rule |
+| --- | --- |
+| `capabilities.provided[].interface` | The platform interface that this capability implements. The capability's own `id` stays below the plugin ID, `version` is the version of the interface, and `contract` is the published file, byte for byte. |
+| `capabilities.consumed[].providers` | `one` or `many`. `id` then names an interface or another application's capability. `many` needs an interface and `"optional": true`. |
+| `capabilities.consumed[].returnRoute` | The route on which this package offers the return operations of the interface. Needs `providers`. |
+
+| Code | Reason |
+| --- | --- |
+| `INVALID_MANIFEST` | `many` without `"optional": true`, or `returnRoute` without `providers` |
+| `INTERFACE_UNKNOWN` | `interface`, or an `id` below `fp.` that has `providers`, is not an interface of this platform, or `many` names something that is no interface |
+| `CONTRACT_MISMATCH` | The version is not published, the contract is not the published file, or `returnRoute` is set for something without return operations |
+| `DUPLICATE_ID` | Two capabilities of the package offer the same interface with the same major version |
+| `REFERENCE_UNKNOWN` | `returnRoute` names no route of the package |
+
+An entry with `many` is no edge of the dependency graph and appears in no binding. The check of the contract file shows that both sides mean the same text. It does not show that the provider behaves as the text says.
+
 ### The platform range
 
 The range is not compared because the Registry has no platform version to compare it with. Its image does not carry one: a stable release has the same image bytes as the development build that was qualified for it. The version of an installation is known only to its installer. Under the range rule above, `>=1.0.0 <2.0.0` also excludes every development release such as `1.0.0-dev.30` or `1.0.1-dev.1`, so a comparison would refuse the packages that these releases are made of.

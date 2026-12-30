@@ -123,6 +123,9 @@
               },
               "route": {
                 "$ref": "#/$defs/key"
+              },
+              "interface": {
+                "$ref": "#/$defs/id"
               }
             },
             "required": [
@@ -152,6 +155,15 @@
               },
               "optional": {
                 "type": "boolean"
+              },
+              "providers": {
+                "enum": [
+                  "one",
+                  "many"
+                ]
+              },
+              "returnRoute": {
+                "$ref": "#/$defs/key"
               }
             },
             "required": [
@@ -159,7 +171,29 @@
               "range",
               "contract",
               "optional"
-            ]
+            ],
+            "if": {
+              "required": [
+                "providers"
+              ],
+              "properties": {
+                "providers": {
+                  "const": "many"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "optional": {
+                  "const": true
+                }
+              }
+            },
+            "dependentRequired": {
+              "returnRoute": [
+                "providers"
+              ]
+            }
           }
         }
       },

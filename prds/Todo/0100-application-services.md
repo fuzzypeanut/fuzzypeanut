@@ -1,6 +1,6 @@
 # PRD 0100 — Plugins provide to other plugins, through one registry
 
-Status: **Proposed; not started.** For after 1.0.0. Only the points under [Before 1.0.0](#before-100) concern the first release. It waits for the [owner's answers](#questions-for-the-owner).
+Status: **In progress since 2026-12-30** (owner: "implement plugins working together"), on the branch `feature/0100-application-services`. Nothing of it is merged before 1.0.0 is released. The [questions](#questions-for-the-owner) are answered provisionally with the recommended answers. The [contracts](#contracts) come first.
 
 **Direction from the owner, 2026-12-29:**
 
@@ -182,6 +182,27 @@ The Python, TypeScript and Rust templates have the same structure. Today they as
 
 **A plugin made from today's template** keeps working unchanged. To move, it raises the SDK (skill `update-platform-sdk`), copies the new schema and fixture, and adds the interface fields. The guide shows this as one change. There is no automatic conversion.
 
+## Contracts
+
+The names in the design above were proposals. These texts are normative:
+
+| Text | Content |
+| --- | --- |
+| [Calls between applications](../../contracts/services/v1.md) and its [OpenAPI file](../../contracts/services/v1.openapi.json) | Interfaces, destinations, grants, the private endpoint, proof, errors, limits, loops, records |
+| [fp.mail.receiver 1.0.0](../../contracts/services/fp.mail.receiver-1.0.0.openapi.json) | The first interface, for 0099 |
+| [Manifest](../../contracts/plugin-manifest.md#interfaces-and-calls-between-applications) | `interface`, `providers`, `returnRoute` |
+| [Registry handoff 1.17](../../contracts/registry/handoff-v1.md) | Consumer and providers of an interface |
+| [Identity](../../contracts/identity/v1.md#delegation-on-behalf-of-a-member) | A member's authority for a second route |
+
+What they settle beyond the design:
+
+- **Who is calling** comes from Authorization, not Identity. Since 0098 the admission of a workload's key there names its plugin and organization. Identity knows only the key. This needs no new signing key and no second enrollment.
+- **The provider verifies a one-time token** at Authorization, as it does with a member's delegation. The platform signs no new kind of proof.
+- **One grant names its directions.** The administrator approves once, and the way back is stated explicitly. A separate grant is needed to use another capability, such as sending.
+- **A withdrawal is final.** Work that waits for a grant to return waits for an application to be enabled, restored or updated, not for a new grant.
+- **Grants are created in the application**, with a platform permission of their own (`platform.connections.manage`). The Administrative Shell lists and withdraws them.
+- Sending through Mail is Mail's own capability with its own contract. Its destination is the approved sender.
+
 ## Order
 
 1. **Contracts and SDK**: manifest fields, handoff, Identity, Authorization, Gateway, conformance kit. Rust and Python have the server side, TypeScript the browser side.
@@ -204,6 +225,8 @@ Out of scope: a message broker, shared retries, events for many applications, ca
 
 ## Before 1.0.0
 
+**Done, checked on 2026-12-30.** Point 1 is on the main branch of Presentations: unknown objects are kept, and a file of a later version is refused (`src/model/serialize.ts`). Points 2 and 3 are in the [manifest contract](../../contracts/plugin-manifest.md#fields-added-later). The platform range stays unchecked, and the contract says so.
+
 **Nothing has to be reserved in the manifest, in the mount contract or among local names.** The schema allows no unknown field, so an older Registry refuses a package with new fields and never misreads it. New optional fields were added this way before (`context`, `navigation`): the platform first, then the packages. The mount context can get optional functions without breaking a module. Interfaces have their own IDs, so a local name like `mail-receiver` needs no reservation.
 
 | | Point | Size |
@@ -215,6 +238,8 @@ Out of scope: a message broker, shared retries, events for many applications, ca
 Documents and Spreadsheets need nothing. Documents refuses an unknown part, and Spreadsheets refuses or keeps it. Neither drops it. Mail needs nothing either, because a message only ever gets a static copy (0101). A later file format must raise its version number, so that 1.0 can refuse it clearly. The small repairs of the permission pages are in [0102](0102-plugin-permissions.md#before-100).
 
 ## Questions for the owner
+
+Provisional since 2026-12-30: the owner ordered the work without answering these one by one, so the recommended answers apply until the owner says otherwise.
 
 | No. | Question | Recommended answer |
 | --- | --- | --- |

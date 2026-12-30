@@ -1,0 +1,15 @@
+{
+  "interfaces": [
+    {
+      "id": "fp.mail.receiver",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "contract": "fp.mail.receiver-1.0.0.openapi.json",
+          "digest": "sha256:0ab22136165519962c5b8a1a8465abe977453f94f68747339750a67788145343",
+          "returnOperations": true
+        }
+      ]
+    }
+  ]
+}

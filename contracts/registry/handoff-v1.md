@@ -209,6 +209,34 @@ quarantined or cleaned fence is denied. A controller that gets no answer may
 still remove the workload; it repeats the withdrawal first for longer than a
 proof is valid.
 
+Version 1.17 (PRD 0100) adds private `POST /internal/v1/registry/services/resolve`
+for [calls between applications](../services/v1.md). The request is
+`organization`, `consumer` (a plugin ID), `interface` (an interface or
+capability ID), `major` and optionally `provider` (a plugin ID). The gateway
+key signs scope `registry:resolve-service` with `request` equal to `consumer`
+and `fence` equal to the lowercase hexadecimal SHA-256 of the exact body, and
+needs the same route-lookup admission as route resolution. The response is
+`consumer` and `providers`:
+
+- `consumer` has `active`, whether the plugin serves in the organization now,
+  and, when its signed manifest consumes the interface with `providers` and a
+  range that can hold this major version, `use` (`one` or `many`),
+  `candidate` and, if declared, `returnPath`, the prefix of its return route.
+- `providers` lists at most 100 serving offers with `pluginId`, `name`,
+  `candidate`, `version`, `path` and `selected`. Every offer has this major
+  version and lies in the consumer's range. It is empty when `use` is absent.
+  `selected` is `true` for each offer of a `many` use, and for a `one` use
+  only for the offer that binds by the rules of 1.15. With `provider`, only
+  offers of that plugin are returned.
+
+An interface has no owning package, so a `one` use binds nothing until an
+administrator selects a provider. An offer appears only through an approved
+route. A plugin never appears as its own provider. A missing consumer is
+`active` `false` without `use`, the same as one of another organization.
+More than 100 offers return 503 and never a part of the list. The Gateway
+resolves every request path below `path` or `returnPath` through route
+resolution and checks plugin, candidate and prefix, as for a capability.
+
 `POST /internal/v1/registry/providers/administration` follows the catalog
 administration envelope below with `request` `provider-admin`. Without
 `change` it returns the managed capabilities, their providers, declared

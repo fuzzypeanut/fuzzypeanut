@@ -1,0 +1,946 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FuzzyPeanut calls between applications",
+    "version": "1.0.0",
+    "description": "Normative together with contracts/services/v1.md. Paths below /internal/v1/services/ exist only on the private listener of the Gateway, the verification only in Authorization, and the others on the public listener of the Gateway of the applications."
+  },
+  "paths": {
+    "/internal/v1/services/providers": {
+      "post": {
+        "operationId": "listServiceProviders",
+        "description": "The active, approved and compatible providers of an interface that the caller's own manifest consumes.",
+        "security": [
+          {
+            "workload": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceProviderQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Providers in this organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceProviders"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "refused: invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "refused: proof invalid or used before",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "refused by a current decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "retry or unavailable: the provider did not get the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/services/grants/state": {
+      "post": {
+        "operationId": "checkServiceGrants",
+        "description": "The current state of grants in which the caller is the consumer or the provider. An answer may be used for at most four seconds, counted from the question. A failure says nothing about any grant.",
+        "security": [
+          {
+            "workload": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceGrantQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One state for each grant, in the order asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceGrantStates"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "refused: invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "refused: proof invalid or used before",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "refused by a current decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "retry or unavailable: the provider did not get the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/authorization/service-calls/verify": {
+      "post": {
+        "operationId": "verifyServiceCall",
+        "description": "The provider asks who calls, before it reads or writes. The proof is the provider's own workload assertion with scope authorization:service-check and the unpadded base64url SHA-256 of the exact body in command_digest. A token is answered once.",
+        "security": [
+          {
+            "workload": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceCallVerification"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The verified call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceCall"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Proof of the provider missing, expired or unbound"
+          },
+          "403": {
+            "description": "Unknown, used or expired token, another provider, another request, or authority that has ended. The answer does not say which."
+          },
+          "503": {
+            "description": "Nothing was decided. The token may have been used."
+          }
+        }
+      }
+    },
+    "/api/v1/services/providers": {
+      "get": {
+        "operationId": "browseServiceProviders",
+        "description": "Providers whose offered route the signed-in member may use.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "consumer",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "interface",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "name": "major",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Providers with the path of the offered route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceProviders"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member, or the consumer does not declare the interface"
+          },
+          "503": {
+            "description": "A current decision is not available"
+          }
+        }
+      }
+    },
+    "/api/v1/services/grants": {
+      "get": {
+        "operationId": "listServiceGrants",
+        "description": "Requires platform.connections.manage.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "consumer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Grants of the organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceGrants"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission missing"
+          },
+          "503": {
+            "description": "A current decision is not available"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createServiceGrant",
+        "description": "Requires platform.connections.manage. The provider must return the destination as available with this member's own access.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceGrantCreation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The grant. A repeat with the same requestId returns the same one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Permission missing, or the destination may not be granted by this member"
+          },
+          "409": {
+            "description": "REQUEST_CONFLICT, GRANT_LIMIT, or a reason of paused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conflict"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A current decision is not available; nothing was created, or a repeat with the same requestId tells"
+          }
+        }
+      }
+    },
+    "/api/v1/services/grants/{grantId}": {
+      "delete": {
+        "operationId": "withdrawServiceGrant",
+        "description": "Requires platform.connections.manage. Final.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "grantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The withdrawn grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceGrant"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission missing"
+          },
+          "404": {
+            "description": "No such grant in this organization"
+          },
+          "409": {
+            "description": "REVISION_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conflict"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A current decision is not available"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "workload": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Proof of the calling workload, v1.md"
+      },
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-fp_session"
+      }
+    },
+    "schemas": {
+      "ServiceFailure": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "class",
+          "code"
+        ],
+        "properties": {
+          "class": {
+            "enum": [
+              "retry",
+              "unavailable",
+              "refused",
+              "unknown"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          }
+        }
+      },
+      "Conflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          }
+        }
+      },
+      "ServiceProviderQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "interface",
+          "major"
+        ],
+        "properties": {
+          "interface": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "major": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          }
+        }
+      },
+      "ServiceProvider": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pluginId",
+          "name",
+          "version"
+        ],
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Path of the offered route. Only for a browser."
+          }
+        }
+      },
+      "ServiceProviders": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "providers"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ServiceProvider"
+            }
+          }
+        }
+      },
+      "ServiceGrantQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grantIds"
+        ],
+        "properties": {
+          "grantIds": {
+            "type": "array",
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "ServiceGrantState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grantId",
+          "state"
+        ],
+        "properties": {
+          "grantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "valid",
+              "paused",
+              "withdrawn",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "enum": [
+              "CONSUMER_INACTIVE",
+              "PROVIDER_INACTIVE",
+              "INTERFACE_UNAVAILABLE",
+              "PROVIDER_NOT_SELECTED",
+              "SET_ASIDE",
+              "GRANT_WITHDRAWN",
+              "GRANT_UNKNOWN"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "ServiceGrantStates": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "applicationActive",
+          "grants"
+        ],
+        "properties": {
+          "applicationActive": {
+            "type": "boolean",
+            "description": "Whether the caller's own application is enabled and serves in its organization now"
+          },
+          "grants": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ServiceGrantState"
+            }
+          }
+        }
+      },
+      "ServiceCallVerification": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "method",
+          "operation",
+          "contentDigest"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "method": {
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "Path below the offered route, starting with a slash, with ?query if there is one"
+          },
+          "contentDigest": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        }
+      },
+      "ServiceCall": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "callId",
+          "depth",
+          "organizationId",
+          "callerPluginId",
+          "interface",
+          "major"
+        ],
+        "properties": {
+          "callId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "organizationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "callerPluginId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "interface": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "major": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          },
+          "memberId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "grant": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "grantId",
+              "revision",
+              "destinationId",
+              "direction"
+            ],
+            "properties": {
+              "grantId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "destinationId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+              },
+              "direction": {
+                "enum": [
+                  "call",
+                  "return"
+                ]
+              }
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "memberId"
+            ]
+          },
+          {
+            "required": [
+              "grant"
+            ]
+          }
+        ]
+      },
+      "Destination": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "destinationId",
+          "label",
+          "availability"
+        ],
+        "properties": {
+          "destinationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "availability": {
+            "enum": [
+              "available",
+              "unavailable"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z_]{0,63}$",
+            "description": "Why it is unavailable"
+          },
+          "limits": {
+            "type": "object",
+            "description": "Defined by the interface"
+          }
+        }
+      },
+      "Destinations": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/Destination"
+            }
+          },
+          "next": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          }
+        }
+      },
+      "ServiceGrantCreation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requestId",
+          "consumer",
+          "provider",
+          "interface",
+          "major",
+          "destinationId",
+          "directions"
+        ],
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "consumer": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "interface": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "major": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          },
+          "destinationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "directions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "call",
+                "return"
+              ]
+            },
+            "contains": {
+              "const": "call"
+            }
+          }
+        }
+      },
+      "ServiceGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grantId",
+          "revision",
+          "consumer",
+          "provider",
+          "interface",
+          "major",
+          "destinationId",
+          "directions",
+          "state",
+          "createdAt",
+          "createdBy"
+        ],
+        "properties": {
+          "grantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "consumer": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "interface": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "major": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999
+          },
+          "destinationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "directions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "items": {
+              "enum": [
+                "call",
+                "return"
+              ]
+            }
+          },
+          "state": {
+            "enum": [
+              "valid",
+              "paused",
+              "withdrawn"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "createdBy": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lastSuccessAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastFailureAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastFailureCode": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z_]{0,63}$"
+          }
+        }
+      },
+      "ServiceGrants": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grants"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/ServiceGrant"
+            }
+          }
+        }
+      }
+    }
+  }
+}

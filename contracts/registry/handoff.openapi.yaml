@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FuzzyPeanut Private Registry Handoff
-  version: 1.16.0
+  version: 1.17.0
 paths:
   /internal/v1/registry/execution/inspect:
     post:
@@ -442,6 +442,84 @@ paths:
           description: More than one bound provider (CAPABILITY_AMBIGUOUS)
         '503':
           description: Registry unavailable
+  /internal/v1/registry/services/resolve:
+    post:
+      operationId: resolveServiceProviders
+      description: A consumer's use of an interface and its serving providers in one organization now (1.17); see handoff-v1.md.
+      security:
+        - controllerProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization, consumer, interface, major]
+              additionalProperties: false
+              properties:
+                organization:
+                  $ref: '#/components/schemas/Identifier'
+                consumer:
+                  $ref: '#/components/schemas/Identifier'
+                interface:
+                  $ref: '#/components/schemas/Identifier'
+                major:
+                  type: integer
+                  minimum: 1
+                  maximum: 9999
+                provider:
+                  $ref: '#/components/schemas/Identifier'
+      responses:
+        '200':
+          description: The consumer's use and the providers that fit it
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [consumer, providers]
+                properties:
+                  consumer:
+                    type: object
+                    additionalProperties: false
+                    required: [active]
+                    properties:
+                      active:
+                        type: boolean
+                      use:
+                        enum: [one, many]
+                      candidate:
+                        type: string
+                        pattern: '^sha256:[a-f0-9]{64}$'
+                      returnPath:
+                        type: string
+                  providers:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [pluginId, name, candidate, version, path, selected]
+                      properties:
+                        pluginId:
+                          $ref: '#/components/schemas/Identifier'
+                        name:
+                          type: string
+                        candidate:
+                          type: string
+                          pattern: '^sha256:[a-f0-9]{64}$'
+                        version:
+                          type: string
+                        path:
+                          type: string
+                        selected:
+                          type: boolean
+        '400':
+          description: Invalid request
+        '403':
+          description: Invalid or withdrawn gateway proof
+        '503':
+          description: Registry unavailable, or too many offers
 components:
   securitySchemes:
     controllerProof:

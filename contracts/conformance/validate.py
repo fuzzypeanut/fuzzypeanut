@@ -1,5 +1,7 @@
 """Check structural contracts and the inputs to registry semantic tests."""
+import base64
 import copy
+import hashlib
 import json
 from pathlib import Path
 
@@ -48,6 +50,64 @@ def mutate(base, operations):
     return document
 
 
+def sha256(data):
+    return base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+
+
+def references(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("$ref"), str):
+            yield value["$ref"]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from references(item)
+
+
+def check_services(manifest, application):
+    """Calls between applications (PRD 0100): the interfaces, their files, the manifest fields and the proof vectors."""
+    listed = read("services/interfaces.json")["interfaces"]
+    files = ["services/v1.openapi.json"]
+    for interface in listed:
+        if not interface["id"].startswith("fp."):
+            raise ValueError(f'{interface["id"]}: only the platform defines interfaces')
+        for release in interface["versions"]:
+            path = f'services/{release["contract"]}'
+            if "sha256:" + hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != release["digest"]:
+                raise ValueError(f"{path} is not the published file. A change needs a new version.")
+            info = read(path)["info"]
+            if (info["title"], info["version"]) != (interface["id"], release["version"]):
+                raise ValueError(f"{path} names another interface or version")
+            files.append(path)
+    for path in files:
+        document = read(path)
+        for name, schema in document["components"]["schemas"].items():
+            Draft202012Validator.check_schema(schema)
+        for target in references(document):
+            node = document
+            for part in target.removeprefix("#/").split("/"):
+                node = node[part]
+        names = [operation["operationId"] for item in document["paths"].values() for operation in item.values()]
+        if len(set(names)) != len(names):
+            raise ValueError(f"{path}: duplicate operation ID")
+    release = listed[0]["versions"][0]
+    contract = {"path": "/mail-receiver.openapi.json", "digest": release["digest"]}
+    use = {"id": listed[0]["id"], "range": ">=1.0.0 <2.0.0", "contract": contract, "optional": True, "providers": "many"}
+    for entry in (use, dict(use, returnRoute="calendar"), dict(use, providers="one", optional=False)):
+        manifest.validate(mutate(application, [["add", "/capabilities/consumed/-", entry]]))
+    offer = {"id": "org.fuzzypeanut.calendar.mail-receiver", "version": release["version"], "route": "calendar",
+             "interface": listed[0]["id"], "contract": contract}
+    manifest.validate(mutate(application, [["add", "/capabilities/provided/-", offer]]))
+    vectors = read("fixtures/service-call-vectors.json")["cases"]
+    for case in vectors:
+        delegation = sha256(case["delegation"].encode()) if case["delegation"] else ""
+        text = "\n".join(["fp.service-call.v1", case["method"], case["target"], sha256(case["body"].encode()),
+                          delegation, case["parentCall"] or ""])
+        if text != case["text"] or sha256(text.encode()) != case["commandDigest"]:
+            raise ValueError(f'service call vector {case["id"]}')
+    print(f"PASS calls between applications: {len(files)} documents, {len(vectors)} proof vectors")
+
+
 def main():
     from settings import check_settings
     check_settings(read("settings/v1.openapi.json"), read("settings/combining-v1.json"))
@@ -66,6 +126,8 @@ def main():
         if errors != {case["errorPath"]}:
             raise ValueError(f'{case["id"]}: expected only {case["errorPath"]!r}, got {errors}')
         print(f'PASS rejected {case["id"]}')
+
+    check_services(manifest, examples["application"])
 
     vectors = read("fixtures/registry-vectors.json")["cases"]
     for case in vectors:

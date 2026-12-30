@@ -186,5 +186,29 @@
     "patch": [["replace", "/registrations/contributions/0/context",
       ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "b0", "b1", "b2", "b3", "b4", "b5", "b6"]]],
     "errorPath": "/registrations/contributions/0/context"
+  },
+  {
+    "id": "many-providers-required",
+    "base": "application",
+    "patch": [["add", "/capabilities/consumed/0/providers", "many"], ["replace", "/capabilities/consumed/0/optional", false]],
+    "errorPath": "/capabilities/consumed/0/optional"
+  },
+  {
+    "id": "providers-value",
+    "base": "application",
+    "patch": [["add", "/capabilities/consumed/0/providers", "all"]],
+    "errorPath": "/capabilities/consumed/0/providers"
+  },
+  {
+    "id": "return-route-without-providers",
+    "base": "application",
+    "patch": [["add", "/capabilities/consumed/0/returnRoute", "calendar"]],
+    "errorPath": "/capabilities/consumed/0"
+  },
+  {
+    "id": "interface-name",
+    "base": "application",
+    "patch": [["add", "/capabilities/provided/0/interface", "not an interface"]],
+    "errorPath": "/capabilities/provided/0/interface"
   }
 ]

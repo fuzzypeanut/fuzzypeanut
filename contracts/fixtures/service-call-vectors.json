@@ -1,0 +1,35 @@
+{
+  "description": "command_digest of a call between applications, contracts/services/v1.md. The delegation is a placeholder, not a token.",
+  "cases": [
+    {
+      "id": "delivery-by-grant",
+      "method": "POST",
+      "target": "/internal/v1/services/grants/6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11/deliveries",
+      "body": "{\"test\":true}",
+      "delegation": null,
+      "parentCall": null,
+      "text": "fp.service-call.v1\nPOST\n/internal/v1/services/grants/6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11/deliveries\nb9l325sq_oepzu5IQyiBKZpqr4PZNfu-gwB2YCh_nC4\n\n",
+      "commandDigest": "NL4asPAziOxa2VEzD9kVV7JQOQPW1cxdNnw1MnrCj34"
+    },
+    {
+      "id": "read-back-with-query-and-parent",
+      "method": "GET",
+      "target": "/internal/v1/services/grants/6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11/deliveries/0b9f5a52-7a0e-4a53-8d0c-3e1f4f6a9c21/parts/text?offset=0&length=2097152",
+      "body": "",
+      "delegation": null,
+      "parentCall": "0b9f5a52-7a0e-4a53-8d0c-3e1f4f6a9c21",
+      "text": "fp.service-call.v1\nGET\n/internal/v1/services/grants/6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11/deliveries/0b9f5a52-7a0e-4a53-8d0c-3e1f4f6a9c21/parts/text?offset=0&length=2097152\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\n\n0b9f5a52-7a0e-4a53-8d0c-3e1f4f6a9c21",
+      "commandDigest": "hx2qBJy-fYtdEHykwuQTX7fKLjnKDKEw7n_bPfaZ1JA"
+    },
+    {
+      "id": "for-a-member",
+      "method": "GET",
+      "target": "/internal/v1/services/member/org.example.tracker/fp.mail.receiver/v1/destinations",
+      "body": "",
+      "delegation": "header.claims.signature",
+      "parentCall": null,
+      "text": "fp.service-call.v1\nGET\n/internal/v1/services/member/org.example.tracker/fp.mail.receiver/v1/destinations\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\n11x9Wr_DtA_-EKb4jpRN9mxXsZ3ckZwe5JkRvqtZaQw\n",
+      "commandDigest": "_yqVq7lCZtYj3lw2WXZ5UAT4KENKTL37mMiJcJzG-0U"
+    }
+  ]
+}
