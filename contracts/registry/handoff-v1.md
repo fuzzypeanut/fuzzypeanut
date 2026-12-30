@@ -231,9 +231,10 @@ needs the same route-lookup admission as route resolution. The response is
   only for the offer that binds by the rules of 1.15. With `provider`, only
   offers of that plugin are returned.
 
-`operations` and `returnOperations` list the marked operations of the contract
-file as `method`, `path` (a template below the prefix) and `kind` (`member`,
-`call` or `return`). `installation` counts the installations of the plugin in
+`operations` and `returnOperations` list the operations of the contract file as
+`method`, `path` (a template below the prefix) and `kind`: `member`, `call` or
+`return` as marked, at most 64, and `browser` for one without a mark, at most
+64 or none. `installation` counts the installations of the plugin in
 this organization from 1. It only grows, also after a purge, and is never used
 again. A completed uninstallation ends one; an upgrade, a
 rollback, disabling and a replacement by an update of the platform keep it.

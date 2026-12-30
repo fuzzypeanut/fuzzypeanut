@@ -76,7 +76,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentDigest"
+          }
+        ]
       }
     },
     "/internal/v1/services/grants/state": {
@@ -149,7 +154,12 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContentDigest"
+          }
+        ]
       }
     },
     "/api/v1/authorization/service-calls/verify": {
@@ -200,7 +210,7 @@
     "/api/v1/services/providers": {
       "get": {
         "operationId": "browseServiceProviders",
-        "description": "Providers whose offered route the signed-in member may use.",
+        "description": "Providers whose offered route the signed-in member may use. Needs membership and the right to use the consumer, and not platform.connections.manage.",
         "security": [
           {
             "session": []
@@ -248,7 +258,7 @@
             }
           },
           "403": {
-            "description": "Not a member, or the consumer does not declare the interface"
+            "description": "Not a member, no right to use the consumer, or the consumer does not declare the interface"
           },
           "503": {
             "description": "A current decision is not available"
@@ -672,6 +682,35 @@
             "type": "string",
             "maxLength": 2048,
             "description": "Path of the offered route. Only for a browser."
+          },
+          "operations": {
+            "type": "array",
+            "maxItems": 64,
+            "description": "Operations for browsers. Only for a browser.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "method",
+                "path"
+              ],
+              "properties": {
+                "method": {
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^/",
+                  "maxLength": 2048
+                }
+              }
+            }
           }
         }
       },
@@ -1177,6 +1216,18 @@
               "$ref": "#/components/schemas/Connection"
             }
           }
+        }
+      }
+    },
+    "parameters": {
+      "ContentDigest": {
+        "name": "X-FP-Content-Digest",
+        "in": "header",
+        "required": true,
+        "description": "Unpadded base64url SHA-256 of the exact body. Part of the text that command_digest covers.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
         }
       }
     }

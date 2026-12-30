@@ -10,6 +10,17 @@
           "returnOperations": true
         }
       ]
+    },
+    {
+      "id": "fp.content.provider",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "contract": "fp.content.provider-1.0.0.openapi.json",
+          "digest": "sha256:8e60334cf4cb0bb2a561c6961e6ae2d4135f6512f93b8da31e8257cd47670d4d",
+          "returnOperations": false
+        }
+      ]
     }
   ]
 }

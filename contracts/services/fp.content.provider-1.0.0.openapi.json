@@ -1,0 +1,349 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "fp.content.provider",
+    "version": "1.0.0",
+    "description": "Interface of the platform for applications whose content a member can insert into another application (PRD 0101). The rules of contracts/services/v1.md apply.\n\nThe provider delivers data and never code: a table or a PNG picture, with a text that describes it. It never delivers HTML, SVG, scripts, styles, links or addresses. The host draws the content itself.\n\nOnly a member's browser reads content, through the public Gateway and with the member's session. No operation can be called by an application. A reference gives no right: the provider checks this member's access at every read, and a reference may stop working at any time.\n\nThe host treats every answer as untrusted. It limits the bytes while it reads the answer, checks the limits, the types and the picture again, reads the size of a picture from its header before it decodes it, waits at most 5 seconds and shows text only as text.\n\nA provider that calculates its content in the browser may answer with the content that it stored last. takenAt says from when the values are, and outdated whether the source has changed since. The host always shows the time. Older values can hold what was removed from the source since. A provider that shows earlier versions only to some members gives outdated content only to these members, and NOT_CURRENT to the others.\n\nThe host finds the provider in GET /api/v1/services/providers and sends the request to the route from that list, with context.services.request of the mount context. It never takes a route from a stored document.\n\nThe provider also offers two pages, which are described with the mount context of the Shell: a picker, in which the member chooses content, and the place that a reference opens.\n\nBoth sides ignore body fields that they do not know. No reference, name, text or content goes into a log, an audit record or an error."
+  },
+  "paths": {
+    "/read": {
+      "post": {
+        "operationId": "readContent",
+        "description": "For a member's browser. Reads the newest content that the provider has for a reference, with this member's access. No lasting effect, so it may be repeated. The reference stands in the body so that no access log has it.",
+        "security": [
+          {
+            "delegation": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The content. Cache-Control is no-store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Content"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST: the body is not a ReadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "CONTENT_UNAVAILABLE: the content does not exist, or this member may not read it. The answer does not say which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NOT_CURRENT: this member may read the source, but the provider has only older values that it does not show to this member. It can work again later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "CONTENT_TOO_LARGE: the content exists and this member may read it, but it is beyond the limits of this interface",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "TRY_AGAIN: the content cannot be read now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "delegation": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The member's delegation, which the Gateway adds. The browser sends its session."
+      }
+    },
+    "schemas": {
+      "ReadRequest": {
+        "type": "object",
+        "required": [
+          "reference"
+        ],
+        "properties": {
+          "reference": {
+            "$ref": "#/components/schemas/Reference"
+          }
+        }
+      },
+      "Reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512,
+        "pattern": "^[A-Za-z0-9._:~-]+$",
+        "description": "Opaque for the host. It comes from the provider's picker, names no secret and is no proof of access. The provider looks it up as an ID of its own and never makes a path or an address from it."
+      },
+      "Label": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "Text for people, without control characters and without characters that change the direction of text"
+      },
+      "Content": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TableContent"
+          },
+          {
+            "$ref": "#/components/schemas/PictureContent"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "table": "#/components/schemas/TableContent",
+            "picture": "#/components/schemas/PictureContent"
+          }
+        }
+      },
+      "TableContent": {
+        "type": "object",
+        "description": "At most 1 MiB as JSON",
+        "required": [
+          "kind",
+          "name",
+          "alt",
+          "takenAt",
+          "outdated",
+          "table"
+        ],
+        "properties": {
+          "kind": {
+            "const": "table"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "alt": {
+            "$ref": "#/components/schemas/Alt"
+          },
+          "takenAt": {
+            "$ref": "#/components/schemas/TakenAt"
+          },
+          "table": {
+            "$ref": "#/components/schemas/Table"
+          },
+          "outdated": {
+            "$ref": "#/components/schemas/Outdated"
+          }
+        }
+      },
+      "PictureContent": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "alt",
+          "takenAt",
+          "outdated",
+          "picture"
+        ],
+        "properties": {
+          "kind": {
+            "const": "picture"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "alt": {
+            "$ref": "#/components/schemas/Alt"
+          },
+          "takenAt": {
+            "$ref": "#/components/schemas/TakenAt"
+          },
+          "picture": {
+            "$ref": "#/components/schemas/Picture"
+          },
+          "outdated": {
+            "$ref": "#/components/schemas/Outdated"
+          }
+        }
+      },
+      "Alt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000,
+        "description": "Describes the content for a person who does not see it. The member can change it in the host."
+      },
+      "Table": {
+        "type": "object",
+        "required": [
+          "columns",
+          "rows"
+        ],
+        "properties": {
+          "columns": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "rows": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "As in an HTML table, a row lists only the cells that begin in it. Every place of the grid is covered exactly once, and no span leaves the grid.",
+            "items": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "$ref": "#/components/schemas/Cell"
+              }
+            }
+          }
+        }
+      },
+      "Cell": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 32767,
+            "description": "As the provider displays it. A line feed is a line break. No markup."
+          },
+          "header": {
+            "enum": [
+              "column",
+              "row"
+            ],
+            "description": "A header for its column or its row. Absent for data."
+          },
+          "align": {
+            "enum": [
+              "left",
+              "center",
+              "right"
+            ]
+          },
+          "bold": {
+            "type": "boolean",
+            "default": false
+          },
+          "italic": {
+            "type": "boolean",
+            "default": false
+          },
+          "colspan": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 1
+          },
+          "rowspan": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 1
+          }
+        }
+      },
+      "Picture": {
+        "type": "object",
+        "required": [
+          "png",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "png": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "contentMediaType": "image/png",
+            "maxLength": 2796204,
+            "description": "A PNG file of at most 2 MiB, without animation, text, EXIF or bytes after its end"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192,
+            "description": "Pixels in the file. Width times height is at most 16000000."
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "scale": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 4,
+            "default": 1,
+            "description": "Pixels of the file for each CSS pixel of the natural size"
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "INVALID_REQUEST",
+              "CONTENT_UNAVAILABLE",
+              "NOT_CURRENT",
+              "CONTENT_TOO_LARGE",
+              "TRY_AGAIN"
+            ]
+          }
+        }
+      },
+      "TakenAt": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When the provider worked out these values. It can be earlier than the request, and is never the time of the request if the values are older."
+      },
+      "Outdated": {
+        "type": "boolean",
+        "description": "True if the source has changed since takenAt, or if the provider can not tell. The host then says so beside the time, and never shows the values as current."
+      }
+    }
+  }
+}

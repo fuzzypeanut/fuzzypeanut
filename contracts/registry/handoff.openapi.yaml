@@ -539,7 +539,7 @@ components:
   schemas:
     ServiceOperations:
       type: array
-      maxItems: 64
+      maxItems: 128
       items:
         type: object
         additionalProperties: false
@@ -552,7 +552,7 @@ components:
             pattern: '^/'
             maxLength: 2048
           kind:
-            enum: [member, call, return]
+            enum: [member, call, return, browser]
     ExecutionFence:
       type: object
       additionalProperties: false

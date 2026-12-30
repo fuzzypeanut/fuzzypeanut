@@ -94,7 +94,8 @@ def check_services(manifest, application):
         for release in interface["versions"]:
             marks = {operation.get("x-fp-service-call") for item in read(f'services/{release["contract"]}')["paths"].values()
                      for operation in item.values()} - {None}
-            if not marks or not marks <= {"member", "call", "return"} or ("return" in marks) != release["returnOperations"]:
+            # An interface without a mark is only for browsers.
+            if not marks <= {"member", "call", "return"} or ("return" in marks) != release["returnOperations"]:
                 raise ValueError(f'{interface["id"]}: marks of the operations')
     release = listed[0]["versions"][0]
     contract = {"path": "/mail-receiver.openapi.json", "digest": release["digest"]}
