@@ -138,6 +138,12 @@ services_gateway() {
         touch "$FP_SECRETS_DIR/services-gateway"
     fi
 }
+# The controller names networks by ID, which exist only after the first start with them, also after an update.
+platform_up() {
+    dc up -d --wait "${services[@]}"
+    set_connected_id
+    dc up -d --wait --no-deps controller
+}
 # Both authentication endpoints share this exact provider revision. Keep
 # development overrides and the contributor cache out of credential handling.
 build_owner_provider() (
@@ -278,9 +284,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     operator registry registry catalog controller-key admit owner-controller owner-development default /bootstrap/owner-controller.pub
     operator registry registry catalog controller-key admit-activator owner-activator owner-development default /bootstrap/owner-activator.pub
     touch "$FP_SECRETS_DIR/bootstrap-complete"
-    dc up -d --wait "${services[@]}"
-    set_connected_id
-    dc up -d --wait --no-deps controller
+    platform_up
     ;;
   renew-enrollment)
     require_install_file bootstrap-complete 'The development platform must be bootstrapped before renewing enrollment.'
@@ -453,7 +457,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
   start)
     audit_writers
     services_gateway
-    dc up -d --wait "${services[@]}"
+    platform_up
     if [[ -f "$FP_SECRETS_DIR/contacts-complete" ]]; then
         mapfile -t contacts <"$FP_SECRETS_DIR/contacts-workload"
         dc exec -T controller /usr/local/bin/fp-deployment-controller reconcile-connected compose owner-contacts "${contacts[2]:-owner-contacts-first}" "${contacts[0]}"
@@ -531,7 +535,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
         python /generate.py upgrade-trust
     audit_writers
     services_gateway
-    dc up -d --wait "${services[@]}"
+    platform_up
     native_application start owner-calendar calendar-native-workload 'calendar-native-dev[23]'
     native_application start owner-documents documents-native-workload 'documents-native-dev[0-9]*'
     if [[ -f "$FP_SECRETS_DIR/mail-complete" ]]; then

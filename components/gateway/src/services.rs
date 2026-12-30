@@ -152,7 +152,7 @@ impl<T> AsRef<[u8]> for Occupied<T> {
 
 /// An answer of the platform instead of the provider's.
 #[derive(Debug, PartialEq)]
-struct Failure { code: Cow<'static, str>, late: bool, after: Option<u32> }
+pub(crate) struct Failure { pub(crate) code: Cow<'static, str>, late: bool, after: Option<u32> }
 
 fn failed(code: &'static str) -> Failure { Failure { code: code.into(), late: false, after: None } }
 
@@ -200,7 +200,7 @@ impl IntoResponse for Failure {
     }
 }
 
-type Outcome<T> = std::result::Result<T, Failure>;
+pub(crate) type Outcome<T> = std::result::Result<T, Failure>;
 
 /// One question to a service of the platform. REFUSED are the statuses of a decision, which has a code.
 async fn ask(peer: &Peer, path: &str, proof: Result<String>, body: Vec<u8>, refused: &[u16]) -> Outcome<Value> {
@@ -245,7 +245,7 @@ impl App {
     }
 
     /// The consumer's use of an interface, and the providers that fit it now.
-    async fn offers(&self, org: &str, consumer: &str, interface: &str, major: u32, provider: Option<&str>) -> Outcome<Value> {
+    pub(crate) async fn offers(&self, org: &str, consumer: &str, interface: &str, major: u32, provider: Option<&str>) -> Outcome<Value> {
         let mut query = json!({"organization":org,"consumer":consumer,"interface":interface,"major":major});
         if let Some(provider) = provider { query["provider"] = json!(provider); }
         let body = query.to_string().into_bytes();
@@ -276,10 +276,10 @@ fn fits(template: &str, path: &str) -> bool {
 
 /// Consumer, provider and interface of a call or a grant.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Pair { consumer: String, provider: String, interface: String, major: u32 }
+pub(crate) struct Pair { pub(crate) consumer: String, pub(crate) provider: String, pub(crate) interface: String, pub(crate) major: u32 }
 
 impl Pair {
-    fn of(grant: &Value) -> Outcome<Self> {
+    pub(crate) fn of(grant: &Value) -> Outcome<Self> {
         Ok(Self { consumer: text(grant, "consumer")?.into(), provider: text(grant, "provider")?.into(),
             interface: text(grant, "interface")?.into(),
             major: grant["major"].as_u64().and_then(|major| major.try_into().ok()).ok_or_else(no_answer)? })
@@ -287,10 +287,10 @@ impl Pair {
 }
 
 /// Both sides of a pair as the Registry sees them now.
-struct Sides { consumer: Value, provider: Value, installations: (i64, i64) }
+pub(crate) struct Sides { pub(crate) consumer: Value, pub(crate) provider: Value, pub(crate) installations: (i64, i64) }
 
 /// Why a grant or a call cannot work now, or both sides. EXPECTED are the installations of a grant.
-async fn sides(app: &App, org: &str, pair: &Pair, expected: Option<(i64, i64)>) -> Outcome<Sides> {
+pub(crate) async fn sides(app: &App, org: &str, pair: &Pair, expected: Option<(i64, i64)>) -> Outcome<Sides> {
     let mut found = app.offers(org, &pair.consumer, &pair.interface, pair.major, Some(&pair.provider)).await?;
     let consumer = found["consumer"].take();
     let mut offers = found["providers"].as_array_mut().map(std::mem::take).ok_or_else(no_answer)?;
@@ -403,6 +403,12 @@ fn serves(sides: &Sides, kind: Kind, method: &Method, operation: &str, binding: 
     let (path, _) = offered(sides, kind)?;
     let side = if kind == Kind::Return { &sides.consumer } else { &sides.provider };
     Ok(allowed(sides, kind, method, operation)? && binding["route"]["prefix"] == path && binding["destination"]["candidate"] == side["candidate"])
+}
+
+/// Whether a member's browser may call this operation of an offer.
+pub(crate) fn browser_operation(offer: &Value, method: &str, operation: &str) -> bool {
+    offer["operations"].as_array().into_iter().flatten().any(|known| known["kind"] == "browser" && known["method"] == method
+        && known["path"].as_str().is_some_and(|template| fits(template, operation)))
 }
 
 fn allowed(sides: &Sides, kind: Kind, method: &Method, operation: &str) -> Outcome<bool> {

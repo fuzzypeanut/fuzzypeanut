@@ -1215,6 +1215,12 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/v1/admin/application-settings/{level}", axum::routing::get(browser::settings::list))
         .route("/api/v1/admin/application-settings/{level}/{plugin}",
             axum::routing::get(browser::settings::manage).put(browser::settings::manage))
+        .route("/api/v1/services/providers", axum::routing::get(browser::connections::providers))
+        .route("/api/v1/services/grants", axum::routing::get(browser::connections::list).post(browser::connections::create))
+        .route("/api/v1/services/grants/{grant}", axum::routing::delete(browser::connections::withdraw))
+        .route("/api/v1/admin/connections", axum::routing::get(browser::connections::admin_list))
+        .route("/api/v1/admin/connections/{grant}", axum::routing::delete(browser::connections::admin_withdraw))
+        .route("/api/v1/admin/connections/{grant}/confirm", axum::routing::post(browser::connections::confirm))
         .route("/api/v1/session/organizations", axum::routing::get(browser::organizations))
         .route("/api/v1/session", axum::routing::get(browser::current))
         .route("/api/v1/session/appearance", axum::routing::get(browser::appearance).put(browser::appearance))

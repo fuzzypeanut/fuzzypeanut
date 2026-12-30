@@ -23,10 +23,10 @@ subprocess.run(["python", "/configure.py", "policy", "home", actor, "members", "
 policy = json.loads(Path("/owner/operator/policy.json").read_text())
 ceiling = json.loads(Path("/owner/authorization/ceiling.json").read_text())
 actions = {"platform.settings.server.manage", "platform.settings.organization.manage", "platform.settings.diagnose",
-           "platform.providers.manage"}
+           "platform.providers.manage", "platform.connections.manage"}
 for scope in (ceiling, policy["organization"], policy["members"][actor]["scopes"]):
     assert actions <= set(scope["allow"])
-rules = [rule for rule in policy["entitlements"] if rule["action"].startswith(("platform.settings.", "platform.providers."))]
+rules = [rule for rule in policy["entitlements"] if rule["action"].startswith(("platform.settings.", "platform.providers.", "platform.connections."))]
 assert len(rules) == len(actions) and {rule["action"] for rule in rules} == actions
 for rule in rules:
     assert rule["actorId"] == actor and "groupId" not in rule and rule["effect"] == "allow"

@@ -267,6 +267,8 @@ actions=["platform.groups.create","platform.groups.remove","platform.groups.memb
          "platform.sources.manage",
          # PRD 0054. Testing and selecting capability providers. No other action implies it.
          "platform.providers.manage",
+         # PRD 0100. Confirming connections between applications. No other action implies it.
+         "platform.connections.manage",
          # PRD 0066 S-5. Only the first installation administrator gets all three at bootstrap.
          "platform.settings.server.manage","platform.settings.organization.manage","platform.settings.diagnose",
          "org.fuzzypeanut.calendar.read"]

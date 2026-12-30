@@ -341,7 +341,7 @@
             "description": "Permission missing, or the destination may not be granted by this member"
           },
           "409": {
-            "description": "REQUEST_CONFLICT, GRANT_LIMIT, or a reason of paused",
+            "description": "REQUEST_CONFLICT, GRANT_LIMIT, DESTINATION_UNAVAILABLE, or a reason of paused",
             "content": {
               "application/json": {
                 "schema": {
@@ -560,7 +560,7 @@
             "description": "No such request in this organization, or it has ended"
           },
           "409": {
-            "description": "REVISION_CONFLICT, GRANT_LIMIT, or a reason of paused",
+            "description": "REVISION_CONFLICT, GRANT_LIMIT, DESTINATION_UNAVAILABLE, or a reason of paused",
             "content": {
               "application/json": {
                 "schema": {

@@ -65,6 +65,11 @@ holders of `platform.providers.manage`. For a connection test the gateway
 resolves the provider's route, connects with its client identity and has
 Identity verify the workload's readiness proof. It calls no provider operation.
 
+Members and administrators with `platform.connections.manage` request, list and withdraw grants for calls between
+applications at `/api/v1/services/grants`. Only the Administration origin confirms them, at `/api/v1/admin/connections`.
+The Gateway reads the destination from the provider with the access of the person who asks. See
+[the contract](../../contracts/services/v1.md#request-confirm-list-and-withdraw).
+
 For an active HTTP/SSE response, the gateway repeats authoritative checks
 on a one-second schedule and stops forwarding while a check is pending.
 A check without an answer within two seconds is repeated until 4.5 seconds after the

@@ -1,3 +1,4 @@
+pub(crate) mod connections;
 pub(crate) mod settings;
 use crate::{connection::Refusal, upload::Upload};
 use super::{App, Authority, CHECK_TIMEOUT, Confirmation, DENIED, INVALID, REQUEST_LIMIT, Result, Transfer, UNAVAILABLE, session,
