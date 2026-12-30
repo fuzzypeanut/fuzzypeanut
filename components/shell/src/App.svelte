@@ -15,6 +15,8 @@
   import { mount as mountComponent, onMount, tick, unmount as unmountComponent, untrack } from 'svelte'
   import ContextualActions from './ContextualActions.svelte'
   import {actionsFor, prepareDispatch, providersFor, type ActionCatalog} from './contextual-actions'
+  import ContentPicker from './ContentPicker.svelte'
+  import {contentInterface, contentMajor, serviceProviders, validReference, type ContentChoice} from './content-picker'
   import ApplicationNavigation from './ApplicationNavigation.svelte'
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
@@ -300,6 +302,10 @@
     const current = actionCatalog
     for (const update of actionMenus) untrack(() => update(current))
   })
+  // The source of content that the member opens (PRD 0101). It is for the next mount only and stands in no address.
+  let pendingSource: {organization: string; plugin: string; actor: string; reference: string} | undefined
+  let picking = false
+
   function catalogActions(result: {actions?: ContextualAction[]; points?: ActionCatalog['points']}): ActionCatalog {
     return Object.freeze({actions: Object.freeze([...result.actions ?? []]), points: Object.freeze({...result.points})})
   }
@@ -344,6 +350,7 @@
     closeMobileNavigation()
   }
   function syncDestination() {
+    pendingSource = undefined
     destination = readDestination(window.location)
     if (methods?.administration) return
     view = 'workspace'
@@ -584,6 +591,10 @@
     pendingAction = undefined
     const action = chosen?.plugin === plugin && chosen.organization === org
       ? Object.freeze({handler: chosen.handler, values: chosen.values}) : undefined
+    const opened = pendingSource
+    pendingSource = undefined
+    const source = opened && opened.plugin === plugin && opened.organization === org && opened.actor === actor && location === '/content-source'
+      ? Object.freeze({reference: opened.reference}) : undefined
     const menus = new Set<() => void>()
     const currentMount = () => !controller.signal.aborted && moduleId === plugin &&
       moduleDigest === digest && organization === org && session?.actorId === actor &&
@@ -655,6 +666,69 @@
       return remove
     }
     controller.signal.addEventListener('abort', () => { for (const remove of [...menus]) remove() }, {once: true})
+    const requestFor = (id: string, signal: AbortSignal) => <T,>(path: string, options: RequestInit = {}) => {
+      if (signal.aborted) return Promise.reject(new DOMException('Application closed', 'AbortError'))
+      if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\') ||
+          path.split('?')[0].split('/').some(part => part === '..' || part === '.')) {
+        return Promise.reject(new TypeError('Invalid application path'))
+      }
+      const headers = new Headers(options.headers)
+      headers.set('X-FP-Organization', org)
+      return request<T>(`/api/v1/plugins/${id}` + path, {...options, headers,
+        signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal})
+    }
+    // Both read the provider again, because its ID can come from a document that another member has written.
+    async function contentProvider(id: unknown, signal: AbortSignal) {
+      if (typeof id !== 'string') return
+      const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+      const [providers, current] = await Promise.all([
+        serviceProviders(org, plugin!, contentInterface, contentMajor, bounded), discovery.applications(org, bounded)])
+      const provider = providers.find(one => one.pluginId === id)
+      const entry = current.applications.find(app => app.pluginId === id)?.entryDigest
+      return provider && entry && /^sha256:[a-f0-9]{64}$/.test(entry) ? {provider, entry} : undefined
+    }
+    const refused = () => Promise.reject(new DOMException('The member has to start this', 'NotAllowedError'))
+    function pickContent(id: string, options?: {signal?: AbortSignal}): Promise<ContentChoice | null> {
+      if (picking || !currentMount() || !navigator.userActivation.isActive) return refused()
+      picking = true
+      const signal = options?.signal instanceof AbortSignal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+      return new Promise(resolve => {
+        const dialog = mountComponent(ContentPicker, {target: document.body, props: {
+          signal,
+          find: async scope => {
+            const found = await contentProvider(id, scope)
+            if (!found) return
+            const {provider, entry} = found
+            return {
+              name: provider.name,
+              load: () => {
+                loaded.set(provider.pluginId, entry)
+                return importApplication(`/api/v1/ui/${encodeURIComponent(org)}/${provider.pluginId}/${entry.slice(7)}`, scope) as Promise<ApplicationModule>
+              },
+              context: {route: `/api/v1/plugins/${provider.pluginId}`, organization: org,
+                user: Object.freeze({actorId: actor!}), request: requestFor(provider.pluginId, scope)},
+            }
+          },
+          closing: ended => { closing = Promise.allSettled([closing, ended]) },
+          done: choice => {
+            picking = false
+            // The focus is back in the host before it goes on.
+            void tick().then(() => unmountComponent(dialog)).catch(() => {}).then(() => resolve(choice))
+          },
+        }})
+      })
+    }
+    async function openContent(id: string, reference: string): Promise<boolean> {
+      if (!currentMount() || !navigator.userActivation.isActive) return refused()
+      if (!validReference(reference)) return false
+      try {
+        const found = await contentProvider(id, controller.signal)
+        if (!found || !currentMount()) return false
+        navigate({organization: org, plugin: found.provider.pluginId, path: '/content-source'})
+        pendingSource = {organization: org, plugin: found.provider.pluginId, actor: actor!, reference}
+        return true
+      } catch { return false }
+    }
     async function loadModule() {
       try {
         loaded.set(plugin!, digest!)
@@ -687,19 +761,11 @@
             return true
           },
           actions: Object.freeze({mount: mountActions, subscribeProviders}),
+          content: Object.freeze({pick: pickContent, open: openContent}),
+          ...(source ? {contentSource: source} : {}),
           ...(action ? {action} : {}),
           organization: org, signal: controller.signal, user: Object.freeze({actorId: actor!}),
-          request: <T,>(path: string, options: RequestInit = {}) => {
-            if (controller.signal.aborted) return Promise.reject(new DOMException('Application closed', 'AbortError'))
-            if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\') ||
-                path.split('?')[0].split('/').some(part => part === '..' || part === '.')) {
-              return Promise.reject(new TypeError('Invalid application path'))
-            }
-            const headers = new Headers(options.headers)
-            headers.set('X-FP-Organization', org)
-            return request<T>(route + path, {...options, headers,
-              signal: options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal})
-          }
+          request: requestFor(plugin!, controller.signal),
         })
         if (typeof handle?.unmount !== 'function') throw new TypeError('Missing unmount callback')
         if (controller.signal.aborted) await handle.unmount()
@@ -811,6 +877,7 @@
       // The session has ended. Closing the application, which may store a last draft, only delays the reload.
       reloading = loaded.size > 0
       session = undefined
+      pendingSource = undefined
       organizations = []
       organizationLabels = {}
       singleOrganization = false
