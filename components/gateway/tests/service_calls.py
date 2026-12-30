@@ -5,6 +5,7 @@ second capability has operations of every kind, so that the edges can be tried t
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from datetime import datetime
 from hashlib import sha256
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,7 +39,7 @@ def tools_contract():
         return {**value, "x-fp-service-call": kind} if kind else value
     return {"openapi": "3.1.0", "info": {"title": "Tools", "version": "1.0.0"}, "paths": {
         "/echo": {"post": operation("call")}, "/chain": {"post": operation("call")}, "/hold": {"post": operation("call")},
-        "/slow": {"get": operation("call")}, "/status/{code}": {"get": operation("call")},
+        "/lost": {"post": operation("call")}, "/slow": {"get": operation("call")}, "/status/{code}": {"get": operation("call")},
         "/member/{action}": {"post": operation("member")}, "/private": {"get": operation()}}}
 
 
@@ -567,18 +568,12 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             if name == "Identity":
                 # Its loss leaves calls by a grant alone; a member's call needs it.
                 end(process)
-                call = lambda: courier.services.call_for_member(of_member, plugins["desk"], TOOLS, 1, "POST", "/member/echo", body=b"x")
+                fails(Retry, "PLATFORM_UNAVAILABLE", courier.services.call_for_member, of_member, plugins["desk"], TOOLS, 1, "POST",
+                      "/member/lost", body=b"x")
+                assert courier.services.call(tools, "POST", "/echo").json()["member"] is None
             else:
                 running(lambda: end(process), f"the loss of {name}")
-                call = lambda: courier.services.call(tools, "POST", "/echo")
-            before = len(desk.seen)
-            try:
-                call()
-            except (Retry, Unavailable) as error:
-                print(f"live: without {name} the caller gets {error.kind} {error.code}")
-            else:
-                raise AssertionError(f"a call without {name}")
-            assert len(desk.seen) == before, "the provider got a request"
+                fails(Retry, "PLATFORM_UNAVAILABLE", courier.services.call, tools, "POST", "/lost")
             process, limit = start(), time.monotonic() + 15
             while True:
                 try:
@@ -589,7 +584,8 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
                     assert process.poll() is None and time.monotonic() < limit, f"no call after the return of {name}"
                     time.sleep(.2)
             assert courier.services.grant_states([tools]).allows(tools)
-            print(f"PASS live: without {name} no call reaches a provider, and after its return calls work with the same grant")
+            print(f"PASS live: without {name} {'a call for a member' if name == 'Identity' else 'a call by grant'} gets PLATFORM_UNAVAILABLE, "
+                  "and after its return calls work with the same grant")
             return process
 
         state.execute("DELETE FROM service_call_rate")
@@ -599,6 +595,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         authorization_service = restarted("Authorization", authorization_service, start_authorization)
         gateway = restarted("the Gateway", gateway, start_gateway)
         identity_service = restarted("Identity", identity_service, start_identity)
+        away = grant(TOOLS, destination="away", directions=("call",))
 
         # A disabled application, and a withdrawn key
         running(lambda: disable("desk"), "disabling the provider")
@@ -609,7 +606,14 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         fails(Retry, "PROOF_INVALID", courier.services.providers, "fp.mail.receiver", 1)
         print("PASS live: a disabled provider is named as the reason, and a withdrawn key can ask nothing")
 
+        # Nothing else calls these operations, so a request that arrived late would be seen here too.
+        assert not [operation for _, operation, _ in desk.seen if operation in ("/lost", "/member/lost")]
+        print("PASS live: no call that was made while a service was away has reached the provider")
+
         # The records arrive once Audit is back, in the ledger of their organization
+        waiting = {row[0] for row in state.execute("SELECT event_id::text FROM service_event WHERE delivered_at IS NULL")}
+        of_away = {row[0] for row in state.execute("SELECT event_id::text FROM service_event WHERE grant_id=%s", (away,))}
+        assert len(of_away) == 2 and of_away <= waiting, (of_away, waiting)
         audit_service = start_audit()
         limit = time.monotonic() + 30
         while state.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NULL").fetchone()[0]:
@@ -619,12 +623,15 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         status, page_of = ask(8448, f"/api/v1/audit/records?organizationId={organization}&limit=100", proof, method="GET")
         assert status == 200, page_of
         records = {item["id"]: item for item in page_of["items"]}
-        stored = state.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code FROM service_event").fetchall()
+        stored = state.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code,occurred_at FROM service_event").fetchall()
         assert set(records) == {row[0] for row in stored}, (len(records), len(stored))
-        for event, action, found_grant, consumer, provider, actor, code in stored:
-            record = records[event]
-            assert (record["action"], record["target"], record.get("code")) == (action, found_grant or consumer, code), record
-            if action != "fp.services.call":
-                assert (record["consumer"], record["provider"], record["actorId"]) == (consumer, provider, actor or "fp.authorization"), record
+        for event, action, found_grant, consumer, provider, actor, code, occurred in stored:
+            record, refused = records[event], action == "fp.services.call"
+            assert (record["action"], record["target"], record.get("code"), record["outcome"]) == (
+                action, found_grant or consumer, code, "denied" if refused else "success"), record
+            assert record["actorId"] == (actor or (consumer if refused else "fp.authorization")), record
+            assert datetime.fromisoformat(record["occurredAt"]) == occurred, (record, occurred)
+            if not refused:
+                assert (record["consumer"], record["provider"]) == (consumer, provider), record
         assert {"fp.services.grant.confirm", "fp.services.grant.withdraw", "fp.services.call"} <= {item["action"] for item in records.values()}
-        print(f"PASS live: Audit has all {len(records)} records about grants and refused calls, also those from the time when it was away")
+        print(f"PASS live: Audit has all {len(records)} records about grants and refused calls, {len(waiting)} of them from the time when it was away")

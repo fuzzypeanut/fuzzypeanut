@@ -43,15 +43,18 @@ services_probe() {
 }
 
 expect_probe() { # EXPECTED WHERE HOST PORT
-    local expected=$1 found
+    local expected=$1 found needed=5 times=0
     shift
+    # One connection shows that there is a way. One failure can have another reason, so five in a row are needed.
+    if [[ "$expected" == connected ]]; then needed=1; fi
     # A new network rule may need a moment to be in force.
-    for _ in $(seq 1 15); do
+    for _ in $(seq 1 20); do
         found=$(services_probe "$@")
-        if [[ "$found" == "$expected" ]]; then return 0; fi
+        if [[ "$found" == "$expected" ]]; then times=$((times + 1)); else times=0; fi
+        if ((times == needed)); then return 0; fi
         sleep 1
     done
-    echo "FAIL $*: $found instead of $expected" >&2
+    echo "FAIL $*: $found instead of $expected, $times times in a row at the end" >&2
     return 1
 }
 
@@ -61,8 +64,7 @@ prepare_kube_services() {
         sed -e '/include "fp.labels"/d' -e 's/{{ \$workloads }}/fp-workloads/' >"$root/services.yaml"
     test "$(grep -c '^kind:' "$root/services.yaml")" = 2
     if grep -q '{{' "$root/services.yaml"; then cat "$root/services.yaml" >&2; return 1; fi
-    kube -n fuzzypeanut-system apply -f - <"$root/services.yaml"
-    local entry name space
+    local entry name space port address
     for entry in app:fuzzypeanut-system outsider:default; do
         IFS=: read -r name space <<<"$entry"
         jq -n --arg name "$name" --arg image "$image" --arg code "$services_listener" '{apiVersion:"v1",kind:"Pod",
@@ -74,7 +76,14 @@ prepare_kube_services() {
             kube -n "$space" create -f -
         kube -n "$space" wait --for=condition=Ready "pod/$name" --timeout=60s
     done
-    test "$(kube -n fuzzypeanut-system exec app -- python -c "$services_probe" localhost 8445)" = connected
+    for port in 8445 8446; do
+        test "$(kube -n fuzzypeanut-system exec app -- python -c "$services_probe" localhost "$port")" = connected
+    done
+    # The outsider has a way until the chart's rule is there, so it is this rule that ends it.
+    address=$(kube -n fuzzypeanut-system get pod app -o jsonpath='{.status.podIP}')
+    expect_probe connected outsider "$address" 8445
+    kube -n fuzzypeanut-system apply -f - <"$root/services.yaml"
+    expect_probe 'no way' outsider "$address" 8445
 }
 
 verify_services() {
@@ -87,6 +96,8 @@ verify_services() {
             python -c "$services_listener" >/dev/null
         address=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$project-services")
         test "$(docker exec "$project-services" python -c "$services_probe" gateway-services 8445)" = connected
+        # The outsider reaches its own network, so a failure below is about the listener.
+        expect_probe connected outsider "fp-$workload_hash" 8080
     fi
     if [[ "${FP_TEST_LIVE_SERVICES:-0}" == 1 ]]; then
         expect_probe connected workload "$host" 8445
