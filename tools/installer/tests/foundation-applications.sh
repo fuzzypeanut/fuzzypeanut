@@ -11,6 +11,8 @@
 #   FP_PROJECT, FP_APP_PORT, FP_ADMIN_PORT, FP_COMPOSE_OVERRIDE  as suite.sh reads them, to run beside other suites
 #   FP_TEST_K3S_NODE, FP_TEST_K3S_PORT  the node's container name and API port   default fp-ci-k3s, 6443
 #   FP_SUSTAIN_SECONDS     length of the sustained edit                         default 300
+#   FP_SUSTAIN_EDITORS     fewer editors in each application, 2 to 5: a reduced load for a host that cannot carry the servers
+#                          and 18 browsers. It is named in the output and does not pass gate G-5
 #   FP_TEST_PHASES         phases to run                                        default "caldav office presenter"
 #   FP_PRESENTER_CASES     cases of the presenter phase, such as "P6 P7"         default all
 #   FP_TEST_SUITE          suite.sh of a finished installation of a published release (candidate.sh); default this checkout's
@@ -39,12 +41,33 @@ source tools/installer/tests/withhold.sh
 browser() {
     local script=$1
     shift
-    browser_run --shm-size 2g -e "FP_APP_ORIGIN=https://fp-app.localhost:$FP_APP_PORT" \
+    browser_run --shm-size 2g --label "fp.test=$work" -e "FP_APP_ORIGIN=https://fp-app.localhost:$FP_APP_PORT" \
         -e "FP_ADMIN_ORIGIN=https://fp-admin.localhost:$FP_ADMIN_PORT" -e FP_ORGANIZATION=household \
-        -e FP_SUSTAIN_SECONDS -e FP_SUSTAIN_APPS -e FP_PRESENTER_CASES -v "$work:/state" -v "$evidence:/evidence" \
+        -e FP_SUSTAIN_SECONDS -e FP_SUSTAIN_APPS -e FP_SUSTAIN_EDITORS -e FP_PRESENTER_CASES -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/$script:/fixture-test/test.mjs:ro" -- /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 editors=(documents spreadsheets presentations)
+load='full load'
+[[ -z "${FP_SUSTAIN_EDITORS:-}" && -z "${FP_SUSTAIN_APPS:-}" && -z "${FP_PRESENTER_CASES:-}" && "${FP_SUSTAIN_SECONDS:-300}" == 300 ]] || load="REDUCED LOAD, not gate G-5"
+[[ " ${FP_TEST_PHASES:-office} " == *' office '* ]] || load='no Office load'
+processors=$(nproc)
+# Nanoseconds of processor time that the containers of these ids have used, together.
+used() {
+    local id total=0 usec
+    for id in "$@"; do
+        usec=$(awk '$1 == "usage_usec" {print $2}' "/sys/fs/cgroup/system.slice/docker-$id.scope/cpu.stat" 2>/dev/null) || continue
+        total=$(( total + ${usec:-0} * 1000 ))
+    done
+    printf '%s' "$total"
+}
+# One line for each side of the test: the servers, the browsers, and the whole host with everything else that runs on it.
+sides() {
+    local servers browsers
+    mapfile -t servers < <(server_containers)
+    mapfile -t browsers < <(docker ps -q --no-trunc --filter "label=fp.test=$work")
+    printf 'side servers\t%s\nside browsers\t%s\n' "$(used "${servers[@]}")" "$(used "${browsers[@]}")"
+    awk -v tick="$(getconf CLK_TCK)" '$1 == "cpu" {printf "side host\t%.0f\n", ($2 + $3 + $4 + $7 + $8) * 1e9 / tick}' /proc/stat
+}
 forwarder='' sampler=''
 stop_forward() { [[ -z "$forwarder" ]] || { kill "$forwarder" 2>/dev/null || true; wait "$forwarder" 2>/dev/null || true; }; forwarder=; }
 cleanup() {
@@ -82,9 +105,17 @@ if [[ "$FP_TARGET" == helm ]]; then
         # shellcheck disable=SC2016 # expands in the container
         kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c 'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -At -d "$1" -c "$0"' "$1" "${2:-postgres}"
     }
+    server_containers() { docker inspect --format '{{.Id}}' "$node"; }
     workload_usage() { docker exec "$node" crictl stats -o json | jq -r '.stats[] | [.attributes.labels["io.kubernetes.pod.name"], .cpu.usageCoreNanoSeconds.value, .memory.workingSetBytes.value] | @tsv'; }
 else
     forward() { :; }
+    server_containers() {
+        local app
+        {
+            docker ps -q --no-trunc --filter "label=com.docker.compose.project=$FP_PROJECT"
+            for app in "$FP_HOME"/state/workload-*; do docker inspect --format '{{.Id}}' "$(sed -n 2p "$app")" 2>/dev/null; done
+        } | sort -u
+    }
     restart_editors() {
         local app
         # Together, so that all three are away at once; each waits for its own stop.
@@ -161,7 +192,7 @@ for phase in ${FP_TEST_PHASES:-caldav office presenter}; do
     rm -f "$work"/office-*
     measure "database bytes before the sustained edit: $(sizes)"
     database_since=$(server_since)
-    ( while sleep 5; do printf 'time\t%s\t%s\n' "$(date +%s)" "$(cut -d' ' -f1 /proc/loadavg)"; workload_usage; done ) >"$evidence/usage.tsv" 2>/dev/null &
+    ( while sleep 5; do printf 'time\t%s\t%s\n' "$(date +%s)" "$(cut -d' ' -f1 /proc/loadavg)"; sides; workload_usage; done ) >"$evidence/usage.tsv" 2>/dev/null &
     sampler=$!
     browser foundation-applications.mjs office &
     running=$!
@@ -176,7 +207,20 @@ for phase in ${FP_TEST_PHASES:-caldav office presenter}; do
         echo "PostgreSQL recovered from a crash during the sustained edit" | tee -a "$results" >&2
         status=1
     fi
-    awk -F'\t' '$1 == "time" {if ($3 > load) load = $3; next}
+    # A container that restarted counts from zero again, so only growth counts.
+    started=$(( $(cat "$work/office-started" 2>/dev/null || echo 0) / 1000 ))
+    awk -F'\t' -v from="$started" -v to="$(( started + ${FP_SUSTAIN_SECONDS:-300} ))" -v processors="$processors" '
+        $1 == "time" {at = $2; next}
+        sub(/^side /, "", $1) && at >= from && at <= to {
+            if (!($1 in begin)) begin[$1] = at
+            else if ($2 > last[$1]) sum[$1] += $2 - last[$1]
+            last[$1] = $2; end[$1] = at }
+        END {printf "MEASURE processors while editing, of %d:", processors
+             split("servers browsers host", name, " ")
+             for (i = 1; i <= 3; i++) if (end[name[i]] > begin[name[i]]) printf " %s %.2f", name[i], sum[name[i]] / 1e9 / (end[name[i]] - begin[name[i]]); else printf " %s unknown", name[i]
+             print ""}' "$evidence/usage.tsv" | tee -a "$results"
+    awk -F'\t' '$1 ~ /^side / {next}
+        $1 == "time" {if ($3 > load) load = $3; next}
         {name = $1; sub(/-[a-z0-9]+-[a-z0-9]+$/, "", name)
          if (($1 in last) && $2 >= last[$1]) cpu[name] += $2 - last[$1]; last[$1] = $2; if ($3 > peak[name]) peak[name] = $3}
         END {for (name in cpu) printf "MEASURE %s: %.1f CPU-seconds, peak memory %.1f MiB\n", name, cpu[name] / 1e9, peak[name] / 1048576
@@ -185,4 +229,4 @@ for phase in ${FP_TEST_PHASES:-caldav office presenter}; do
     restart_editors
     browser foundation-applications.mjs reopen
 done
-echo "PASS foundation application gates on $FP_TARGET" | tee -a "$results"
+echo "PASS foundation application gates on $FP_TARGET, $load, ${FP_TEST_PHASES:-caldav office presenter}" | tee -a "$results"

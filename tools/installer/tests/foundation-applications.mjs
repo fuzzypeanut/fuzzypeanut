@@ -440,7 +440,7 @@ const adapters = {
     url: id => appUrl('spreadsheets', '/workbook/' + id),
     async ready(page, index) {
       await page.getByTestId('grid-canvas').waitFor({timeout: 60000})
-      if (index >= 5) await this.watch(page)
+      if (index >= this.editors) await this.watch(page)
     },
     async watch(page) {
       const name = page.getByRole('textbox', {name: 'Name box'})
@@ -468,7 +468,7 @@ const adapters = {
     },
     // Only a watcher's page can read the sum; counters are digits, so the harness restores the hundreds.
     async read(page, index, previous) {
-      if (index < 5) return null
+      if (index < this.editors) return null
       const text = await page.getByRole('button', {name: /^Sum: /}).textContent({timeout: 1000}).catch(() => '')
       const sum = Number(/Sum: ([\d,]+)/.exec(text)?.[1].replaceAll(',', '') ?? NaN)
       if (!Number.isSafeInteger(sum)) {
@@ -511,7 +511,7 @@ const adapters = {
       const {content} = await api('GET', 'spreadsheets', '/workbooks?id=' + id)
       const cells = new Map(content.sheets[0].cells.map(([row, column, cell]) => [`${row}:${column}`, cell]))
       const missing = []
-      counts.slice(0, 5).forEach((count, index) => {
+      counts.slice(0, this.editors).forEach((count, index) => {
         if (cells.get(`1:${index}`)?.v !== (count % 100) * 100 ** index) missing.push(`counter of editor ${index}: ${JSON.stringify(cells.get('1:' + index))}, expected edit ${count}`)
         for (let k = Math.max(1, count - 19); k <= count; k++) {
           if (cells.get(`${2 + k % 20}:${index}`)?.f !== `J${k + 1}*${k}`) missing.push(`formula ${k} of editor ${index}`)
@@ -653,20 +653,40 @@ function watchCovers() {
   }).observe(document, {subtree: true, attributes: true, attributeFilter: ['data-fp-covered']})
 }
 
+// FP_SUSTAIN_EDITORS: fewer editors in each application, for a host that is too small for all of them. Everything else stays.
+const fullLoad = Object.values(adapters).map(adapter => {
+  const wanted = process.env.FP_SUSTAIN_EDITORS || adapter.editors
+  assert.ok(/^[2-6]$/.test(wanted), 'FP_SUSTAIN_EDITORS must be 2 to 6')
+  const full = Number(wanted) >= adapter.editors
+  adapter.editors = Math.min(adapter.editors, Number(wanted))
+  return full
+}).every(Boolean)
+
 async function sustain(name, adapter, seconds, restart) {
   const browser = await chromium.launch({args: ['--no-sandbox', '--disable-dev-shm-usage']})
   const events = []
   const log = text => { events.push(`${new Date().toISOString()} ${text}`) }
   // The first successful write that carried each edit, and every change of each member's save status.
   const acknowledged = {}
+  const everyone = adapter.editors + (name === 'Spreadsheets' ? 1 : 0) // the member who only watches
   const saveStates = Array.from({length: 6}, () => [])
   const drafts = Array.from({length: 6}, () => [])
   // When each member's page was covered: [from, to], without the end while it still is.
   const covers = Array.from({length: 6}, () => [])
   // How often the pages ask whether they may still show the application.
   const questions = {'/api/v1/registry/contributions': 0, '/api/v1/session/organizations': 0}
+  // Each of these questions with its time until the whole answer, or until the Shell gave it up. Seen from outside the page.
+  const answers = []
+  const asking = new WeakMap()
+  const unanswered = []
+  const answerTimes = from => {
+    const asked = answers.filter(answer => answer.at >= from)
+    return {...Object.fromEntries(Object.keys(questions).map(path => [path, summary(asked.filter(answer => answer.path === path && answer.ms !== null && answer.outcome !== 'none').map(answer => answer.ms))])),
+      notAnswered: asked.filter(answer => answer.outcome === 'none').length, refused: asked.filter(answer => answer.outcome >= 400).length,
+      reloadsAfterNoAnswer: unanswered.filter(({last}) => last.some(({outcome}) => outcome === 'none' || outcome === 'open')).length}
+  }
   try {
-    const people = (await accounts()).slice(0, 6)
+    const people = (await accounts()).slice(0, everyone)
     const contexts = await Promise.all(people.map(person => newContext(browser, person)))
     await Promise.all(contexts.map(context => context.addInitScript(watchDrafts)))
     await Promise.all(contexts.map(context => context.addInitScript(watchCovers)))
@@ -681,8 +701,22 @@ async function sustain(name, adapter, seconds, restart) {
       page.on('pageerror', error => log(`member ${index} page error: ${error.message}`))
       page.on('request', request => {
         const path = new URL(request.url()).pathname
-        if (path in questions) questions[path]++
+        if (!(path in questions)) return
+        questions[path]++
+        const answer = {index, path, at: Date.now(), ms: null, outcome: 'open'}
+        answers.push(answer)
+        asking.set(request, answer)
       })
+      const ended = outcome => async request => {
+        const answer = asking.get(request)
+        if (!answer) return
+        const {responseEnd} = request.timing()
+        answer.ms = Math.round(outcome === 'none' || responseEnd < 0 ? Date.now() - answer.at : responseEnd)
+        // No status when the browser closes meanwhile.
+        answer.outcome = outcome === 'none' ? outcome : await request.response().then(response => response?.status() ?? 'none', () => 'none')
+      }
+      page.on('requestfinished', ended())
+      page.on('requestfailed', ended('none'))
       page.on('response', response => {
         if (response.status() >= 400 && response.url().includes('org.fuzzypeanut.' + adapter.plugin)) {
           log(`member ${index} HTTP ${response.status()} ${response.request().method()} ${new URL(response.url()).pathname.split('.').at(-1)}`)
@@ -720,6 +754,8 @@ async function sustain(name, adapter, seconds, restart) {
         if (frame !== page.mainFrame()) return
         reloads.push(index)
         replacements[index].push(Date.now())
+        // What the Shell was asking when it gave the page up: the newest question on each path, and how it ended.
+        unanswered.push({index, at: Date.now(), last: Object.values(Object.fromEntries(answers.filter(answer => answer.index === index).map(answer => [answer.path, answer])))})
         if (covers[index].at(-1)?.length === 1) covers[index].at(-1).push(Date.now())
         interrupted[index] = true
         log(`member ${index} page reloaded`)
@@ -865,7 +901,7 @@ async function sustain(name, adapter, seconds, restart) {
     let disconnected = 0
     // When each member's route was away, up to the first edits that they saw again.
     const away = pages.map(() => null)
-    const watchersOf = edit => pages.map((_, index) => index).filter(index => index !== edit.index && (name !== 'Spreadsheets' || index >= 5))
+    const watchersOf = edit => pages.map((_, index) => index).filter(index => index !== edit.index && (name !== 'Spreadsheets' || index >= adapter.editors))
     const visible = edit => watchersOf(edit).every(index => edit.seen[index] !== undefined)
     const type = async (index, kind) => {
       const k = counts[index] + 1
@@ -886,7 +922,8 @@ async function sustain(name, adapter, seconds, restart) {
     }
     await Promise.all(pages.slice(0, adapter.editors).map(async (page, index) => {
       // Each editor loses the application's route once, at its own time in the first or last third of the run.
-      const lost = started + seconds * 1000 * (index < 3 ? .1 + .07 * index : .7 + .07 * (index - 3))
+      const first = Math.ceil(adapter.editors / 2)
+      const lost = started + seconds * 1000 * (index < first ? .1 + .07 * index : .7 + .07 * (index - first))
       let reconnected = false
       const route = `**/api/v1/plugins/org.fuzzypeanut.${adapter.plugin}/**`
       await sleep(300 * index)
@@ -948,12 +985,12 @@ async function sustain(name, adapter, seconds, restart) {
         : overlaps(away[watcher], ...span) || overlaps(away[edit.index], ...span) ? 'away' : 'steady'].push(taken)
     }
     const heap = await (await contexts[0].newCDPSession(pages[0])).send('Runtime.getHeapUsage')
-    const result = {duration, members: 6, editors: adapter.editors, edits: edits.length, contentBytes: bytes, openMs,
+    const result = {duration, members: everyone, editors: adapter.editors, edits: edits.length, contentBytes: bytes, openMs,
       steadyMs: summary(times.steady), restartMs: summary(times.restart), awayMs: summary(times.away), recoveriesMs: recoveries.sort((a, b) => a - b), settledMs,
       undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, questions, covers: covers.flat().length,
-      coveredMs: summary(covers.flat().map(([from, to = Date.now()]) => to - from)), untaken: untaken.length, late: late.length, recovered: recovered.length, divided: divided.length, lost: lost.length, vanished: vanished.length, restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
+      coveredMs: summary(covers.flat().map(([from, to = Date.now()]) => to - from)), untaken: untaken.length, late: late.length, recovered: recovered.length, divided: divided.length, lost: lost.length, vanished: vanished.length, answersMs: answerTimes(started), restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
     measure(`${name} ${JSON.stringify(result)}`)
-    await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, recovered, divided, lost, vanished, untaken, late, covers, replacements, events, saveStates, drafts, acknowledged,
+    await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, recovered, divided, lost, vanished, untaken, late, covers, replacements, events, saveStates, drafts, acknowledged, answers, unanswered,
       edits: edits.map(({seen, ...edit}) => ({...edit, at: undefined, seen}))}, null, 1))
     for (const [index, page] of pages.entries()) if (index === 0 || undelivered.length) await page.screenshot({path: `/evidence/office-${name.toLowerCase()}-${index}.png`}).catch(() => {})
     const problems = [...missing.slice(0, 5).map(item => 'not stored: ' + item), ...undelivered.slice(0, 5).map(item => 'not shown: ' + item)]
@@ -965,7 +1002,7 @@ async function sustain(name, adapter, seconds, restart) {
     if (disconnected !== adapter.editors) problems.push(`only ${disconnected} of ${adapter.editors} editors came to their edit while disconnected; the run was too short or disturbed`)
     if (recoveries.length !== disconnected) problems.push(`${disconnected - recoveries.length} disconnected edits were not delivered within 45 s${late.length ? `; these came later: ${late.join(', ')}` : ''}`)
     if (problems.length) throw new Error(`${name}: ${problems.join('; ')}`)
-    pass(`${name}: ${adapter.editors} concurrent editors made ${edits.length} edits in ${duration} s; after ${adapter.editors} reconnects and a workload restart every edit reached every watching peer and storage`)
+    pass(`${name}${fullLoad ? '' : ' (REDUCED LOAD)'}: ${adapter.editors} concurrent editors made ${edits.length} edits in ${duration} s; after ${adapter.editors} reconnects and a workload restart every edit reached every watching peer and storage`)
     return {id, counts, draftKey: (await api('GET', adapter.plugin, adapter.draftKey(id))).key}
   } finally { await browser.close() }
 }
@@ -1007,9 +1044,9 @@ async function reopen() {
       assert.deepEqual([missing, repeated ?? 0], [[], 0], name)
       const page = await context.newPage()
       await page.goto(adapters[name].url(id))
-      await adapters[name].ready(page, name === 'Spreadsheets' ? 5 : 0)
+      await adapters[name].ready(page, name === 'Spreadsheets' ? adapters[name].editors : 0)
       await eventually(async () => {
-        const newest = await adapters[name].read(page, 5, counts)
+        const newest = await adapters[name].read(page, adapters[name].editors, counts)
         return newest && counts.every((count, index) => newest[index] === count)
       }, `${name} final content`, 60000)
     }

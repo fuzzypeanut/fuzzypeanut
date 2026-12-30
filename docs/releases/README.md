@@ -22,7 +22,22 @@
 
 Get the digest from the published release: `curl -fsS https://fuzzypeanut.github.io/fuzzypeanut/dev/suite.json | sha256sum`. Check that its `version` is the candidate's, because the address always serves the newest development release.
 
-The workflow [Candidate qualification](../../.github/workflows/candidate.yml), started by hand with that version and digest, installs the published release with its own `install.sh` on Compose and Restricted K3s, and runs the accessibility and CalDAV tests on it, on request also the Office tests. Its summary names the digest. It covers the automated part of G-3, the CalDAV part of G-6 and, with the Office tests, the automated part of G-5. Whether another kind of run is enough for a gate is not decided.
+The workflow [Candidate qualification](../../.github/workflows/candidate.yml), started by hand with that version and digest, installs the published release with its own `install.sh` on Compose and Restricted K3s, and runs the accessibility and CalDAV tests on it, on request also the Office tests at reduced load. Its summary names the digest. It covers the automated part of G-3 and the CalDAV part of G-6. Whether another kind of run is enough for a gate is not decided.
+
+### The Office test at full load (G-5)
+
+**This test does not run on GitHub.** GitHub's runner is too small for the servers and the 18 browsers of the full load: six members at once in each of Documents, Spreadsheets and Presentations. The workflow above runs the same test with two editors in each application, named as reduced load. That is extra evidence and does not pass G-5.
+
+G-5 needs the full load on the candidate itself, on Compose and on Restricted K3s. Run it on a machine with nothing else to do, from a checkout of the candidate's revision, once for each `FP_TARGET` with new directories:
+
+```sh
+docker build -t fp-candidate-browser:local -f components/shell/tests/Dockerfile components/shell
+FP_TARGET=compose FP_HOME=<new directory> FP_EVIDENCE=<new directory> FP_TEST_BROWSER_IMAGE=fp-candidate-browser:local \
+  FP_RELEASE_URL=https://fuzzypeanut.github.io/fuzzypeanut/dev/ FP_TEST_CANDIDATE=sha256:<digest> \
+  FP_TEST_PHASES='caldav office presenter' bash tools/installer/tests/release-smoke.sh
+```
+
+It installs the published release, checks every running image against it, and writes `office-compose.txt` or `office-helm.txt` with the candidate, the machine and the measurements. Commit both beside the record, as `X.Y.Z-office-compose.txt` and `X.Y.Z-office-helm.txt`. The check refuses a record without them, for another candidate or with a reduced load. The release notes must also say that this test did not run on GitHub.
 
 ## Release notes for the next release
 

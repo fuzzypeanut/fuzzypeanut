@@ -19,10 +19,21 @@ def complete():
             | {"G-9": {**passed, "outcome": "approved", "by": "the owner", "date": "2026-01-01"}}}
 
 
+def office(target):
+    return "\n".join([f"CANDIDATE 0.1.0-dev.7 {DIGEST} on {target}: accessibility caldav office presenter",
+                      "REVISION " + "c" * 40,
+                      "MACHINE not a GitHub runner, x86_64 with 16 logical processors, 2026-01-01",
+                      f"PASS foundation application gates on {target}, full load, caldav office presenter", ""])
+
+
 class Record(unittest.TestCase):
+    outputs = {target: office(target) for target in ("compose", "helm")}
+
     def check(self, record, name="1.0.0.json"):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / name
+            for target, text in self.outputs.items():
+                (Path(work) / f"1.0.0-office-{target}.txt").write_text(text)
             path.write_text(record if isinstance(record, str) else json.dumps(record))
             return gates.check(path)
 
@@ -50,6 +61,28 @@ class Record(unittest.TestCase):
         self.refused("unknown: G-10", lambda record: record["gates"].update({"G-10": record["gates"]["G-1"]}))
         # A passed engineering gate is no approval, and the reverse.
         self.refused("G-9 is passed, not approved", lambda record: record["gates"]["G-9"].update(outcome="passed"))
+
+    def test_the_full_office_load_is_shown_for_both_targets(self):
+        outputs = type(self).outputs
+        for target in ("compose", "helm"):
+            self.outputs = {name: text for name, text in outputs.items() if name != target}
+            self.refused(f"G-5 needs the output of the full load on {target}", lambda record: None)
+            gate = f"gates on {target}, full load, caldav office presenter"
+            for message, old, new in (
+                    ("is not for this candidate", DIGEST, OTHER),
+                    ("is not for this candidate", "dev.7", "dev.8"),
+                    ("is not for this candidate", f"on {target}: ", "on another: "),
+                    ("is not for this candidate", "CANDIDATE", "RELEASE"),
+                    ("does not show", gate, f"gates on {target}, REDUCED LOAD, not gate G-5, caldav office presenter"),
+                    ("does not show", gate, f"gates on {target}, full load, caldav presenter"),
+                    ("does not show", gate, f"gates on {target}, full load, caldav office"),
+                    ("does not show", "PASS foundation", "FAIL foundation"),
+                    ("does not show", "MACHINE", "PASS Documents (REDUCED LOAD): 2 editors\nMACHINE"),
+                    ("which revision", "REVISION", "VERSION"),
+                    ("which machine", "MACHINE", "HOST")):
+                self.assertIn(old, outputs[target])
+                self.outputs = {**outputs, target: outputs[target].replace(old, new)}
+                self.refused(message, lambda record: None)
 
     def test_the_approval_names_who_and_when(self):
         self.refused("G-9 needs exactly", lambda record: record["gates"]["G-9"].pop("by") and None)
