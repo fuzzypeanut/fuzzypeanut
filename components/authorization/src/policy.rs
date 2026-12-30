@@ -425,10 +425,30 @@ impl Policy {
             permission(&item.from) && item.from.starts_with(&prefix) && item.from != item.action)
     }
 
+    pub fn holds_group(&self, actor: Uuid, group: &str) -> bool {
+        self.members.get(&actor).is_some_and(|member| member.group_ids.contains(group))
+    }
+
+    /// The members in a fixed order.
+    pub fn member_ids(&self) -> Vec<Uuid> {
+        let mut members: Vec<_> = self.members.keys().copied().collect();
+        members.sort_unstable();
+        members
+    }
+
     /// The exact application permissions the group itself gives: permission, plugin and route or other resource.
     pub fn group_access(&self, id: &str) -> Vec<(&str, &str, &str)> {
+        self.access(|rule| rule.group_id.as_deref() == Some(id))
+    }
+
+    /// The exact application permissions the member has without a group.
+    pub fn member_access(&self, id: Uuid) -> Vec<(&str, &str, &str)> {
+        self.access(|rule| rule.actor_id == Some(id) && !rule.action.starts_with("platform."))
+    }
+
+    fn access(&self, holder: impl Fn(&Entitlement) -> bool) -> Vec<(&str, &str, &str)> {
         let mut access: Vec<_> = self.entitlements.iter()
-            .filter(|rule| rule.group_id.as_deref() == Some(id) && rule.effect == Effect::Allow)
+            .filter(|rule| holder(rule) && rule.effect == Effect::Allow)
             .map(|rule| (rule.action.as_str(), rule.resource.owner.as_str(), rule.resource.id.as_str())).collect();
         access.sort_unstable();
         access

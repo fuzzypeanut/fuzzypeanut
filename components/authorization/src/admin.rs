@@ -22,12 +22,32 @@ pub async fn application_access(State(app): State<Arc<App>>, headers: HeaderMap)
     match authorized(&app,&headers,MANAGE_ACCESS).await {
         Ok((claims,revision,policy)) if Utc::now().timestamp()<claims.exp => {
             let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
+            let ids = policy.member_ids();
+            let named = &ids[..ids.len().min(LISTED_MEMBERS)];
+            // Names are a help. Without Identity the page still shows and withdraws access.
+            let names = match &app.sharing_broker { Some(broker) => broker.member_names(named).await, None => Default::default() };
+            let members: Vec<_> = named.iter().map(|id| {
+                let mut member = json!({"memberId":id,"access":listed(policy.member_access(*id))});
+                if let Some(name) = names.get(id) { member["displayName"] = json!(name); }
+                member
+            }).collect();
+            let groups: Vec<_> = policy.application_groups().into_iter()
+                .map(|id| json!({"groupId":id,"access":listed(policy.group_access(id)),
+                    "own":policy.holds_group(actor,id)})).collect();
             response(StatusCode::OK,json!({"revision":revision,"roles":policy.application_roles(),
-                "editableRoles":policy.editable_roles(actor),"assignedRoles":policy.assigned_roles(actor)}))
+                "editableRoles":policy.editable_roles(actor),"assignedRoles":policy.assigned_roles(actor),
+                "memberCount":ids.len(),"members":members,"groups":groups}))
         }
         Ok(_) => unavailable(),
         Err(error) => error,
     }
+}
+
+/// Most members one answer lists.
+const LISTED_MEMBERS: usize = 500;
+
+fn listed(access: Vec<(&str, &str, &str)>) -> Vec<Value> {
+    access.into_iter().map(|(action,owner,id)| json!({"action":action,"owner":owner,"resourceId":id})).collect()
 }
 
 pub async fn change_access(State(app): State<Arc<App>>, headers: HeaderMap,
@@ -145,8 +165,7 @@ pub async fn group_rules(State(app): State<Arc<App>>, headers: HeaderMap,
         Some(group) => match policy.group_rules(group) {
             Some((allow,deny)) => response(StatusCode::OK,
                 json!({"revision":revision,"groupId":group,"allow":allow,"deny":deny,
-                    "access":policy.group_access(group).into_iter().map(|(action,owner,id)|
-                        json!({"action":action,"owner":owner,"resourceId":id})).collect::<Vec<_>>()})),
+                    "access":listed(policy.group_access(group))})),
             None => failure(StatusCode::NOT_FOUND, "GROUP_NOT_FOUND"),
         }
     }

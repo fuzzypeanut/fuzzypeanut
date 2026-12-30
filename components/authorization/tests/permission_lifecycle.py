@@ -311,8 +311,64 @@ def main():
                     assert held() == before, order
                 print("PASS a split gives the new permissions to the same people, not to the refused one, and a rollback returns the old one")
 
+                # A split in the release that is installed again gives nothing before the question is answered.
+                for answer in (None, True, False):
+                    reset()
+                    assert report("uninstalled", [USE, SHARE])[0] == 200
+                    assert change(split)[0] == 200 and held() == set(), "without a yes nobody has access"
+                    if answer is not None:
+                        assert decide([READ, WRITE], answer)[0] == 200 and held() == set()
+                        assert change(split)[0] == 200
+                    assert held() == (people if answer else set()), (answer, held())
+                print("PASS after an uninstallation a split gives access only once the administrator said yes")
+
+                # A withdrawal holds against a rollback, also one of a permission that replaced another.
+                reset()
+                assert report("released", [SHARE])[0] == 200
+                assert access({"memberId": ben, "action": SHARE, "assigned": False})[0] == 200
+                assert access({"memberId": ben, "action": SHARE, "assigned": False})[0] == 409, "nothing left to withdraw"
+                assert report("rolledBack", [], [USE, SHARE])[0] == 200
+                assert held() == before - {("ben", SHARE)}
+                for order in ("before", "after"):
+                    reset()
+                    if order == "after":
+                        assert report("released", [USE])[0] == 200
+                    assert change(split)[0] == 200
+                    assert access({"groupId": "members", "action": WRITE, "assigned": False})[0] == 200
+                    if order == "before":
+                        assert report("released", [USE])[0] == 200
+                    assert held() == {(name, READ) for name in ("admin", "anna", "ben")} | {("anna", SHARE), ("ben", SHARE)}, order
+                    assert report("rolledBack", [READ, WRITE], [USE, SHARE])[0] == 200
+                    assert held() == {("anna", SHARE), ("ben", SHARE)}, order
+                print("PASS a withdrawal also holds after a rollback, and one of a new permission covers the one that it replaced")
+
+                # Access to one record does not become access to a route.
+                reset()
+                book = {**route(PLUGIN, "7"), "type": f"{PLUGIN}.book"}
+                current = snapshot()
+                current["entitlements"] = [rule for rule in current["entitlements"] if rule.get("actorId") != ben]
+                current["entitlements"] += [{"actorId": ben, "action": SHARE, "effect": effect, "resource": {**book, "id": number}}
+                                            for effect, number in (("allow", "7"), ("deny", "8"))]
+                stored("UPDATE organization_policy SET snapshot=%s::jsonb,revision=revision+1 WHERE organization_id=%s RETURNING 1",
+                       json.dumps(current), ORG)
+                assert change({"kind": "replaceActions", "plugin": PLUGIN, "replacements": [
+                    {"from": SHARE, "action": READ, "routeId": "read"}]})[0] == 200
+                assert not allowed(ben, READ, "read") and allowed(anna, READ, "read")
+                assert sorted((rule["effect"], rule["resource"]["type"], rule["resource"]["id"]) for rule in snapshot()["entitlements"]
+                              if rule.get("actorId") == ben and rule["action"] == READ) == [
+                    ("allow", f"{PLUGIN}.book", "7"), ("deny", f"{PLUGIN}.book", "8")]
+                print("PASS a replaced permission for one record stays limited to that record")
+
                 # PP-02, while a member works.
                 reset()
+                status, listed = administer(ACCESS, MANAGE)
+                assert status == 200 and listed["memberCount"] == 4, listed
+                assert {item["memberId"]: item["access"] for item in listed["members"]}[ben] == [
+                    {"action": SHARE, "owner": PLUGIN, "resourceId": "share"}], listed["members"]
+                assert next(item for item in listed["groups"] if item["groupId"] == "members") == {
+                    "groupId": "members", "own": True, "access": rules("members")["access"]}, listed["groups"]
+                assert not next(item for item in listed["groups"] if item["groupId"] == "editors")["own"]
+                assert administer(ACCESS, MANAGE, actor=anna)[0] == 403
                 assert rules("members")["access"] == [
                     {"action": FOREIGN, "owner": NEIGHBOUR, "resourceId": "workspace"},
                     {"action": USE, "owner": PLUGIN, "resourceId": "workspace"}]

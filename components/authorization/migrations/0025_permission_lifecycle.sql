@@ -28,7 +28,16 @@ CREATE TABLE permission_event (
     revision bigint,
     applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-REVOKE ALL ON permission_set_aside,permission_event FROM PUBLIC,fp_authorization_runtime;
+-- Which permission took the place of which, once an administrator confirmed it. Whoever loses the new one by a withdrawal
+-- also loses the old one, so that a rollback does not give it back.
+CREATE TABLE permission_replacement (
+    organization_id varchar(128) NOT NULL,
+    plugin_id varchar(128) NOT NULL,
+    from_action varchar(128) NOT NULL,
+    to_action varchar(128) NOT NULL,
+    PRIMARY KEY (organization_id,plugin_id,to_action,from_action)
+);
+REVOKE ALL ON permission_replacement,permission_set_aside,permission_event FROM PUBLIC,fp_authorization_runtime;
 GRANT SELECT ON permission_set_aside TO fp_authorization_runtime;
 
 -- The service refuses a policy beyond these limits altogether (Policy::valid), so no change here may reach one.
@@ -199,6 +208,7 @@ BEGIN
             updated := policy_without_permissions(updated,plugin,withdrawn,false);
         END IF;
         IF event_kind='rolledBack' THEN
+            DELETE FROM permission_replacement WHERE organization_id=org AND plugin_id=plugin AND from_action=ANY(defined);
             SELECT array_agg(s.action),array_agg(s.item) INTO restored,items FROM permission_set_aside s
                 WHERE s.organization_id=org AND s.plugin_id=plugin AND s.reason='release' AND s.action=ANY(defined);
             IF items IS NOT NULL AND policy_within_limits(policy_with_permissions(updated,plugin,restored,items),plugin) THEN
@@ -215,6 +225,7 @@ BEGIN
     END IF;
     IF event_kind='purged' THEN
         DELETE FROM permission_set_aside WHERE organization_id=org AND plugin_id=plugin;
+        DELETE FROM permission_replacement WHERE organization_id=org AND plugin_id=plugin;
     END IF;
     INSERT INTO permission_event(event_id,organization_id,plugin_id,kind,installation,signer,revision)
         VALUES(event,org,plugin,event_kind,installation_number,signer,current_revision);
@@ -275,8 +286,8 @@ BEGIN
 END;
 $$;
 
--- A release that splits or renames a permission: whoever has, or had when it was set aside, the old one gets the new
--- ones. A refusal of the old one is a refusal of the new ones too.
+-- A release that splits or renames a permission: whoever has the old one, or had it until a release withdrew it, gets
+-- the new ones. A rule for a route becomes one for the new route, and a rule for another resource keeps it. A refusal of the old one is a refusal of the new ones too.
 CREATE FUNCTION replace_permissions(org text, who uuid, request uuid, command jsonb,
     expected bigint, deadline bigint, checked bigint)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -316,11 +327,13 @@ BEGIN
             'id',replacement->>'routeId','capabilityVersion','1.0.0');
         SELECT array_agg(new_action),array_agg(DISTINCT CASE WHEN held.item->>'kind'='entitlement'
                 THEN jsonb_build_object('kind','entitlement','rule',(held.item->'rule')
-                    ||jsonb_build_object('action',new_action,'resource',target)) ELSE held.item END)
+                    ||jsonb_build_object('action',new_action)||CASE WHEN held.item#>>'{rule,resource,type}'='platform.route'
+                        THEN jsonb_build_object('resource',target) ELSE '{}' END) ELSE held.item END)
             INTO names,items FROM (
                 SELECT i.item FROM policy_permission_items(updated,plugin,ARRAY[old_action]) i
                 UNION SELECT s.item FROM permission_set_aside s
-                    WHERE s.organization_id=org AND s.plugin_id=plugin AND s.action=old_action) held;
+                    -- Access that waits for an administrator's answer after an uninstallation gives nothing yet.
+                    WHERE s.organization_id=org AND s.plugin_id=plugin AND s.action=old_action AND s.reason='release') held;
         CONTINUE WHEN items IS NULL;
         -- One name for each item.
         names := array_fill(new_action,ARRAY[cardinality(items)]);
@@ -338,12 +351,16 @@ BEGIN
                 ELSE g.value END),'{}') FROM jsonb_each(updated->'groups') g));
         updated := jsonb_set(updated,'{entitlements}',(updated->'entitlements')||coalesce((
             SELECT jsonb_agg(rule) FROM (
-                SELECT rule||jsonb_build_object('action',new_action,'resource',target) AS rule
+                SELECT rule||jsonb_build_object('action',new_action)||CASE WHEN rule#>>'{resource,type}'='platform.route'
+                        THEN jsonb_build_object('resource',target) ELSE '{}' END AS rule
                     FROM jsonb_array_elements(updated->'entitlements') rule
                     WHERE rule->>'action'=old_action AND rule->>'effect'='deny' AND rule#>>'{resource,owner}'=plugin
                 EXCEPT SELECT rule FROM jsonb_array_elements(updated->'entitlements') rule) refused),'[]'));
     END LOOP;
     IF NOT policy_within_limits(updated,plugin) THEN RETURN NULL; END IF;
+    INSERT INTO permission_replacement
+        SELECT DISTINCT org,plugin,r->>'from',r->>'action' FROM jsonb_array_elements(command->'replacements') r
+        ON CONFLICT DO NOTHING;
     IF updated<>current_policy THEN
         UPDATE organization_policy SET snapshot=updated,revision=revision+1
             WHERE organization_id=org RETURNING revision INTO current_revision;
