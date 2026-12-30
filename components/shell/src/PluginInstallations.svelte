@@ -52,7 +52,7 @@
     try {
       const current = await administration.applicationActions(organization,scope.signal)
       // An upgrade or an answer may have left people without the permission that replaces their earlier one.
-      const lost = current.replaceable.length
+      const lost = current.replaceable?.length
         ? unreplaced((await administration.accessPermissions(organization,scope.signal).catch(() => ({plugins:[]}))).plugins,current) : []
       if (!open) {
         actions = current
