@@ -11,6 +11,7 @@ mod handoff;
 mod dependency;
 mod fetch;
 mod manifest;
+mod services;
 mod signature;
 mod source;
 mod source_admin;
@@ -152,6 +153,64 @@ async fn main() -> ExitCode {
             eprintln!("{code}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod interface_tests {
+    use super::{validate_manifest, validator};
+    use serde_json::{Value, json};
+
+    /// Every rule of contracts/plugin-manifest.md, "Interfaces and calls between applications".
+    #[test]
+    fn offers_and_uses_of_interfaces_carry_the_published_contract() {
+        let published: Value = serde_json::from_str(include_str!(env!("FP_SERVICE_INTERFACES"))).unwrap();
+        let known = &published["interfaces"][0];
+        let contract = json!({"path":"/receiver.json","digest":known["versions"][0]["digest"]});
+        let base: Value = serde_json::from_str(include_str!("../../../contracts/fixtures/application.json")).unwrap();
+        let (plugin, route) = (base["id"].as_str().unwrap(), base["registrations"]["routes"][0]["id"].clone());
+        let offer = json!({"id":format!("{plugin}.receiver"),"version":known["versions"][0]["version"],"contract":contract,
+            "route":route,"interface":known["id"]});
+        let used = json!({"id":known["id"],"range":">=1.0.0 <2.0.0","contract":contract,"optional":true,"providers":"many",
+            "returnRoute":route});
+        let schema = validator().unwrap();
+        let check = |list: &str, entry: Value| {
+            let mut manifest = base.clone();
+            manifest["capabilities"][list].as_array_mut().unwrap().push(entry);
+            validate_manifest(&schema, manifest).err()
+        };
+        let with = |entry: &Value, changes: Value| {
+            let mut entry = entry.clone();
+            for (key, value) in changes.as_object().unwrap() { entry[key] = value.clone(); }
+            entry
+        };
+        let other = json!({"path":"/receiver.json","digest":format!("sha256:{}", "1".repeat(64))});
+        assert_eq!(check("provided", offer.clone()), None);
+        assert_eq!(check("provided", with(&offer, json!({"interface":"fp.unknown"}))), Some("INTERFACE_UNKNOWN"));
+        assert_eq!(check("provided", with(&offer, json!({"version":"1.0.1"}))), Some("CONTRACT_MISMATCH"));
+        assert_eq!(check("provided", with(&offer, json!({"contract":other}))), Some("CONTRACT_MISMATCH"));
+        let mut twice = base.clone();
+        let list = twice["capabilities"]["provided"].as_array_mut().unwrap();
+        list.push(offer.clone());
+        list.push(with(&offer, json!({"id":format!("{plugin}.second")})));
+        assert_eq!(validate_manifest(&schema, twice).err(), Some("DUPLICATE_ID"));
+
+        assert_eq!(check("consumed", used.clone()), None);
+        assert_eq!(check("consumed", with(&used, json!({"providers":"one","optional":false}))), None);
+        assert_eq!(check("consumed", with(&used, json!({"optional":false}))), Some("INVALID_MANIFEST"));
+        assert_eq!(check("consumed", with(&used, json!({"id":"fp.unknown"}))), Some("INTERFACE_UNKNOWN"));
+        assert_eq!(check("consumed", with(&used, json!({"id":"org.example.mail.submission"}))), Some("INTERFACE_UNKNOWN"));
+        assert_eq!(check("consumed", with(&used, json!({"contract":other}))), Some("CONTRACT_MISMATCH"));
+        assert_eq!(check("consumed", with(&used, json!({"range":">=2.0.0"}))), Some("CONTRACT_MISMATCH"));
+        assert_eq!(check("consumed", with(&used, json!({"returnRoute":"absent"}))), Some("REFERENCE_UNKNOWN"));
+        // Another application's capability has one provider and no published file to compare with.
+        let foreign = json!({"id":"org.example.mail.submission","range":">=1.0.0","contract":other,"optional":true,"providers":"one"});
+        assert_eq!(check("consumed", foreign.clone()), None);
+        assert_eq!(check("consumed", with(&foreign, json!({"returnRoute":route}))), Some("CONTRACT_MISMATCH"));
+        // Without the new fields an entry means what it meant before.
+        let mut plain = with(&foreign, json!({"id":"fp.unknown"}));
+        plain.as_object_mut().unwrap().remove("providers");
+        assert_eq!(check("consumed", plain), None);
     }
 }
 

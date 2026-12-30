@@ -20,5 +20,7 @@
 !components/sdk-python/pyproject.toml
 !contracts/
 !contracts/plugin-manifest.schema.json
+!contracts/services/
+!contracts/services/interfaces.json
 !contracts/fixtures/
 !contracts/fixtures/application.json

@@ -242,7 +242,7 @@ with tempfile.TemporaryDirectory() as tmp:
             credential = Path(f"/fixture/first-{role}").read_text().strip()
             url = folder / f"{role}-url"
             url.write_text(f"postgresql://fp_registry_{role}:{credential}@postgres/fp_registry?sslrootcert=/fixture/ca.crt")
-            connections[role] = dict(os.environ, FP_DATABASE_URL_FILE=str(url))
+            connections[role] = dict(os.environ, FP_DATABASE_URL_FILE=str(url), FP_REGISTRY_PACKAGE_BLOBS=str(blobs))
 
         def catalog(*args, error=None, role="migration"):
             result = run("catalog", *args, environment=connections[role], error=error)
@@ -720,6 +720,83 @@ with tempfile.TemporaryDirectory() as tmp:
             assert db.execute("SELECT request_id FROM registry_runtime_activation WHERE organization=%s AND plugin=%s",
                               (org,optional_consumer["id"])).fetchone() == ("consumer",)
         print("PASS live optional binding after provider activation, concurrent reads, approval withdrawal, tenant isolation and incompatible replacement")
+
+        # PRD 0100: many providers of one interface, found only through signed, approved and serving packages.
+        previous_approval = approval.read_text()
+        receiver = json.loads((FIXTURES.parent / "services/interfaces.json").read_text())["interfaces"][0]
+        release = receiver["versions"][0]
+        contract = {"path": "/contracts/receiver.json", "digest": release["digest"]}
+        assert stage((FIXTURES.parent / "services" / release["contract"]).read_bytes())["digest"] == release["digest"]
+
+        def application(name, provided=(), consumed=()):
+            package = json.loads(json.dumps(manifest).replace("org.fuzzypeanut.calendar", f"org.fuzzypeanut.{name}"))
+            package["capabilities"] = {"provided": list(provided), "consumed": list(consumed)}
+            return package, signed_candidate(name, package)
+
+        route = manifest["registrations"]["routes"][0]
+        offer = lambda name: {"id": f"org.fuzzypeanut.{name}.receiver", "version": release["version"], "route": route["id"],
+                              "interface": receiver["id"], "contract": contract}
+        use = {"id": receiver["id"], "range": ">=1.0.0 <2.0.0", "contract": contract, "optional": True, "providers": "many",
+               "returnRoute": route["id"]}
+        packages = {"courier": application("courier", consumed=[use]),
+                    "single": application("single", consumed=[dict(use, providers="one")]),
+                    "desk": application("desk", [offer("desk")]), "helpdesk": application("helpdesk", [offer("helpdesk")])}
+        org, revision = "org-services", 0
+        catalog("controller-key", "admit-activator", "fixture-provider", org, "fixture-key", fixture_activator)
+
+        def services(consumer, organization="org-services", major=1):
+            return catalog("service-providers", organization, f"org.fuzzypeanut.{consumer}", receiver["id"], major)
+
+        assert services("courier") == {"consumer": {"active": False}, "providers": []}
+        for name in ("courier", "single"):
+            revision, plan = prepare_optional(name, *packages[name], revision)
+            assert plan["bindings"] == {}
+            fixture_activate(name, *packages[name])
+        alone = services("courier")
+        assert alone["consumer"]["active"] and alone["consumer"]["use"] == "many" and alone["providers"] == []
+        assert alone["consumer"]["returnPath"].startswith("/api/v1/plugins/org.fuzzypeanut.courier")
+        assert {item["kind"] for item in alone["consumer"]["returnOperations"]} == {"call", "return", "browser"}
+        for name in ("desk", "helpdesk"):
+            revision, _ = prepare_optional(name, *packages[name], revision)
+            before = {item["pluginId"] for item in services("courier")["providers"]}
+            assert packages[name][0]["id"] not in before, "a provider that does not serve yet is not listed"
+            fixture_activate(name, *packages[name])
+        found = services("courier")["providers"]
+        assert [item["pluginId"] for item in found] == ["org.fuzzypeanut.desk", "org.fuzzypeanut.helpdesk"]
+        assert all(item["selected"] and item["installation"] == 1 and item["candidate"] == packages[item["pluginId"].split(".")[-1]][1]
+                   and {"method": "POST", "path": "/deliveries", "kind": "call"} in item["operations"] for item in found)
+        # A use with one provider binds none of several offers until an administrator selects one.
+        assert [item["selected"] for item in services("single")["providers"]] == [False, False]
+        listed = discovered()
+        assert listed["bindings"] == [] and {row["consumer"] for row in listed["diagnostics"]} == {"org.fuzzypeanut.single"}
+        # No declaration, another major version, another organization and an unknown plugin find nothing.
+        assert services("desk") == {"consumer": {"active": True, "installation": 1}, "providers": []}
+        assert services("courier", major=2)["providers"] == [] and "use" not in services("courier", major=2)["consumer"]
+        assert services("courier", "org-live-optional") == {"consumer": {"active": False}, "providers": []}
+        catalog("service-providers", org, "org.fuzzypeanut.courier", receiver["id"], 0, error="INVALID_REQUEST")
+        revision = catalog("revoke-approval", org, packages["desk"][0]["id"], revision)["generation"]
+        assert [item["pluginId"] for item in services("courier")["providers"]] == ["org.fuzzypeanut.helpdesk"]
+        # A replacement by an update of the platform keeps the installation. A completed uninstallation ends it.
+        with connect(url) as db:
+            for number, (replacing, completed, expected) in enumerate([(True, True, 1), (False, False, 1), (False, True, 2)]):
+                db.execute("DELETE FROM registry_uninstall WHERE organization=%s AND completed_at IS NULL", (org,))
+                db.execute("INSERT INTO registry_uninstall (organization,request_id,plugin,target,generation,completed_at,replacing) "
+                           "VALUES (%s,%s,'org.fuzzypeanut.helpdesk','compose',%s,CASE WHEN %s THEN now() END,%s)",
+                           (org, f"ended-{number}", revision, completed, replacing))
+                assert db.execute("SELECT registry_installation(%s,'org.fuzzypeanut.helpdesk')", (org,)).fetchone()[0] == expected
+            for change in ("UPDATE registry_uninstall SET replacing=true", "UPDATE registry_uninstall SET completed_at=NULL",
+                           "DELETE FROM registry_uninstall"):
+                try:
+                    with db.transaction():
+                        db.execute(change + " WHERE organization=%s AND request_id='ended-2'", (org,))
+                except Exception as refused:
+                    assert "completed uninstallation" in str(refused), refused
+                else:
+                    raise AssertionError(change)
+            assert db.execute("SELECT registry_installation(%s,'org.fuzzypeanut.helpdesk')", (org,)).fetchone()[0] == 2
+        approval.write_text(previous_approval)
+        print("PASS several providers of one interface by signed declaration, approval and serving state, one use without a "
+              "selection, organization isolation, withdrawal and installation numbers")
 
         catalog("inspect-intent", "org-b", request, error="OPERATION_UNKNOWN")
         entry["status"] = "revoked"

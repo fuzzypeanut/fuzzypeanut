@@ -81,7 +81,8 @@ pub(crate) async fn authenticate(db: &PgPool, headers: &HeaderMap, request: &Req
          WHERE issuer=$1 AND organization=$2 AND key_id=$3 AND allow_activation=$4
            AND allow_route_lookup=$5 AND allow_catalog_admin=$6 AND NOT withdrawn AND NOT pg_is_in_recovery()")
         .bind(issuer).bind(&request.organization).bind(&kid).bind(scope.starts_with("registry:activate-execution:"))
-        .bind(matches!(scope, "registry:resolve-route" | "registry:list-applications" | "registry:resolve-capability"))
+        .bind(matches!(scope, "registry:resolve-route" | "registry:list-applications" | "registry:resolve-capability"
+            | "registry:resolve-service"))
         .bind(scope=="registry:catalog-admin").fetch_optional(db).await?;
     let Some(pem) = key else { return Ok(None) };
     let Ok(key) = DecodingKey::from_ed_pem(pem.as_bytes()) else { return Ok(None) };
@@ -452,6 +453,7 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/application-settings", post(crate::routing::application_settings))
         .route("/internal/v1/registry/capabilities/provider", post(crate::routing::provider))
         .route("/internal/v1/registry/capabilities/binding", post(crate::provider_admin::binding))
+        .route("/internal/v1/registry/services/resolve", post(crate::services::resolve))
         .route("/internal/v1/registry/providers/administration", post(crate::provider_admin::administration))
         .route("/internal/v1/registry/catalog/administration", post(crate::catalog_admin::administration))
         .route("/internal/v1/registry/sources/administration", post(crate::source_admin::sources))

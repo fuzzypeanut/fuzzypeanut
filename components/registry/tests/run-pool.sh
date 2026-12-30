@@ -28,7 +28,7 @@ docker run --rm --network none -v "$root/client:/client" --entrypoint sh "$postg
 timeout 300 docker run --rm --name "$project-test" --network "${project}_postgres" --user "$(id -u):$(id -g)" --memory 6g \
     -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -e FP_DATABASE_URL_FILE=/client/url \
     -e FP_MANIFEST_SCHEMA=/src/contracts/plugin-manifest.schema.json -e FP_SOURCES_SCHEMA=/src/contracts/sources/v1.schema.json \
-    -e FP_SDK_RELEASES=/build/sdk-releases.json -v "$cargo:/cargo" -v "$target:/target" -v "$build:/build:ro" \
+    -e FP_SERVICE_INTERFACES=/src/contracts/services/interfaces.json -e FP_SDK_RELEASES=/build/sdk-releases.json -v "$cargo:/cargo" -v "$target:/target" -v "$build:/build:ro" \
     -v "$root/client:/client:ro" -v "$PWD/components:/src/components:ro" -v "$PWD/contracts:/src/contracts:ro" \
     -w /src/components/registry "$rust" cargo test --locked --offline -j 4 -- --ignored | tee "$root/result"
 # A filter or a renamed attribute must not turn this into a run without tests.

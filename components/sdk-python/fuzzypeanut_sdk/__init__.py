@@ -17,7 +17,7 @@ from .authorization import (
     ApplicationAccessCheck, ApplicationAccessDecision, check_application_access,
 )
 from ._wire import page_limit, pages
-from . import office_resources, recipient_discovery, settings
+from . import office_resources, recipient_discovery, services, settings
 from .office_resources import OfficeResources
 
 OUTCOME_UNKNOWN = "OPERATION_OUTCOME_UNKNOWN"

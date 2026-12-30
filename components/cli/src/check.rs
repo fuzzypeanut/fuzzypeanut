@@ -36,7 +36,10 @@ fn explain(code: &str) -> &'static str {
             "registrations.navigation is only for an application with a frontend entrypoint, and its parent must be \
              another plugin"
         }
-        "DUPLICATE_ID" => "two entries of the same list have the same ID (or, for frontend assets, the same path)",
+        "DUPLICATE_ID" => {
+            "two entries of the same list have the same ID (or, for frontend assets, the same path), or two capabilities \
+             offer the same major version of an interface"
+        },
         "NAMESPACE_VIOLATION" => {
             "permission definitions, provided capabilities, resource types, extension points, AI tools, provider \
              declarations, settings, the types that settings refer to and published events must have IDs that begin \
@@ -46,8 +49,12 @@ fn explain(code: &str) -> &'static str {
             "an entry names something that this manifest does not declare. Check that each route, event and provider \
              names a declared service; each route, AI tool and provider permission is in permissions.requests; each \
              contribution's permission is the permission of one of the routes; each provided capability and AI tool \
-             names a declared route; generatedSecrets are also in secretRefs; and the frontend entrypoint is one of \
+             names a declared route; each returnRoute is a declared route; generatedSecrets are also in secretRefs; and the frontend entrypoint is one of \
              the assets"
+        }
+        "INTERFACE_UNKNOWN" => {
+            "a capability names an interface that this platform does not publish. See contracts/services/interfaces.json. \
+             \"providers\": \"many\" is only for such an interface"
         }
         "MIGRATION_POLICY" => "a service declares a migration but not storage.database: true",
         "ROUTE_CONFLICT" => {
@@ -59,7 +66,9 @@ fn explain(code: &str) -> &'static str {
         }
         "CONTRACT_MISMATCH" => {
             "a provider declaration does not fit the capability it names: contractRange must include the capability's \
-             version, and a feature cannot be both supported and unsupported"
+             version, and a feature cannot be both supported and unsupported. Or an interface below fp. is offered or used \
+             with a version, range or contract file other than the published one, claimed with implements, or given a \
+             returnRoute although it has no return operations"
         }
         "SETTINGS_DECLARATION_REQUIRED" => {
             "the manifest has no settings list. Declare every setting there, or \"settings\": [] if the plugin has none"
