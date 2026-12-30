@@ -145,7 +145,7 @@ class Application:
 def exercise(folder, organization, registry_command, registry_runtime, catalog, plugins, disable):
     """PLUGINS has the ID of each package by its short name. DISABLE withdraws the approval of one."""
     tls = ssl.create_default_context(cafile=CA)
-    keys = {name: Ed25519PrivateKey.generate() for name in ("registry", "identity", "services", "delegate", "provider", "administration")}
+    keys = {name: Ed25519PrivateKey.generate() for name in ("registry", "identity", "services", "delegate", "provider", "administration", "names")}
     files = {name: public_key(key, folder / f"live-{name}.pub") for name, key in keys.items()}
 
     def database(number, component, role):
@@ -215,7 +215,8 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         subprocess.run([identity, "migrate"], env=identity_admin, check=True)
         trust = {"live-gateway": {"public_key_file": files["identity"], "scopes": ["identity:delegate", "identity:delegate-on-behalf", "identity:inspect"]},
                  "admin-gateway": {"public_key_file": files["administration"], "scopes": ["identity:delegate", "identity:inspect"]},
-                 "live-provider": {"public_key_file": files["provider"], "scopes": ["identity:establish"]}}
+                 "live-provider": {"public_key_file": files["provider"], "scopes": ["identity:establish"]},
+                 "fp.authorization": {"public_key_file": files["names"], "scopes": ["identity:project-sharing-account-names"]}}
         for name, application in applications.items():
             trust[application.identity] = {"public_key_file": public_key(application.key, folder / f"live-{name}.pub"),
                                            "scopes": ["identity:workload-readiness"]}
@@ -267,9 +268,13 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             pem = application.key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
             assert state.execute("SELECT admit_controller_workload_key(%s,%s,'authorization:sharing-directory',%s,%s,'fixture')",
                                  (application.identity, "".join(pem.split()), organization, plugins[name])).fetchone() == ("ADMITTED",)
+        (folder / "live-directory").write_text("[]")
+        (folder / "live-cursor").write_bytes(os.urandom(32))
         start_authorization = lambda: run(authorization, 8445, FP_DATABASE_URL_FILE=database("third", "authorization", "runtime"), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445",
             FP_WORKLOAD_TRUST_FILE=folder / "live-authorization-trust", FP_INSTALLATION_CEILING_FILE=folder / "live-ceiling",
-            FP_DELEGATION_ISSUER="live-delegate", FP_SETTINGS_GATEWAY_ISSUER="admin-gateway")
+            FP_DELEGATION_ISSUER="live-delegate", FP_SETTINGS_GATEWAY_ISSUER="admin-gateway",
+            FP_SHARING_DIRECTORY_ADMISSION_FILE=folder / "live-directory", FP_SHARING_IDENTITY_ORIGIN="https://localhost:8444", FP_SHARING_IDENTITY_CA_FILE=CA,
+            FP_SHARING_IDENTITY_KEY_FILE=private_key(keys["names"], folder / "live-names.pem", Encoding.PEM), FP_SHARING_CURSOR_KEY_FILE=folder / "live-cursor")
         authorization_service = start_authorization()
 
         # The Gateway and the applications
@@ -397,7 +402,8 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         refused = page("POST", path + "/confirm", revision, 8447, member=1)
         assert refused[0] == 403, refused
         status, shown = page("GET", administration, port=8447)
-        assert status == 200 and [item["destinationLabel"] for item in shown["connections"]] == ["Support"], (status, shown)
+        assert status == 200 and [(item["destinationLabel"], item["requesterName"]) for item in shown["connections"]] == [("Support", "Member 0")], (status, shown)
+        assert "Member 0" not in json.dumps(page("GET", base)[1]), "an application learns no name"
         fails(Refused, "CALL_DENIED", onwards, given())
         assert onwards(delegation(people[0], "desk")).json()["member"] == members[0]
         policy(1, desk_allowed=False)

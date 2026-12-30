@@ -66,7 +66,7 @@ An application asks `POST /api/v1/authorization/application-access/check` which 
 
 ## Records for Audit
 
-Authorization delivers the records about grants between applications and refused calls ([PRD 0100](../../prds/Todo/0100-application-services.md)) to Audit when `FP_AUDIT_ORIGIN`, `FP_AUDIT_CA_FILE`, `FP_AUDIT_ISSUER` and `FP_AUDIT_KEY_FILE` (an Ed25519 PKCS#8 PEM writer key that Audit trusts with `audit:write`) are set. A part of them is an error at the start. Without them, and while Audit is away, the records stay in `service_event` and nothing deletes them. The installers provide the writer key `owner-authorization-audit`.
+Authorization delivers the records about grants between applications and refused calls ([PRD 0100](../../prds/Todo/0100-application-services.md)) to Audit when `FP_AUDIT_ORIGIN`, `FP_AUDIT_CA_FILE`, `FP_AUDIT_ISSUER` and `FP_AUDIT_KEY_FILE` (an Ed25519 PKCS#8 PEM writer key that Audit trusts with `audit:write`) are set. A part of them is an error at the start. Without them, and while Audit is away, the records stay in `service_event` and nothing deletes them. A record that Audit itself refuses (HTTP 400, 409, 413 or 422) is set aside, so that the others go on. It stays in `service_event` with `refused_at` and `refusal`, the log names its ID and how many are set aside, and it is sent again after a day. A refused key or an absent Audit sets nothing aside: all records wait. The installers provide the writer key `owner-authorization-audit`.
 
 ## Scoped group membership
 

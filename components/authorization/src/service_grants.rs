@@ -9,6 +9,9 @@ use serde::{Deserialize, de::DeserializeOwned};
 use super::*;
 
 const MANAGE: &str = "platform.connections.manage";
+/// Identity answers for at most so many accounts at once.
+const MAX_NAMES: usize = 100;
+const NAME_TIME: Duration = Duration::from_secs(1);
 const MAX_SAFE: i64 = 9_007_199_254_740_991;
 
 fn decided(result: sqlx::Result<Value>) -> Response {
@@ -54,12 +57,31 @@ pub(super) async fn list(State(app): State<Arc<App>>, headers: HeaderMap, query:
     let Some(Query(query)) = query.ok().filter(|query| query.consumer.as_deref().is_none_or(identifier)) else {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     };
-    let claims = match admin::authorized(&app, &headers, MANAGE).await { Ok((claims, ..)) => claims, Err(error) => return error };
+    let (claims, _, policy) = match admin::authorized(&app, &headers, MANAGE).await { Ok(value) => value, Err(error) => return error };
     let grants: sqlx::Result<Value> = sqlx::query_scalar("SELECT service_grant_list($1,$2)")
         .bind(&claims.organization_id).bind(&query.consumer).fetch_one(&app.db).await;
-    match grants {
-        Ok(grants) if Utc::now().timestamp() < claims.exp => response(StatusCode::OK, json!({"grants":grants})),
-        _ => unavailable(),
+    let Ok(grants) = grants else { return unavailable() };
+    let mut answer = json!({"grants":grants});
+    if settings::administrative_gateway(&app, &claims) { answer["names"] = names(&app, &policy, &answer["grants"]).await; }
+    if Utc::now().timestamp() < claims.exp { response(StatusCode::OK, answer) } else { unavailable() }
+}
+
+/// The accounts that asked for these grants, as the administrator sees them who decides: members of the organization now,
+/// requests first. Without an answer of Identity the list has only their IDs.
+fn requesters(policy: &Policy, grants: &Value) -> Vec<Uuid> {
+    let grants = grants.as_array().map_or(&[][..], Vec::as_slice);
+    let (open, others): (Vec<_>, Vec<_>) = grants.iter().partition(|grant| grant["state"] == "requested");
+    let mut seen = std::collections::HashSet::new();
+    open.into_iter().chain(others).filter_map(|grant| Uuid::parse_str(grant["createdBy"].as_str()?).ok())
+        .filter(|id| policy.has_member(*id) && seen.insert(*id)).take(MAX_NAMES).collect()
+}
+
+async fn names(app: &App, policy: &Policy, grants: &Value) -> Value {
+    let Some(broker) = &app.sharing_broker else { return json!({}) };
+    let wanted = requesters(policy, grants);
+    match tokio::time::timeout(NAME_TIME, broker.display_names(&wanted)).await {
+        Ok(Ok(names)) => json!(names),
+        _ => json!({}),
     }
 }
 
@@ -131,4 +153,22 @@ pub(super) async fn withdraw(State(app): State<Arc<App>>, headers: HeaderMap, by
     decided(sqlx::query_scalar("SELECT service_grant_withdraw($1,$2,$3,$4,$5,$6)")
         .bind(&who.organization).bind(who.id).bind(body.grant_id).bind(body.revision).bind(who.claims.exp).bind(who.checked)
         .fetch_one(&app.db).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_asked_once_for_members_with_requests_first() {
+        let id = |number: u128| Uuid::from_u128(number);
+        let policy: Policy = serde_json::from_value(json!({"organization":{},"groups":{},"entitlements":[],
+            "members":(1..=200).map(|number| (id(number).to_string(), json!({"groupIds":[],"scopes":{}})))
+                .collect::<serde_json::Map<_, _>>()})).unwrap();
+        let grant = |state: &str, number: u128| json!({"state":state,"createdBy":id(number).to_string()});
+        assert_eq!(requesters(&policy, &json!([grant("active", 1), grant("requested", 2), grant("requested", 999), grant("active", 2)])),
+            [id(2), id(1)]);
+        assert_eq!(requesters(&policy, &(1..=200).map(|number| grant("active", number)).collect()).len(), MAX_NAMES);
+        assert!(requesters(&policy, &json!([{"state":"requested","createdBy":"someone"}])).is_empty());
+    }
 }

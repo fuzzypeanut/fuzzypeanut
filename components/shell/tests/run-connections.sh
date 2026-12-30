@@ -13,6 +13,10 @@ if [[ -z "$dist" ]]; then
 fi
 pictures=()
 if [[ -n "${FP_TEST_SCREENSHOTS:-}" ]]; then pictures=(-v "$FP_TEST_SCREENSHOTS:/pictures" -e FP_TEST_SCREENSHOTS=/pictures); fi
-docker run --rm --init --network none --cpus 2 --memory 2g --user "$(id -u):$(id -g)" -e HOME=/tmp "${pictures[@]}" -v "$dist:/dist:ro" \
-    -v "$PWD/components/shell/tests/connections.mjs:/fixture-test/connections.mjs:ro" --entrypoint timeout \
-    "${FP_TEST_BROWSER_IMAGE:-fp-ci-browser:local}" 120 node connections.mjs
+run() { # TEST [DOCKER OPTION...]
+    local test=$1; shift
+    docker run --rm --init --network none --cpus 2 --memory 2g --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp "${pictures[@]}" "$@" -v "$dist:/dist:ro" \
+        -v "$PWD/components/shell/tests/$test:/fixture-test/$test:ro" --entrypoint timeout \
+        "${FP_TEST_BROWSER_IMAGE:-fp-ci-browser:local}" 120 node "$test"
+}
+for browser in chromium firefox; do run connections.mjs -e "FP_BROWSER=$browser"; done

@@ -6,7 +6,7 @@ import {readFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {createRequire} from 'node:module'
 import {extname, join, normalize} from 'node:path'
-import {chromium} from 'playwright-core'
+import * as playwright from 'playwright-core'
 
 const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
 const mail = 'org.example.mail', desk = 'org.example.desk', second = 'org.other.desk', account = '33333333-3333-4333-8333-333333333333'
@@ -18,9 +18,9 @@ const connection = (number, fields = {}, names = {}) => ({consumerName: 'Mail', 
     expiresAt: '2027-01-06T09:00:00Z', ...fields}})
 const world = {
   administration: true, forbidden: false, lost: 0, conflict: false, changes: [], calls: [], unknown: [],
-  connections: [connection(1, {directions: ['call', 'return']}), connection(2, {provider: second, createdBy: id(9)}, {destinationLabel: undefined}),
+  connections: [connection(1, {directions: ['call', 'return']}), connection(2, {provider: second, createdBy: id(9)}, {destinationLabel: undefined, requesterName: 'Ada Example'}),
     connection(3, {state: 'valid', reason: undefined, expiresAt: undefined, confirmedAt: '2026-12-29T09:00:00Z', lastSuccessAt: '2026-12-30T08:00:00Z'}),
-    connection(4, {createdAt: '2026-12-28T08:00:00Z', state: 'paused', reason: 'SET_ASIDE', expiresAt: undefined, confirmedAt: '2026-12-28T09:00:00Z', lastFailureAt: '2026-12-30T08:00:00Z',
+    connection(4, {createdBy: id(8), createdAt: '2026-12-28T08:00:00Z', state: 'paused', reason: 'SET_ASIDE', expiresAt: undefined, confirmedAt: '2026-12-28T09:00:00Z', lastFailureAt: '2026-12-30T08:00:00Z',
       lastFailureCode: 'PROVIDER_UNAVAILABLE'})]
 }
 const application = `export async function mount(root, context) {
@@ -86,7 +86,8 @@ const server = createServer(async (request, response) => {
 })
 await new Promise(resolve => server.listen(8080, '127.0.0.1', resolve))
 
-const browser = await chromium.launch({args: ['--no-sandbox']})
+const engine = process.env.FP_BROWSER ?? 'chromium'
+const browser = await playwright[engine].launch({args: engine === 'chromium' ? ['--no-sandbox'] : []})
 const errors = []
 async function open(options = {}) {
   const context = await browser.newContext({viewport: {width: 1280, height: 900}, ...options})
@@ -120,7 +121,10 @@ try {
   await requests.getByText('Name not available to you').waitFor()
   await requests.getByText('Service desk may also ask Mail for data and send data to it.').waitFor()
   await requests.getByText('by you').waitFor()
-  await requests.getByText('by another account').waitFor()
+  await requests.getByText('by Ada Example').waitFor()
+  await requests.getByText(id(9), {exact: true}).waitFor()
+  await confirmed.getByText('by another account').waitFor()
+  await requests.getByRole('heading', {name: 'Mail to Service desk, Support'}).waitFor()
   await page.getByText('may reach which other one in the organization First.').waitFor()
   await confirmed.getByText('Paused: one of the two applications was uninstalled or installed again.').waitFor()
   const names = await page.locator('main button[aria-label]').evaluateAll(list => list.map(button => button.getAttribute('aria-label')))
