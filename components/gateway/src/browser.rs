@@ -2289,6 +2289,8 @@ mod hanging_tests {
         replaced: Mutex<BTreeSet<String>>,
         /// Applications for which Identity takes the readiness proof and never answers.
         unproven: Mutex<BTreeSet<String>>,
+        /// Applications that answer with the proof of another workload, which Identity refuses.
+        imposter: Mutex<BTreeSet<String>>,
         /// Applications for which the Registry takes the question for the route and never answers.
         unrouted: Mutex<BTreeSet<String>>,
         /// Applications whose first route is answered later than the second.
@@ -2348,7 +2350,10 @@ mod hanging_tests {
                 if names.iter().any(|name| has(&proving.unproven, name) && input["workload"] == workload(&format!("{name}one")).as_str()) {
                     std::future::pending::<()>().await;
                 }
-                input
+                if names.iter().any(|name| has(&proving.imposter, name) && input["workload"] == workload(&format!("{name}one")).as_str()) {
+                    return Err(DENIED);
+                }
+                Ok(input)
             }));
         let mut app = crate::upload::tests::with_provider(axum::Router::new()).await;
         app.registry = serve(services).await;
@@ -2468,7 +2473,7 @@ mod hanging_tests {
     #[tokio::test]
     async fn a_failure_of_anything_else_is_not_waiting() {
         for (fail, name) in [((|world| put(&world.failing, "a")) as fn(&World), "the application refuses"),
-            (|world| put(&world.unproven, "a"), "Identity does not answer")]
+            (|world| put(&world.imposter, "a"), "another identity"), (|world| put(&world.unproven, "a"), "Identity does not answer")]
         {
             let (world, app) = gateway(&["a", "b"]).await;
             fail(&world);
