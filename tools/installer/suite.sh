@@ -851,16 +851,23 @@ operator_inputs() {
 
 # Installs APP from the local source the way an administrator confirms it in the Shell: the Registry fetches and
 # verifies the package, records the confirmation, and the controller provisions its database and inputs, enrolls
-# and starts the workload, which the activator activates once ready.
+# and starts the workload, which the activator activates once ready. The Registry can answer CATALOG_UNAVAILABLE (503)
+# for a moment. Only this answer is tried again, under the same request, which the Registry records once.
 source_install() {
-    local app=$1 plugin="org.fuzzypeanut.$1" request status outcome fence attempt
+    local app=$1 plugin="org.fuzzypeanut.$1" request status outcome fence attempt answer
     shift
     if ! done_stage "request/$app"; then mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"; fi
     request=$(cat "$state/request/$app")
     operator_inputs "$app"
     prepare_image "$app"
-    registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" "$source_name" \
-        "$plugin" "$(source_version "$app")" "$(architecture)" "$@" >/dev/null || fail "The Registry refused to install $app."
+    for attempt in 1 2 3; do
+        if answer=$(registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" \
+            "$source_name" "$plugin" "$(source_version "$app")" "$(architecture)" "$@" 2>&1 >/dev/null); then break; fi
+        printf '%s\n' "$answer" >&2
+        grep -qx CATALOG_UNAVAILABLE <<<"$answer" && (( attempt < 3 )) || fail "The Registry refused to install $app."
+        say "The Registry was not available to install $app (attempt $attempt of 3). Trying again in 5 seconds" >&2
+        sleep 5
+    done
     say "Submitted installation of $app to the Registry" >&2
     for attempt in $(seq 1 300); do
         status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
