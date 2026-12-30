@@ -1351,8 +1351,8 @@ try:
     read, share = "org.example.legacy.read", "org.example.legacy.share"
     assert reported("org.example.legacy") == [("released", 1, [share], [read]), ("rolledBack", 1, [], [read, share])]
     # An upgrade that withdraws nothing says what the new release defines.
-    assert any(event["kind"] == "released" and event["withdrawn"] == [] and event["defined"] == [f"{vault_id}.read"]
-               for event in Authorization.events if event["pluginId"] == vault_id), Authorization.events
+    assert any(event["kind"] == "released" and event["withdrawn"] == [] and event["defined"] == [f"{reader_id}.read"]
+               for event in Authorization.events if event["pluginId"] == reader_id), Authorization.events
     # Upgrade or rollback is told by the precedence of the versions, not by their text.
     ascending = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",
                  "1.0.0-dev.9", "1.0.0-dev.10", "1.0.0-rc.1", "1.0.0-rc-1", "1.0.0", "1.8.0", "1.9.0", "1.10.0", "2.0.0-1", "2.0.0"]
