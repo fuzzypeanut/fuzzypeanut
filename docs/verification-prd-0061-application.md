@@ -91,7 +91,13 @@ the same time. The test script for this run is `c8712ec` on the branch `test/lar
 comparison showed no other difference than that script, one browser test and the API description in `contracts/shell`. The
 images are those that GitHub built, Shell and Gateway for #314 (run 52614193395) and all others for #315 (run 52640985545).
 
-**This step has not passed on GitHub's hosted runner, and has not run there with this code.** Run 52640985545 tested #315 with a change of the Shell that
+**This step has not passed on GitHub's hosted runner.** With the code of 1.0 (main `bda00a5`) it failed there on Restricted K3s on
+2026-12-30 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52691731431/job/163080915192)): 626 page reloads in 322 to 330 s, 207, 209 and 210 in Documents,
+Spreadsheets and Presentations. No edit was lost. Only 3 of 6, 3 of 5 and none of 6 editors came to their edit while
+disconnected, and five of these edits were not delivered within 45 s. The tests of the three replicas and
+of the restarted node, earlier in the same job, passed. The presenter windows did not run. The likely cause is the small runner, which also carries the 18 browsers; this is not proved.
+
+The run before, 52640985545, tested #315 with a change of the Shell that
 was then taken out, and failed on both targets in this step: a runner with about four processors also carries the 18
 browsers. On K3s and on Compose no edit was lost in Documents and Spreadsheets. Presentations gave no result: its page did
 not open within 90 seconds on either target. On four processors of the development host, stack and browsers together, that Shell loaded
