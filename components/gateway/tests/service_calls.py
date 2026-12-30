@@ -145,7 +145,7 @@ class Application:
 def exercise(folder, organization, registry_command, registry_runtime, catalog, plugins, disable):
     """PLUGINS has the ID of each package by its short name. DISABLE withdraws the approval of one."""
     tls = ssl.create_default_context(cafile=CA)
-    keys = {name: Ed25519PrivateKey.generate() for name in ("registry", "identity", "services", "delegate", "provider", "administration", "names")}
+    keys = {name: Ed25519PrivateKey.generate() for name in ("registry", "identity", "services", "delegate", "provider", "administration", "names", "writer", "reader")}
     files = {name: public_key(key, folder / f"live-{name}.pub") for name, key in keys.items()}
 
     def database(number, component, role):
@@ -208,6 +208,17 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             applications[name] = Application(folder, plugin, 8451 + number, routes[name]["route"]["prefix"],
                                              routes[name]["destination"]["workloadIdentity"])
         courier, desk, helpdesk, single = (applications[name] for name in ("courier", "desk", "helpdesk", "single"))
+
+        # Audit, with the key of Authorization as its only writer
+        audit, audit_admin = "/app/fp-audit", dict(os.environ, FP_DATABASE_URL_FILE=str(database("first", "audit", "migration")))
+        subprocess.run([audit, "migrate"], env=audit_admin, check=True)
+        trust = {f"live-{name}": {"public_key_file": files[name], "scopes": [scope]} for name, scope in (("writer", "audit:write"), ("reader", "audit:read"))}
+        for name, entry in trust.items():
+            subprocess.run([audit, "workload-key", "admit", "fixture", name, entry["public_key_file"]], env=audit_admin, check=True)
+        (folder / "live-audit-trust").write_text(json.dumps(trust))
+        start_audit = lambda: run(audit, 8448, FP_DATABASE_URL_FILE=database("first", "audit", "runtime"), FP_AUDIT_LISTEN="127.0.0.1:8448",
+            FP_WORKLOAD_TRUST_FILE=folder / "live-audit-trust")
+        audit_service = start_audit()
 
         # Identity: members with sessions, the Gateway, and the applications' readiness keys
         identity_admin = dict(os.environ, FP_DATABASE_URL_FILE=str(database("second", "identity", "migration")))
@@ -274,7 +285,9 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             FP_WORKLOAD_TRUST_FILE=folder / "live-authorization-trust", FP_INSTALLATION_CEILING_FILE=folder / "live-ceiling",
             FP_DELEGATION_ISSUER="live-delegate", FP_SETTINGS_GATEWAY_ISSUER="admin-gateway",
             FP_SHARING_DIRECTORY_ADMISSION_FILE=folder / "live-directory", FP_SHARING_IDENTITY_ORIGIN="https://localhost:8444", FP_SHARING_IDENTITY_CA_FILE=CA,
-            FP_SHARING_IDENTITY_KEY_FILE=private_key(keys["names"], folder / "live-names.pem", Encoding.PEM), FP_SHARING_CURSOR_KEY_FILE=folder / "live-cursor")
+            FP_SHARING_IDENTITY_KEY_FILE=private_key(keys["names"], folder / "live-names.pem", Encoding.PEM), FP_SHARING_CURSOR_KEY_FILE=folder / "live-cursor",
+            FP_AUDIT_ORIGIN="https://localhost:8448", FP_AUDIT_CA_FILE=CA, FP_AUDIT_ISSUER="live-writer",
+            FP_AUDIT_KEY_FILE=private_key(keys["writer"], folder / "live-writer.pem", Encoding.PEM))
         authorization_service = start_authorization()
 
         # The Gateway and the applications
@@ -580,6 +593,8 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             return process
 
         state.execute("DELETE FROM service_call_rate")
+        # Audit is away the whole time. Calls do not need it.
+        end(audit_service)
         registry = restarted("the Registry", registry, start_registry)
         authorization_service = restarted("Authorization", authorization_service, start_authorization)
         gateway = restarted("the Gateway", gateway, start_gateway)
@@ -593,3 +608,23 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         subprocess.run([authorization, "workload-key", "withdraw", "fixture", courier.identity, str(folder / "live-courier.pub")], env=admin, check=True)
         fails(Retry, "PROOF_INVALID", courier.services.providers, "fp.mail.receiver", 1)
         print("PASS live: a disabled provider is named as the reason, and a withdrawn key can ask nothing")
+
+        # The records arrive once Audit is back, in the ledger of their organization
+        audit_service = start_audit()
+        limit = time.monotonic() + 30
+        while state.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NULL").fetchone()[0]:
+            assert time.monotonic() < limit, state.execute("SELECT action,code,refusal FROM service_event WHERE delivered_at IS NULL").fetchall()
+            time.sleep(.2)
+        proof = signed(keys["reader"], {"iss": "live-reader", "sub": members[0], "aud": "fp.audit", "scope": "audit:read", "organization_id": organization})
+        status, page_of = ask(8448, f"/api/v1/audit/records?organizationId={organization}&limit=100", proof, method="GET")
+        assert status == 200, page_of
+        records = {item["id"]: item for item in page_of["items"]}
+        stored = state.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code FROM service_event").fetchall()
+        assert set(records) == {row[0] for row in stored}, (len(records), len(stored))
+        for event, action, found_grant, consumer, provider, actor, code in stored:
+            record = records[event]
+            assert (record["action"], record["target"], record.get("code")) == (action, found_grant or consumer, code), record
+            if action != "fp.services.call":
+                assert (record["consumer"], record["provider"], record["actorId"]) == (consumer, provider, actor or "fp.authorization"), record
+        assert {"fp.services.grant.confirm", "fp.services.grant.withdraw", "fp.services.call"} <= {item["action"] for item in records.values()}
+        print(f"PASS live: Audit has all {len(records)} records about grants and refused calls, also those from the time when it was away")
