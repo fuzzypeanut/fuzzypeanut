@@ -133,7 +133,7 @@ A key must end with the access under which it was entered. Two things are easy t
 | A long list of changes | It is worked off in parts, and each part is final. While something is left, there is no answer. |
 | A hold is opened while the policy changes | One waits for the other. A hold is opened under a lock on the policy, after the kept ones were compared. |
 | The operator's ceiling | It is a file and no part of the policy. Authorization checks all holds against it at each start, before it answers the first question. |
-| An interruption counts, even a short one | A hold that ended stays stored as ended, however late the plugin asks. It goes when the plugin's data is purged. **Open:** this deletion belongs to the purge event of 0102 and is built when 0102 and this PRD are joined. This covers somebody who left and came back, was removed from a group and added again, or was switched off and on. |
+| An interruption counts, even a short one | A hold that ended stays stored as ended, however late the plugin asks. It goes when the plugin's data is purged. This covers somebody who left and came back, was removed from a group and added again, or was switched off and on. |
 | The plugin was disabled or away | Nothing waits for it. Its first question tells everything. Disabling the plugin does not end a hold. |
 | Disabled account | Identity counts how often an account was disabled. The hold remembers the number from the same answer that said that the account is enabled. An account that no longer exists ends the hold. |
 | Restored backup | The hold also remembers the [mark of the data](#after-a-restored-backup). After a restore every hold has ended, because the data does not know what happened since the backup. Without a mark there is no answer. |

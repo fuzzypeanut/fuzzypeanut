@@ -276,6 +276,26 @@ def main():
                         assert (state == "standing") == (item == now), (state, item, now)
                         lost += state == "ended"
             print(f"PASS a hold opened while the policy changes never outlives the change ({lost} ended)")
+            # The events of PRD 0102, as the Registry reports them.
+            def event(kind, identifier=None):
+                identifier = identifier or str(uuid4())
+                for _ in range(2):  # The second report changes nothing.
+                    assert db.execute("SELECT apply_permission_event(%s,%s,%s,%s,1,%s,'{}','fixture')",
+                                      (identifier, ORG, PLUGIN, kind, [ACTION])).fetchone() == ("APPLIED",)
+
+            before, theirs = hold(member, second), hold(member, name="calendar")
+            event("uninstalled")
+            assert states(before[member], before[second]) == ["ended"] * 2 and hold(member) == {}
+            assert states(theirs[member], name="calendar") == ["standing"]
+            event("purged")
+            assert states(before[member], before[second]) == ["unknown"] * 2
+            assert db.execute("SELECT count(*) FROM access_hold WHERE organization_id=%s AND plugin_id=%s", (ORG, PLUGIN)).fetchone() == (0,)
+            assert states(theirs[member], name="calendar") == ["standing"]
+            revision = db.execute("SELECT revision FROM organization_policy WHERE organization_id=%s", (ORG,)).fetchone()[0]
+            install()
+            after = hold(member)
+            assert after[member] != before[member] and states(after[member]) == ["standing"]
+            print("PASS an uninstallation ends the holds of that application, and a purge deletes them, and of no other one")
             before = hold(member, second)
 
             def ordinary():
