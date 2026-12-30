@@ -42,7 +42,6 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 
 ## Owner acceptances and approvals
 
-- [ ] *Release.* Decide on the last advisory in our own VersityGW image: take the two newer Go module versions that upstream already uses (recommended), or grant a time-limited exception. [Review and options](licenses/versitygw.md#decision-for-the-owner).
 - [ ] *Release.* Agree to, or change, the proposed list of what must be shown about the security and operation of Contacts, Calendar and Files before 1.0.0, and say whether a person must do the security reviews. [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md#security-and-operation-of-contacts-calendar-and-files-g-6-proposed) (gate G-6).
 - [ ] Accept initial administrator recovery. [PRD 0006](../prds/Done/0006-initial-administrator-recovery.md).
 - [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
