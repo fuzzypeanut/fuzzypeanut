@@ -1,6 +1,6 @@
 # PRD 0099 — Mail as the FuzzyPeanut application messaging gateway
 
-Status: **Proposed; not started.** For after 1.0.0. It waits for [0098](0098-background-access.md), for [0100](0100-application-services.md), which lets plugins provide services to each other, and for the [owner's answers](#12-questions-for-the-owner). Engine B is on hold by the owner since 2026-12-27, so ROUTE-10 can not be met now.
+Status: **Proposed; not started.** For after 1.0.0. It needs [0098](../Done/0098-background-access.md), which is done. It waits for [0100](0100-application-services.md), which lets plugins provide services to each other, and for the [owner's answers](#12-questions-for-the-owner). Engine B is on hold by the owner since 2026-12-27, so ROUTE-10 can not be met now.
 
 **Repositories:** this is the canonical text. The platform repository owns the contracts between applications. Mail owns the routes, the delivery, the sending and the pages, and links here from [its index](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md).
 
@@ -35,9 +35,9 @@ These names illustrate a generic contract. No named third-party application is a
 Read `AGENTS.md` in both repositories and the current text of these before coding:
 
 - [0100](0100-application-services.md), plugins provide to other plugins through one registry: how Mail finds receivers and how applications call each other. This PRD is its first use.
-- [0098](0098-background-access.md), background work follows a member's current access: the first check that a workload makes without a member's request. Must be finished first.
+- [0098](../Done/0098-background-access.md), background work follows a member's current access: the first check that a workload makes without a member's request (done).
 - [0054](../Done/0054-capability-provider-administration.md) (done), one provider for each capability and organization, and [0042](../Done/0042-cross-app-contextual-actions.md) (done), contextual actions.
-- [0066](0066-settings-levels.md) and Mail [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md): settings levels, organization records and blocked senders. 0066 is in progress, 0067 is done.
+- [0066](../Done/0066-settings-levels.md) and Mail [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md): settings levels, organization records and blocked senders. Both are done.
 - [Mail scheduling delivery](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/mail-calendar-delivery.md) and Mail 0062 to 0065 (done): the send path, idempotent operations, [send authority](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0064-mail-send-authority.md), uncertain SMTP outcomes and delivery isolation.
 - [0058](0058-integrated-mail-hosting.md), the charter for optional hosted mail, and Mail [0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md), two engines behind one interface. Engine A runs in the test harness only, and nothing is deployed.
 - Mail [0094](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0094-mail-engine-b-from-mailhold.md) and the Engine B roadmap 0072 to 0092, with [0076](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0076-mail-address-rewriting-maps-and-routing.md) for routing: on hold.

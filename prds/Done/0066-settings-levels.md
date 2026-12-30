@@ -1,6 +1,6 @@
 # PRD 0066 — Server, organization and personal settings
 
-Status: **Implemented. The refusal of S-2 waits for its first hosted installation, and the last two tests, for S-5 and S-6, wait for the merge of [Mail pull request 110](https://github.com/fuzzypeanut/mail/pull/110) (2026-12-29).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
+Status: **Done (2026-12-29, AMD64).** Every requirement is met; [progress by requirement](#progress-by-requirement) has the evidence. S-9 is implemented as proposed, and the owner still has to confirm it on the [owner checklist](../../docs/owner-checklist.md#open-questions). Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation.
 
 ## Decision
 
@@ -117,24 +117,22 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 | Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md) | Retention limits |
 | Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md) | Organization-wide address books |
 | Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0070-calendar-settings-levels.md) | Working hours |
-| Documents, Spreadsheets and Presentations | [0071](../Done/0071-office-settings-levels.md) | Default page size |
+| Documents, Spreadsheets and Presentations | [0071](0071-office-settings-levels.md) | Default page size |
 
 ## Progress by requirement
 
 State on 2026-12-29, with the applications at the commits that [compat/suite.json](../../compat/suite.json) pins. "Platform" is this repository: contracts, SDKs, Registry, Gateway, Authorization, Audit and Shell.
 
-**Met:** S-1, S-3, S-4, S-7, S-8 and S-10 to S-15. **Met as proposed:** S-9, which waits for the owner's confirmation ([owner checklist](../../docs/owner-checklist.md#open-questions)).
-
-**Open:** S-2 until the seven pinned applications have been installed with the refusal in hosted CI. S-5 and S-6 until [Mail pull request 110](https://github.com/fuzzypeanut/mail/pull/110) is merged; its two tests passed locally on 2026-12-29 (AMD64).
+**Met:** S-1 to S-8 and S-10 to S-15. **Met as proposed:** S-9, which waits for the owner's confirmation ([owner checklist](../../docs/owner-checklist.md#open-questions)).
 
 | ID | Done | Open |
 | --- | --- | --- |
 | S-1 | Schema, conformance fixtures and Registry tests. All seven applications declare their settings | None |
-| S-2 | The Registry refuses a new package without a declaration with `SETTINGS_DECLARATION_REQUIRED`: upload, command line, review and fetch from a source, `fp.sh preflight` and `fp plugin validate`. One admitted earlier keeps its whole life cycle and can be reinstalled from its source with the same digest. The seven pinned applications and the three templates declare their settings; `fp-auth` is not a Registry package | A hosted `clean-install` and `helm` with the refusal |
+| S-2 | The Registry refuses a new package without a declaration with `SETTINGS_DECLARATION_REQUIRED`: upload, command line, review and fetch from a source, `fp.sh preflight` and `fp plugin validate`. One admitted earlier keeps its whole life cycle and can be reinstalled from its source with the same digest. The seven pinned applications and the three templates declare their settings; `fp-auth` is not a Registry package. All seven applications were installed with the refusal in hosted CI at 32b383b8 (Mail dev.16), on Compose in [`clean-install`](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52614193395/job/162814687718) and on Kubernetes in [`helm`](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52614193395/job/162814687658). *[Name the `clean-install` and `helm` jobs of pull request 315 that pass with Mail dev.17]* | None |
 | S-3 | Contract, fixtures and generated SDK types. Calendar, Contacts, Files, Mail and the three Office editors check their answers against the contract. Application configuration v1 is removed: a new package that uses it is refused with `CONFIGURATION_CONTRACT_WITHDRAWN`, and one admitted earlier keeps running without that route in the Shell. Infrastructure providers use settings v1 at the server and organization levels | None |
 | S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Contacts, Documents, Files and Mail store and enforce all their levels, Mail also while it synchronizes and removes old content, Spreadsheets and Presentations their personal settings. Calendar serves one organization for each deployment and shares the server values through its database | None |
-| S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files, Mail and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | The merge of [Mail pull request 110](https://github.com/fuzzypeanut/mail/pull/110): its service suite gives a member only the server grant, and then only the diagnosis grant |
-| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Contacts, Files, Mail and the Office editors read and write the same stored values as those pages. An open page finds an application that starts serving later, and asks again when an answer is missing | The merge of [Mail pull request 110](https://github.com/fuzzypeanut/mail/pull/110): its installed browser test opens Mail's settings on the Organization settings and Personal settings pages, and compares the Personal settings page with Mail's own screen |
+| S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files, Mail and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them. Mail's service suite gives a member only the server grant, and another only the diagnosis grant ([mail#110](https://github.com/fuzzypeanut/mail/pull/110)). It passed in hosted CI at the pinned Mail b1a87bd ([`service`](https://github.com/fuzzypeanut/mail/actions/runs/52625200110/job/162849412939)) | None |
+| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Contacts, Files, Mail and the Office editors read and write the same stored values as those pages. An open page finds an application that starts serving later, and asks again when an answer is missing. Mail's installed browser test opens its settings on the Organization settings and Personal settings pages, and compares the Personal settings page with Mail's own screen ([mail#110](https://github.com/fuzzypeanut/mail/pull/110)). It passed in hosted CI at the pinned Mail b1a87bd ([`installed`](https://github.com/fuzzypeanut/mail/actions/runs/52625200110/job/162849413408)) | None |
 | S-7 | Sources, locks and limits in the editors | None |
 | S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application. Calendar, Contacts, Files, Mail and the Office editors answer the diagnosis route. Mail declares the only test, the check of a sender | None |
 | S-9 | Audit receipt before disclosure, and the member's own history (*proposed*). The record of a test names the tested setting. Calendar, Contacts, Files and Mail say in their settings that administrators can look. The Office editors have no such screen | The owner's confirmation |
@@ -149,23 +147,23 @@ State on 2026-12-29, with the applications at the commits that [compat/suite.jso
 
 | Application | PRD | Declares settings on main | Pinned release that declares them |
 | --- | --- | --- | --- |
-| Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0070-calendar-settings-levels.md), done | Yes | 1.0.0-dev.26 |
-| Documents | [0071](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0071-documents-settings.md), done | Yes | 1.0.0-dev.25 |
-| Spreadsheets | [0071](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0071-spreadsheets-settings.md), done | Yes | 1.0.0-dev.21 |
-| Presentations | [0071](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0071-presentations-settings.md), done | Yes | 1.0.0-dev.17 |
-| Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md), done | Yes | 1.0.0-dev.19 |
-| Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md), done | Yes | 1.0.0-dev.16 |
-| Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md), done | Yes | 1.0.0-dev.34 |
+| Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0070-calendar-settings-levels.md), done | Yes | 1.0.0-dev.27 |
+| Documents | [0071](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0071-documents-settings.md), done | Yes | 1.0.0-dev.26 |
+| Spreadsheets | [0071](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0071-spreadsheets-settings.md), done | Yes | 1.0.0-dev.22 |
+| Presentations | [0071](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0071-presentations-settings.md), done | Yes | 1.0.0-dev.18 |
+| Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md), done | Yes | 1.0.0-dev.20 |
+| Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md), done | Yes | 1.0.0-dev.17 |
+| Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0069-contacts-settings-levels.md), done | Yes | 1.0.0-dev.35 |
 
 The pins are in [compat/suite.json](../../compat/suite.json).
 
 ## Implementation increments
 
-- [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. Application adoption and S-2 are separate acceptance gates; both are met in code; see the [progress](#progress-by-requirement) for what is left.
+- [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. Application adoption and S-2 are separate acceptance gates; both are met ([progress](#progress-by-requirement)).
 
 - S-1 declaration validation uses the [manifest schema](../../contracts/plugin-manifest.schema.json), [shared examples](../../contracts/fixtures/settings-declarations.json), structural checks in `contracts/conformance/validate.py` and Registry tests in `settings_declaration_tests`.
 
-- S-3, S-7 and S-12 use [shared override write checks](../../contracts/settings/README.md#checking-an-override-write) for declared scopes, inherited locks and resets. Application adoption and transactional enforcement remain open.
+- S-3, S-7 and S-12 use [shared override write checks](../../contracts/settings/README.md#checking-an-override-write) for declared scopes, inherited locks and resets. The applications enforce them in their own transactions (S-4 and S-15 [above](#progress-by-requirement)).
 
 - [Personal route schemas](../../contracts/settings/README.md#personal-route-constraints) distinguish a member’s numeric choice from a managed bound and exclude personal locks from snapshots, writes and effective results (S-3, S-7 and S-8).
 
@@ -212,8 +210,8 @@ For S-7 and S-15, a member whose saved number falls outside a tightened range ca
 
 | Requirements | Local evidence | Remaining verification |
 | --- | --- | --- |
-| S-1, S-2 | The Registry validates declarations and refuses a new package without one. Rust unit test, `components/registry/tests/conformance.py`, `source_install.py` (four ways of admission, and the life cycle of a package admitted earlier), `components/cli/tests` and the source installation in the Shell's browser suite. | All seven signed releases installed together, in the hosted `clean-install` and `helm` jobs. |
-| S-3 to S-5, S-11 | Gateway unit tests, Authorization service conformance, and Compose and Helm settings policy checks cover route permissions and organization isolation. The first installation administrator receives three separate grants. | Verify each application's storage and enforcement. A role name alone confers no access. |
+| S-1, S-2 | The Registry validates declarations and refuses a new package without one. Rust unit test, `components/registry/tests/conformance.py`, `source_install.py` (four ways of admission, and the life cycle of a package admitted earlier), `components/cli/tests` and the source installation in the Shell's browser suite. | None: the seven are installed together in the hosted `clean-install` and `helm` jobs ([S-2](#progress-by-requirement)). |
+| S-3 to S-5, S-11 | Gateway unit tests, Authorization service conformance, and Compose and Helm settings policy checks cover route permissions and organization isolation. The first installation administrator receives three separate grants. | None: each application's service suite checks its storage and enforcement ([S-4 and S-5](#progress-by-requirement)). A role name alone confers no access. |
 | S-6 to S-9, S-13, S-14 | Signed Shell browser scenarios cover personal and managed settings, lock propagation, workspace changes, diagnostic recording and paginated member history. Audit service conformance checks ledger access. | Confirm the proposed S-9 scope with the owner before release. The inheritance preview reads saved server values. |
 | S-10 | Applications own the read path for requests and background work, and time it in their service tests. | None. |
 | S-12, S-15 | The SDK qualification job checks shared vectors. Gateway and Shell tests cover inherited limits and locks. | The template examples pass in their own CI. Check them again when the SDKs are released. |

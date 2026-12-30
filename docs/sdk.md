@@ -52,7 +52,7 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 
 ### Rust 0.1.1 to 0.1.2
 
-- New: `authorization::check_application_access` and its models, and the helper `ApplicationAccess` for work that no member's request starts ([PRD 0098](../prds/Todo/0098-background-access.md)). It signs the question with the workload's key, shares answers for at most 4 seconds and pauses between failed questions. `lost` ends long work when the last "yes" expires, even while a question is open. An ID that is not a UUID is `Unknown` in the helper; the generated call gets 400 for the whole question.
+- New: `authorization::check_application_access` and its models, and the helper `ApplicationAccess` for work that no member's request starts ([PRD 0098](../prds/Done/0098-background-access.md)). It signs the question with the workload's key, shares answers for at most 4 seconds and pauses between failed questions. `lost` ends long work when the last "yes" expires, even while a question is open. An ID that is not a UUID is `Unknown` in the helper; the generated call gets 400 for the whole question.
 - Also new since the commit that introduced 0.1.1: `check_settings_permission` and `check_diagnosis_group_access`, `capability_path`, `capability_availability`, and the module `settings` with the combining rules for overrides and limits.
 
 ### Python 0.1.1 to 0.1.2

@@ -59,7 +59,7 @@ ADR 011 adds direct and indirect prompt injection, untrusted tool descriptions a
 
 ### Background work for a member
 
-An application that works for a member without a request of theirs (Mail's synchronization and sending, Calendar's subscriptions) asks Authorization with its own workload key whether the member may still use it: `POST /api/v1/authorization/application-access/check` ([PRD 0098](../prds/Todo/0098-background-access.md)). The key's admission fixes the organization and the plugin. An answer is usable for 4 seconds and is checked again directly before each lasting effect, so the work ends within the 5 seconds above. Without an answer it stops as well.
+An application that works for a member without a request of theirs (Mail's synchronization and sending, Calendar's subscriptions) asks Authorization with its own workload key whether the member may still use it: `POST /api/v1/authorization/application-access/check` ([PRD 0098](../prds/Done/0098-background-access.md)). The key's admission fixes the organization and the plugin. An answer is usable for 4 seconds and is checked again directly before each lasting effect, so the work ends within the 5 seconds above. Without an answer it stops as well.
 
 Releases of Mail and Calendar that use SDK 0.1.0 or 0.1.1 do not ask. In them, Mail's background work ends only at the member's next refused request or 30 days after their last one, and Calendar's subscriptions are refreshed without a limit.
 

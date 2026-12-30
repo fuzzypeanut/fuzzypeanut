@@ -40,7 +40,7 @@ Checked through the Gateway, with connected-device passwords of six members:
 separate browsers, for 300 seconds. Every editor makes one edit about every two seconds. Six members on one file is twice
 the earlier three-browser Documents measurement, and eighteen open editors is a busy small organization on one host. The
 files are a 480-paragraph document of about 1.1 MB, a 60,000-cell ledger with 24,000 formulas, and a deck of 100 slides
-with 600 objects. Spreadsheets has five editors and one viewer.
+with 600 objects. One workbook may have up to 450,000 cells; larger ones than this were not tried here. Spreadsheets has five editors and one viewer.
 
 **Disturbances.** Every editor loses the application's route once for 9.5 seconds and edits meanwhile. At half time all
 three application workloads restart together. Afterwards they are replaced again and every file is reopened.

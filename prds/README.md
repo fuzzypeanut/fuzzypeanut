@@ -83,10 +83,7 @@ All three wait for official publication under 0040, which needs the owner. Indep
 
 ### B. Next, in this order
 
-| Step | PRD | Needs first |
-| --- | --- | --- |
-| 1 | [0066](Todo/0066-settings-levels.md) Server, organization and personal settings | Nothing |
-| 2 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders (done) | 0066 |
+Nothing is left here. [0066](Done/0066-settings-levels.md) Server, organization and personal settings and Mail's [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0067-mail-settings-and-blocked-senders.md) are done.
 
 All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. The former internal copies are removed (0052 R-7). Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
@@ -100,7 +97,7 @@ All extracted application changes and application-specific regression tests land
 
 [0095](Todo/0095-stable-releases.md) Stable releases brings version 1.0 and the stable channel. The owner confirmed its decisions S-1 to S-9 on 2026-12-28. Before 1.0.0, sections A and B and the settings PRDs 0069 and 0071 of section C must be finished (S-7). Its first piece belongs before the first publication under 0040. The 1.0.0 release itself waits for the 0061 gates and the owner's production approval.
 
-[0098](Todo/0098-background-access.md) Background work follows a member's current access closes a security gap in Mail and Calendar. It must be finished before 1.0.0.
+[0098](Done/0098-background-access.md) Background work follows a member's current access, which had to be finished before 1.0.0, is done.
 
 ### E. Mail hosting (optional)
 

@@ -34,7 +34,7 @@ The **Registry** already is the shared registry of signed offers. A package decl
 | Several providers | "One provider binding per consumed capability" ([manifest contract](../../contracts/plugin-manifest.md)). Two matching offers are `CAPABILITY_AMBIGUOUS`. |
 | A common interface with several implementations | A capability ID is at the same time the interface and its owner. Documents, Spreadsheets and Presentations share one [contract](../../contracts/capabilities/office-resources.openapi.json) under three IDs, and Mail and Files name all three. A fourth provider needs a new release of both. |
 | Calls from one application's server to another | Calls go through a member's browser and session. The Gateway accepts a session or a connected device, not a workload. A workload has no network path to another one. |
-| Work without a member | No grant has an application as its holder. [0098](0098-background-access.md) answers only which **members** may use the caller's own route. |
+| Work without a member | No grant has an application as its holder. [0098](../Done/0098-background-access.md) answers only which **members** may use the caller's own route. |
 | One view for the administrator | The Capability providers page shows the providers, not who uses whom. |
 
 ## One singleton, and where it lives
@@ -157,7 +157,7 @@ Installation shows what a package provides and uses. **Installing it grants no c
 | [Contextual actions](../../contracts/contextual-actions-v1.md) (0042) | Many plugins add a menu action to a host. In the browser, text values only, opens the provider's page. | Stays. It opens, it does not call or show content. |
 | [Recipient discovery](../../contracts/recipient-discovery/v1.md) | A platform service with its own admission | Stays. It is the model for a call on behalf of a member. |
 | Declared events | Fields in the manifest. No component publishes or consumes one. | Stay unused. One event for many applications is a later question. |
-| [0098](0098-background-access.md) | Which members may use my own route now | Stays, and is needed for work that belongs to a member |
+| [0098](../Done/0098-background-access.md) | Which members may use my own route now | Stays, and is needed for work that belongs to a member |
 | Mail scheduling for Calendar | Calendar sends through Mail from the member's browser | Stays. It acts on a member's deliberate action. |
 | Contacts lookup for Mail and Calendar | One address book, in the browser | Stays |
 | Files storage and pickers; Office resources for Mail and Files | Fixed list of three editors, bytes through the browser | Can move later to one interface with **many** providers. The old IDs stay for as long as the major version is supported. |
