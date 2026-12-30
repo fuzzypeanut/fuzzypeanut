@@ -98,17 +98,29 @@ A key must end with the access under which it was entered. Two things are easy t
 
 1. When a member saves a key, the plugin asks Authorization for a **hold** on this member's access to its route. It is a random ID, and the plugin stores it with the key.
 2. The hold ends for good with the first change that takes the access away: the membership ends, a permission of the member, a group or the organization goes, or the account is disabled. Getting the access back does not bring the hold back. A new one has another ID.
-3. Before it uses a key, and for all keys at its start and once a minute, the plugin asks which holds still stand. It deletes the keys of all others. Without an answer it uses none and deletes none.
+3. The plugin asks about the hold before **every** use of a key, and about all holds at its start and once a minute. The question can name up to 100 holds. For each one the answer is **standing**, **ended** or **unknown**.
+
+| Answer | The plugin |
+| --- | --- |
+| standing | May use the key for the next 4 seconds |
+| ended | Deletes the key |
+| unknown, an error or no answer | Uses the key for nothing, and deletes nothing |
+
+**Longest time until a key is deleted:** one minute after the access ended, while the plugin runs and Authorization answers. Otherwise it is deleted with the first answer after that. Until then it is stored sealed, and not used.
 
 | Rule | How |
 | --- | --- |
-| No change is missed | The database keeps each changed policy in the transaction of the change, as long as somebody has a hold in that organization. Authorization goes through them in order before it answers, and then deletes them. |
-| A change is never applied twice | A hold that ended no longer exists |
-| The plugin was disabled or away | Nothing waits for it. Its first question tells everything. |
+| No change is missed | The database keeps each changed policy in the transaction of the change, as long as somebody has a hold in that organization. Authorization goes through them in order before it answers, and by itself once a minute, and then deletes them. |
+| The operator's ceiling | It is a file and no part of the policy. Authorization checks all holds against it at each start. |
+| An interruption counts, even a short one | A hold that ended stays ended. This covers somebody who left and came back, was removed from a group and added again, or was switched off and on. |
+| The plugin was disabled or away | Nothing waits for it. Its first question tells everything. Disabling the plugin does not end a hold. |
 | Disabled account | Identity counts how often an account was disabled. The hold remembers the number. |
-| Another plugin | Its holds are not known to this one, and are answered like ended ones |
+| Restored backup | The hold also remembers the [mark of the data](#after-a-restored-backup). After a restore every hold has ended, because the data does not know what happened since the backup. |
+| What a plugin learns | Only about its own organization, its own routes and permissions, and members that it names itself. A hold of another plugin is unknown to it, like one that never existed. |
 
-An uninstalled plugin loses its permissions, so its members' holds end, and their keys are deleted after a new installation. A changed version of the plugin's route ends them too.
+This is a question for every plugin that keeps something for a member, not only for AI.
+
+An uninstalled plugin loses its permissions, so its members' holds end, and their keys are deleted after a new installation. A release that replaces the permission of the route, or changes the version of the route, ends them too, although nobody lost access. The AI plugin should therefore keep both. If it cannot, its page tells the member why the key must be entered again.
 
 Contract: `openAccessHolds` and `checkAccessHolds` in [Authorization](../../contracts/authorization/v1.openapi.json).
 

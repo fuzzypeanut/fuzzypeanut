@@ -217,7 +217,10 @@ If your application keeps something that a member entered for themselves, such a
 
 1. When it is saved, call `openAccessHolds` and store the `holdId` with it.
 2. Before each use, call `checkAccessHolds`. The answer is usable for 4 seconds. Without an answer, do not use the secret.
-3. At the start and once a minute, check all holds, at most 100 in a question, and delete what belongs to a hold that no longer stands. Never delete because a question failed.
+3. At the start and regularly, at least once an hour, check all holds, at most 100 in a question. Delete what belongs to a hold that is `ended`, also if the member has access again.
+4. For `unknown`, an error or no answer: do not use the secret, and do not delete it.
+
+A release of your application that replaces the permission or changes the version of the route ends the holds too.
 
 Also call `readDataMark` at each start. If the mark differs from the one that you stored, somebody put an older backup back, so your data can hold a secret that a member has deleted since. Decide what must then be deleted or confirmed again, and store the new mark in the same transaction.
 
