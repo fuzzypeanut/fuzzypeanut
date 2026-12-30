@@ -74,7 +74,8 @@ images are those that GitHub built, Shell and Gateway for #314 (run 52614193395)
 
 **This step has not passed on GitHub's hosted runner, and has not run there with this code.** Run 52640985545 tested #315 with a change of the Shell that
 was then taken out, and failed on both targets in this step: a runner with about four processors also carries the 18
-browsers. No edit was lost there. On four processors of the development host, stack and browsers together, that Shell loaded
+browsers. No edit was lost in Documents and Spreadsheets; Presentations gave no result, because its page did not finish
+loading. For the following comparison this repository has no evidence file. On four processors of the development host, stack and browsers together, that Shell loaded
 its pages again 326 and 307 times, and the test failed twice. The Shell of 1.0 did so 19 times in its one run there, and the
 test passed: edits reached the other members after 3 to 7 s (median) and after up to 66 s, and none was lost. A small server whose
 members use their own computers was not measured.

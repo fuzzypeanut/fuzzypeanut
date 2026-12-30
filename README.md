@@ -190,7 +190,7 @@ Start with the [developer guide](docs/developer-guide.md).
 - **Development signing identity.** First-party packages use the official `org.fuzzypeanut` namespace, but each installation still signs them with its own local development publisher key until the official release key is published ([PRD 0040](prds/Todo/0040-official-container-distribution.md)).
 - **Office compatibility** is limited to tested subsets of DOCX, ODT, XLSX, CSV, PPTX and ODP, through each editor's own import and export. Copies sent through Files and Mail use FuzzyPeanut's native formats only ([details](#how-the-applications-work-together)).
 - **Mail** is currently a client for existing providers. OAuth sign-in for public providers is not implemented yet, and testing used a synthetic mail server. Integrated domain mail hosting is planned and will remain optional.
-- **Not tested:** ARM64 hardware, a power failure of the machine, and more members at once than in the tests (six in each of three editors).
+- **Not tested:** ARM64 hardware, a power failure of the machine, more members at once than in the tests (six in each of three editors), and several members at once in a workbook of more than 60,000 cells.
 - **Accessibility:** automated checks pass, but manual screen-reader review is open.
 
 ## Roadmap
