@@ -216,6 +216,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         trust = {f"live-{name}": {"public_key_file": files[name], "scopes": [scope]} for name, scope in (("writer", "audit:write"), ("reader", "audit:read"))}
         for name, entry in trust.items():
             subprocess.run([audit, "workload-key", "admit", "fixture", name, entry["public_key_file"]], env=audit_admin, check=True)
+        trust["live-writer"]["keys"] = {"default": trust["live-writer"].pop("public_key_file")}  # The writer names its key.
         (folder / "live-audit-trust").write_text(json.dumps(trust))
         start_audit = lambda: run(audit, 8448, FP_DATABASE_URL_FILE=database("first", "audit", "runtime"), FP_AUDIT_LISTEN="127.0.0.1:8448",
             FP_WORKLOAD_TRUST_FILE=folder / "live-audit-trust")

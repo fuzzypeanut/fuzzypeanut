@@ -506,11 +506,13 @@ def main():
                     if db.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NULL").fetchone() == (0,):
                         break
                     time.sleep(0.2)
-                stored = db.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code FROM service_event").fetchall()
+                # Also the record of an application in another organization, which goes to the ledger of that one.
+                stored = db.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code,organization_id FROM service_event").fetchall()
+                assert {row[7] for row in stored} == {ORG, "elsewhere"}
                 assert {row[0] for row in stored} == set(Audit.records), (len(stored), len(Audit.records))
-                for event, action, target, consumer, provider, actor, code in stored:
+                for event, action, target, consumer, provider, actor, code, organization in stored:
                     call, record = action == "fp.services.call", Audit.records[event]
-                    wanted = {"id": event, "requestId": event, "organizationId": ORG, "action": action, "target": target or consumer,
+                    wanted = {"id": event, "requestId": event, "organizationId": organization, "action": action, "target": target or consumer,
                               "actorId": consumer if call else actor or "fp.authorization", "outcome": "denied" if call else "success",
                               "occurredAt": record["occurredAt"], **({"code": code} if call else {"consumer": consumer, "provider": provider})}
                     assert record == wanted, (record, wanted)
