@@ -3,6 +3,7 @@ mod connections;
 mod membership;
 mod appearance;
 mod devices;
+mod on_behalf;
 mod operator;
 mod pool;
 mod trust;
@@ -39,6 +40,7 @@ struct App {
     trust: Trust,
     capacity: capacity::Capacity,
     delegation: Option<(String, EncodingKey, Option<String>)>,
+    delegation_verifier: Option<jsonwebtoken::DecodingKey>,
     enrollment_provider: Option<String>,
     membership_delivery: bool,
 }
@@ -240,8 +242,15 @@ fn session_digest(handle: &str) -> Option<[u8;32]> {
 
 async fn current_session(db: &PgPool, digest: [u8;32], organization: Option<&str>)
     -> Result<Option<(Uuid, DateTime<Utc>, String)>, sqlx::Error> {
-    sqlx::query_as::<_, (Uuid, DateTime<Utc>, String)>("
-        SELECT s.user_id,s.expires_at,s.display_name FROM current_platform_session s
+    Ok(referenced_session(db, digest, organization).await?.map(|(actor, expires, name, _)| (actor, expires, name)))
+}
+
+/// The session, with the random reference that a delegation names it by.
+async fn referenced_session(db: &PgPool, digest: [u8;32], organization: Option<&str>)
+    -> Result<Option<(Uuid, DateTime<Utc>, String, Uuid)>, sqlx::Error> {
+    sqlx::query_as::<_, (Uuid, DateTime<Utc>, String, Uuid)>("
+        SELECT s.user_id,s.expires_at,s.display_name,(SELECT session_ref FROM platform_session WHERE digest=s.digest)
+        FROM current_platform_session s
         WHERE s.digest=$1
           AND ($2::varchar IS NULL OR NOT EXISTS (SELECT 1 FROM organization_auth_policy WHERE organization_id=$2 AND restricted)
             OR EXISTS (SELECT 1 FROM organization_provider WHERE organization_id=$2 AND provider_id=s.provider_id))")
@@ -401,7 +410,8 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         return invalid();
     }
     if let Some(value) = &body.command_digest {
-        if body.action != "platform.settings.server.manage" || body.resource_owner != "fp.authorization"
+        if !matches!(body.action.as_str(), "platform.settings.server.manage" | "platform.connections.manage")
+            || body.resource_owner != "fp.authorization"
             || body.resource_type != "platform.organization" || body.resource_id != body.organization_id
             || body.capability_version != "1.0.0" || value.len() != 43
             || !URL_SAFE_NO_PAD.decode(value).is_ok_and(|bytes| bytes.len() == 32) {
@@ -412,11 +422,13 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
     // Start the revocation window before reading session state. Leave a second
     // of the five-second bound for the downstream check and its response.
     let checked_at = Utc::now().timestamp();
-    let (actor,expires,_) = match current_session(&app.db,digest,Some(&body.organization_id)).await {
+    let (actor,expires,_,session) = match referenced_session(&app.db,digest,Some(&body.organization_id)).await {
         Ok(Some(actor)) => actor,
         Ok(None) => return unauthorized(),
         Err(_) => return unavailable(),
     };
+    // Only a delegation for an application's route can be turned into one for another application.
+    let session = (body.resource_type == "platform.route" && !body.action.starts_with("platform.")).then_some(session);
     let membership = if let Some(target) = body.membership {
         if body.action != "platform.organizations.members.add" || body.resource_owner != "fp.authorization"
             || body.resource_type != "platform.organization" || body.resource_id != body.organization_id
@@ -441,7 +453,7 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         "iat":checked_at,"nbf":checked_at,"exp":expiry,"scope":"authorization:check",
         "organization_id":body.organization_id,"action":body.action,"resource_owner":body.resource_owner,
         "resource_type":body.resource_type,"resource_id":body.resource_id,"capability_version":body.capability_version,
-        "delegated_by":claims.iss,"membership":membership,"command_digest":body.command_digest
+        "delegated_by":claims.iss,"membership":membership,"command_digest":body.command_digest,"session_ref":session
     }),key);
     match token {
         Ok(token) => response(StatusCode::OK,json!({"proof":token})),
@@ -530,10 +542,12 @@ async fn main() -> Result<()> {
             let trust_file = env::var("FP_WORKLOAD_TRUST_FILE").context("FP_WORKLOAD_TRUST_FILE required")?;
             let trust = Trust::load(Path::new(&trust_file))?;
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await?;
-            let delegation = match (env::var("FP_DELEGATION_ISSUER"),env::var("FP_DELEGATION_KEY_FILE")) {
-                (Ok(issuer),Ok(file)) if identifier(&issuer) =>
-                    Some((issuer, EncodingKey::from_ed_pem(&fs::read(file)?)?, env::var("FP_DELEGATION_KEY_ID").ok())),
-                (Err(env::VarError::NotPresent),Err(env::VarError::NotPresent)) => None,
+            let (delegation, delegation_verifier) = match (env::var("FP_DELEGATION_ISSUER"),env::var("FP_DELEGATION_KEY_FILE")) {
+                (Ok(issuer),Ok(file)) if identifier(&issuer) => {
+                    let pem = fs::read(file)?;
+                    (Some((issuer, EncodingKey::from_ed_pem(&pem)?, env::var("FP_DELEGATION_KEY_ID").ok())), Some(on_behalf::verifier(&pem)?))
+                }
+                (Err(env::VarError::NotPresent),Err(env::VarError::NotPresent)) => (None, None),
                 _ => bail!("invalid delegation signer configuration"),
             };
             let membership = membership::Delivery::from_env(delegation.as_ref())?;
@@ -578,13 +592,14 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/organization-authentication",
                     post(accounts::organization_authentication).layer(DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/identity/delegations", post(delegate))
+                .route("/internal/v1/identity/delegations/on-behalf", post(on_behalf::delegate).layer(DefaultBodyLimit::max(16*1024)))
                 .route("/internal/v1/identity/devices/issue",post(devices::issue))
                 .route("/internal/v1/identity/devices/manage",post(devices::manage))
                 .route("/internal/v1/identity/devices/access",post(devices::access))
                 .route("/internal/v1/identity/workloads/readiness-proof", post(workload_readiness))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: capacity::Capacity::new(64, 56, 256),
+                .with_state(Arc::new(App { db, trust, delegation, delegation_verifier, membership_delivery, capacity: capacity::Capacity::new(64, 56, 256),
                     enrollment_provider: env::var("FP_ENROLLMENT_PROVIDER_ID").ok().filter(|id| identifier(id)) }));
             let addr: SocketAddr = env::var("FP_IDENTITY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             connections::bind(addr, tls).serve(app.into_make_service()).await?;

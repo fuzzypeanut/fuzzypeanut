@@ -210,6 +210,9 @@ What they settle beyond the design:
 | Step | Evidence | Open |
 | --- | --- | --- |
 | AS-01, Registry and `fp plugin validate` (2026-12-30): manifest checks, migration 0050, `services/resolve`, `catalog service-providers` | Unit tests of Registry and CLI. Registry conformance against PostgreSQL with signed packages: two providers for a `many` use, a `one` use without a selection, another organization, a provider before and after activation, a withdrawn approval, installation numbers. | The HTTP endpoint with the Gateway's proof is tested with the Gateway step. Selecting a provider for an interface in the Administrative Shell has no live test yet. |
+| AS-02, Authorization (2026-12-30): migration 0020, grants, single-use proofs, call tokens, limits, the depth of a chain, records for Audit | The whole Authorization suite against PostgreSQL (`components/authorization/tests/run.sh`), with `service_calls.py`: confirmation only by the administrative Gateway, repeated proof and token, withdrawal during a call, set aside, restore and purge with a held event, limits, a withdrawn key, a failing database. | The upgrade test with an image of the previous release. The records are written, but nothing delivers them to Audit yet. |
+| AS-02, Identity (2026-12-30): migration 0030, delegation on behalf of a member | The whole Identity suite against PostgreSQL (`components/identity/tests/run.sh`): three applications in a row and a fourth, foreign and changed delegations, a platform route, a signed-out session. | The upgrade test with an image of the previous release. |
+| AS-03, Python SDK (2026-12-30) | Unit tests with the vectors of the contract, and the transport against a TLS server that ends connections in different ways. | It has not run against the Gateway and Authorization. |
 
 Tests that the security review of the contracts asks for:
 
