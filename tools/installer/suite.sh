@@ -6,7 +6,7 @@
 #            | renew-enrollment | recover-administrator | reissue-certificates [--if-due] | renew-data-mark | mail-servers FILE
 #            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
 #            | outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off
-#              | calendar-subscriptions add|remove HOST]
+#              | calendar-subscriptions add|remove HOST | model-servers FILE|off]
 #            | grant-administration APPLICATION
 #            | update [--approve-input PLUGIN:egress|secret:NAME ...]
 #            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
@@ -55,8 +55,8 @@
 #   FP_OIDC_CA_FILE  the certificate authority of the provider's TLS certificate    default: the public web roots
 #   FP_OIDC_STEP_UP_ACR  an acr value the provider must report for appointing an administrator (Compose) default: none
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
-#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET, FP_FILES_EXTERNAL_SUBNET and
-#                    FP_CONTACTS_MIGRATION_SUBNET give the egress networks their subnets
+#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET, FP_FILES_EXTERNAL_SUBNET,
+#                    FP_CONTACTS_MIGRATION_SUBNET and FP_MODELS_SUBNET give the egress networks their subnets
 #
 # Every stage records its completion under FP_HOME/state, so rerunning install after an interruption resumes and
 # rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
@@ -258,6 +258,11 @@ egress_networks() {
     egress_network calendar calendar "$(calendar_subscriptions_open)" "${FP_CALENDAR_SUBNET:-}"
     egress_network files files-external "$FP_FILES_EXTERNAL_STORAGE" "${FP_FILES_EXTERNAL_SUBNET:-}"
     egress_network contacts contacts-migration "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}"
+    egress_network ai models "$(model_servers_open)" "${FP_MODELS_SUBNET:-}"
+}
+# Whether the operator allowed the AI plugin any server with outside-access, kept as {public, servers: [{host, port, cidrs}]}.
+model_servers_open() {
+    if [[ -s "$state/model-servers.json" ]] && jq -e '.public or .servers != []' "$state/model-servers.json" >/dev/null; then echo 1; else echo 0; fi
 }
 # The calendar servers approved with outside-access, as [{origin, cidr, ports}]. Without any, Calendar's network is closed.
 calendar_subscriptions_open() {
@@ -311,7 +316,9 @@ show_outside_access() {
     printf '%-24s %s\n' mail-public-hosts "$(on_off "$FP_MAIL_PUBLIC_HOSTS")" \
         files-external-storage "$(on_off "$FP_FILES_EXTERNAL_STORAGE")" \
         calendar-subscriptions "$([[ "$(calendar_subscriptions_open)" == 0 ]] && echo off ||
-            jq -r '[.[] | "\(.origin) (\(.cidr | split("/")[0]))"] | join(", ")' "$state/calendar-subscriptions.json")"
+            jq -r '[.[] | "\(.origin) (\(.cidr | split("/")[0]))"] | join(", ")' "$state/calendar-subscriptions.json")" \
+        model-servers "$([[ "$(model_servers_open)" == 0 ]] && echo off ||
+            jq -r '[(if .public then "public hosts" else empty end), (.servers[] | "\(.host):\(.port)")] | join(", ")' "$state/model-servers.json")"
     echo "Contacts' import sources: $(on_off "$FP_CONTACTS_MIGRATION") (contacts-migration-access)"
 }
 certificates() {
@@ -778,7 +785,8 @@ approve_inputs() {
         "$(docker network inspect "${project}_storage" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_calendar" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_files-external" --format '{{.Id}}')" \
-        "$(docker network inspect "${project}_contacts-migration" --format '{{.Id}}')"
+        "$(docker network inspect "${project}_contacts-migration" --format '{{.Id}}')" \
+        "$(docker network inspect "${project}_models" --format '{{.Id}}')"
 }
 
 # The installation's local directory source (PRD 0031 increment 7). Signs APP's build with the local
@@ -936,7 +944,8 @@ record_workload() {
 follow_workloads() {
     local installs app request fence
     installs=$(registry native-installs "$FP_ORGANIZATION" "$fp_target" 2>/dev/null) || return 0
-    for app in "${apps[@]}"; do
+    # The AI plugin has a record once outside-access has restarted it.
+    for app in "${apps[@]}" ai; do
         [[ -f "$state/workload-$app" ]] || continue
         # The Registry lists only installations whose fence may still run, oldest generation first.
         read -r request fence < <(jq -r --arg plugin "org.fuzzypeanut.$app" \
@@ -1890,7 +1899,7 @@ teardown() {
     dc down --remove-orphans >/dev/null 2>&1 || true
     # What comes next may be older, or an earlier release that takes an existing network as it is. start creates them.
     local network
-    for network in mail calendar files-external contacts-migration; do
+    for network in mail calendar files-external contacts-migration models; do
         [[ "$(docker network inspect "${project}_$network" --format '{{.Internal}}' 2>/dev/null)" != false ]] ||
             docker network rm "${project}_$network" >/dev/null 2>&1 ||
             echo "Warning: the network ${project}_$network could not be removed and still reaches outside. An earlier release would use it as it is." >&2
@@ -1930,6 +1939,10 @@ require_images() {
     [[ ${#missing[@]} == 0 ]] || fail "These images of revision $tag are not on this host: ${missing[*]}. Nothing was changed."
 }
 
+# The default applications among the records in a list of files. The one of the AI plugin, which outside-access makes, names
+# no image of this installer.
+recorded_applications() { sed -n '/^state\/workload-ai$/d; s|^state/workload-\([a-z-]*\)$|\1|p'; }
+
 # Fail, changing nothing, unless SOURCE is a complete, readable backup of revision REVISION whose images are present.
 check_backup() {
     local source=$1 revision=$2 tag
@@ -1946,7 +1959,7 @@ check_backup() {
         fi
     else
         # shellcheck disable=SC2046
-        require_images "$tag" $(tar tzf "$source/installation.tar.gz" | sed -n 's|^state/workload-\([a-z-]*\)$|\1|p')
+        require_images "$tag" $(tar tzf "$source/installation.tar.gz" | recorded_applications)
     fi
     check_objects "$source" || fail 'The storage in the backup is not complete. Nothing was changed.'
 }
@@ -2620,7 +2633,7 @@ remove_installation() {
         [[ -f "$settings" && "$home" != "$HOME" && "$home" != / ]] || fail "$home does not look like an installation directory."
         dc down --volumes --remove-orphans >/dev/null
         docker network rm "${project}_mail" "${project}_calendar" "${project}_files-external" \
-            "${project}_contacts-migration" >/dev/null 2>&1 || true
+            "${project}_contacts-migration" "${project}_models" >/dev/null 2>&1 || true
         docker run --rm --network none -v "$(dirname "$home"):/parent" --entrypoint sh "$postgres_image" -ec \
             'rm -rf "/parent/$1"' sh "$(basename "$home")"
         echo 'Removed the installation and deleted all of its data.'
@@ -2661,10 +2674,10 @@ case "${1:-}" in
     [[ -f "$state/directory" ]] || identity_preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_CONTACTS_MIGRATION=%q\nFP_CONTACTS_MIGRATION_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_CONTACTS_MIGRATION=%q\nFP_CONTACTS_MIGRATION_SUBNET=%q\nFP_MODELS_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
             "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" "$FP_FILES_EXTERNAL_STORAGE" \
             "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" \
-            "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
+            "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}" "${FP_MODELS_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
             "$FP_IDENTITY" "$FP_OIDC_ISSUER" "$FP_OIDC_CLIENT_ID" "$FP_OIDC_EGRESS" "$FP_OIDC_STEP_UP_ACR" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
@@ -2852,17 +2865,18 @@ case "${1:-}" in
     fi
     ;;
   outside-access)
-    # Show, allow or end the network access of Mail, Files and Calendar to servers outside this installation, and save
+    # Show, allow or end the network access of Mail, Files, Calendar and AI to servers outside this installation, and save
     # the choice for every later start, update and release (INSTALL.md, "Access to servers outside"). Safe to repeat,
     # also after an interruption.
     [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     if (( $# == 1 )); then show_outside_access; exit 0; fi
-    usage='Usage: suite.sh outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off | calendar-subscriptions add|remove HOST]'
+    usage='Usage: suite.sh outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off | calendar-subscriptions add|remove HOST | model-servers FILE|off]'
     if (( $# == 4 )) && [[ "$2" == calendar-subscriptions && "$3" =~ ^(add|remove)$ ]]; then server=${4#https://} server=${server%/}; else (( $# == 3 )) && server= || fail "$usage"; fi
     case $2 in
       mail-public-hosts) app=mail setting=FP_MAIL_PUBLIC_HOSTS ;;
       files-external-storage) app=files setting=FP_FILES_EXTERNAL_STORAGE ;;
       calendar-subscriptions) app=calendar setting= ;;
+      model-servers) app=ai setting= ;;
       *) fail "$usage" ;;
     esac
     [[ "$3" =~ ^(on|off)$ || -n "$server" ]] || [[ -z "$setting" && -f "$3" ]] || fail "$usage"
@@ -2872,9 +2886,14 @@ case "${1:-}" in
     refuse_unfinished_restore
     [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
         fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG. Nothing was changed."
-    [[ -f "$state/workload-$app" ]] || fail "${app^} is not installed. Nothing was changed."
+    # AI comes from the Administrative Shell, before or after its servers are listed.
+    [[ "$app" == ai || -f "$state/workload-$app" ]] || fail "${app^} is not installed. Nothing was changed."
     hold_repairs
     installs=$(installed_workloads) || fail 'The platform did not answer. Nothing was changed.'
+    if [[ "$app" == ai ]] && workload=$(grep ' org\.fuzzypeanut\.ai$' <<<"$installs" | tail -1); then
+        read -r request fence _ <<<"$workload"
+        record_workload ai "$request" "$fence" || fail 'The platform did not answer. Nothing was changed.'
+    fi
     follow_workloads
     scope=$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$app" </dev/null | tr -d '\r')
     if [[ -z "$setting" ]]; then
@@ -2886,12 +2905,12 @@ case "${1:-}" in
                 echo "${server%:*} has the address $address now."
                 change+=("$address")
             fi
-        elif [[ "$3" == off ]]; then servers='{"destinations": []}'; else servers=$(cat "$3"); fi
+        elif [[ "$3" == off ]]; then servers=$([[ "$app" == ai ]] && echo '{}' || echo '{"destinations": []}'); else servers=$(cat "$3"); fi
         docker run --rm -i --network none -e FP_TARGET -e FP_POD_CIDR -v "$FP_SECRETS_DIR:/owner" \
             -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py \
-            calendar-subscriptions "$scope" "$(id -u)" "${change[@]}" <<<"$servers" >"$state/calendar-subscriptions.json.partial" ||
-            { rm -f "$state/calendar-subscriptions.json.partial"; exit 1; }
-        mv "$state/calendar-subscriptions.json.partial" "$state/calendar-subscriptions.json"
+            "$2" "$scope" "$(id -u)" "${change[@]}" <<<"$servers" >"$state/$2.json.partial" ||
+            { rm -f "$state/$2.json.partial"; exit 1; }
+        mv "$state/$2.json.partial" "$state/$2.json"
     else
         save_setting "$setting" "$([[ "$3" == on ]] && echo 1 || echo 0)"
         [[ "$app" != mail ]] || configure mail-public-hosts "$scope" "$(id -u)"
@@ -2901,7 +2920,7 @@ case "${1:-}" in
         start_application "$app"
         echo "${app^} restarted. It may now reach:"
     else
-        echo "${app^} is disabled, so nothing was started. Once it is enabled, it may reach:"
+        echo "${app^} is not installed or disabled, so nothing was started. Once it is enabled, it may reach:"
     fi
     show_outside_access | grep "^$2 "
     ;;

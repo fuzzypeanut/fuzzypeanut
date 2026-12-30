@@ -218,6 +218,8 @@ chart_values() {
     # The calendar servers approved with suite.sh outside-access.
     [[ ! -s "$state/calendar-subscriptions.json" ]] ||
         chart_args+=(--set-json "calendarSubscriptions=$(jq -c 'map({cidr, ports})' "$state/calendar-subscriptions.json")")
+    [[ ! -s "$state/model-servers.json" ]] ||
+        chart_args+=(--set-json "modelServers=$(jq -c '{public, servers: [.servers[] | {cidrs, port}]}' "$state/model-servers.json")")
     # PRD 0041: FP_IDENTITY=oidc runs the two OIDC adapters (oidc-app, oidc-admin) instead of fp-auth and admin-auth,
     # with egress only to the approved address of the issuer's host.
     chart_args+=(--set-string "identity.provider=$FP_IDENTITY")

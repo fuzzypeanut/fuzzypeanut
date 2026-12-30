@@ -70,6 +70,9 @@ filesExternalStorage:
 # The calendar servers an operator approved with suite.sh outside-access calendar-subscriptions: Calendar may reach only
 # these addresses on these ports, for example [{cidr: 192.0.2.20/32, ports: [443]}]. suite.sh sets it.
 calendarSubscriptions: []
+# The model servers an operator allowed the AI plugin with suite.sh outside-access model-servers (PRD 0103): public HTTPS,
+# and each listed server's addresses on its port, for example {public: false, servers: [{cidrs: [10.1.2.3/32], port: 11434}]}.
+modelServers: {public: false, servers: []}
 # suite.sh contacts-migration-access on: Contacts may import from the origins an operator approved with suite.sh
 # contacts-migration (PRD 0055), over public HTTPS and on the ports of each pinned address, for example
 # [{cidr: 192.168.1.20/32, ports: [443]}]. suite.sh sets both.

@@ -163,7 +163,7 @@ Settings are optional environment variables. They are recorded at the first `ins
 | `FP_FILES_EXTERNAL_STORAGE` | unset | Set to `1` at the first install to let Files reach the external storage you approve with `files-external-storage` (section 8). By default Files reaches only the bundled storage. Afterwards `outside-access` changes it. |
 | `FP_CONTACTS_MIGRATION` | unset | Set to `1` at the first install to let Contacts reach the import sources you approve with `contacts-migration` (section 8). Afterwards `contacts-migration-access on` or `off` changes it. |
 | `FP_CARGO_JOBS` | `2` | Parallel Rust compiler jobs |
-| `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET`, `FP_CONTACTS_MIGRATION_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
+| `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET`, `FP_CONTACTS_MIGRATION_SUBNET`, `FP_MODELS_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
 
 Keep `FP_HOME` private and out of shared folders and Git. The installer creates it with owner-only permissions. Only the enrollment invitation is ever printed.
 
@@ -343,13 +343,14 @@ An update can also bring a route with a new permission that every member needs. 
 
 ### Access to servers outside
 
-Mail, Files and Calendar reach no server outside the installation until you allow it. Show and change this at any time:
+Mail, Files, Calendar and the AI plugin reach no server outside the installation until you allow it. Show and change this at any time:
 
 ```sh
 bash tools/installer/suite.sh outside-access                                  # show the current state
 bash tools/installer/suite.sh outside-access mail-public-hosts on             # or off
 bash tools/installer/suite.sh outside-access files-external-storage on        # or off
 bash tools/installer/suite.sh outside-access calendar-subscriptions add HOST  # or remove HOST, or off for all
+bash tools/installer/suite.sh outside-access model-servers FILE               # or off
 ```
 
 Each command restarts only the application concerned, on Compose and Helm. On Helm the command takes about a minute, because it waits until the old Pod, which still has the earlier access, has ended; the application is away for about ten seconds of it. The choice stays through restarts and updates and is part of the backup, so `restore` and `rollback` return to the choice of that backup. A disabled application stays disabled. On Compose this opens the application's own network, and the application itself connects only to the hosts it accepts. That network also reaches your local network, so an attacker who had taken over the application could too. On Helm a network policy also limits the addresses and ports. Contacts has its own command, `contacts-migration-access`.
@@ -366,6 +367,19 @@ Instead of `add`, `calendar-subscriptions FILE` replaces the whole list, with at
 {"destinations": [{"origin": "https://calendar.example.org", "address": "203.0.113.10"},
                   {"origin": "https://club.example.org:8443", "address": "203.0.113.20", "ca": "-----BEGIN CERTIFICATE-----\n..."}]}
 ```
+
+**Model servers for AI.** The AI plugin sends members' texts to language models. `FILE` lists the servers it may use, and an administrator chooses among them in AI. The command replaces the whole list. Without one the plugin runs but has no server. You can write the list before you install the plugin.
+
+```json
+{"allowPublicHosts": false,
+ "installation": {"hosts": ["office.example.com"], "addresses": ["203.0.113.7"]},
+ "servers": [{"name": "Our model", "host": "ollama", "port": 11434, "addresses": ["10.1.2.3"], "inside": true, "tls": false}]}
+```
+
+- `addresses` holds every address, or block of addresses, that the name may have. On Kubernetes, name the address of the Pod for a server in the cluster, not the one of its Service.
+- `inside` is `true` only if your organization runs the server and it passes no text on. FuzzyPeanut cannot check that. Members see it before they send anything.
+- `tls` is `true` unless you write `false`, which only a server inside may have. `ca` (PEM text) is for a certificate of your own authority.
+- `allowPublicHosts` lets an administrator also enter servers on the internet, always with TLS on port 443. It needs `installation`, the host names and public addresses of this installation, so that no connection leads back to it.
 
 ## 9. Start, stop, status and health
 
@@ -644,7 +658,7 @@ For a source checkout, `rollback` temporarily checks out the earlier revision's 
 
 `files-external-storage` works on Helm too. With `outside-access files-external-storage on` the chart's `fp-egress-profile-files-external-storage` policy lets Files reach public addresses on port 443. The chart can also admit destinations on your own network (`filesExternalStorage.privateCidrs` and `privatePorts`, default 443 and 9000), but `suite.sh` does not set these values yet, so with `suite.sh` on Helm external storage must be a public service.
 
-With `outside-access calendar-subscriptions` the chart's `fp-egress-profile-calendar-subscriptions` policy lets Calendar reach exactly the addresses and ports of the named servers.
+With `outside-access calendar-subscriptions` the chart's `fp-egress-profile-calendar-subscriptions` policy lets Calendar reach exactly the addresses and ports of the named servers. With `outside-access model-servers`, `fp-egress-profile-model-servers` does the same for the AI plugin, and admits public IPv4 addresses on port 443 if you allowed public hosts.
 
 ## 15. The private development deployment
 

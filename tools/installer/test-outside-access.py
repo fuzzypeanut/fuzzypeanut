@@ -1,5 +1,6 @@
-"""suite.sh outside-access: the approvals of Mail's public hosts and Calendar's servers, as configure.py validates and
+"""suite.sh outside-access: the approvals of Mail's public hosts, Calendar's servers and the AI plugin's, as configure.py validates and
 delivers them. Runs as root in a disposable container with an empty /owner and configure.py at /configure.py."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -34,7 +35,7 @@ refused = calendar(NONE)
 assert refused.returncode and "no approved inputs yet" in refused.stderr
 for app in ("mail", "calendar"):
     assert configure("inputs", app, scope, "0").returncode == 0
-assert configure("approvals", "household", *"abcde", helm=False).returncode == 0
+assert configure("approvals", "household", *"abcdef", helm=False).returncode == 0
 assert read(delivered) == read(profiles / "calendar-subscriptions.json") == NONE
 assert read(profiles / "mail-destinations.json")["allowPublicHosts"] is False
 
@@ -50,7 +51,7 @@ assert delivered.stat().st_mode & 0o777 == 0o440
 # A rerun of install, update or start keeps them.
 for helm in (False, True):
     assert configure("inputs", "calendar", scope, "0", helm=helm).returncode == 0
-    assert configure("approvals", "household", *"abcde", helm=helm).returncode == 0
+    assert configure("approvals", "household", *"abcdef", helm=helm).returncode == 0
 assert read(delivered) == read(profiles / "calendar-subscriptions.json") == approved
 print("PASS approved calendar servers are delivered and kept by a rerun")
 
@@ -101,3 +102,50 @@ for value in ("1", "0"):
     assert configure("mail-public-hosts", scope, "0", FP_MAIL_PUBLIC_HOSTS=value).returncode == 0
     assert read(mail) == read(profiles / "mail-destinations.json") == {"allowPublicHosts": value == "1", "providers": [household]}
 print("PASS Mail's public hosts are switched, and its private servers stay")
+
+assert configure("approvals", "household", helm=True).returncode == 0
+ai = root / "application-inputs" / \
+    ("fp-application-" + hashlib.sha256(b"fp.application.v1\0household\0org.fuzzypeanut.ai").hexdigest()[:48])
+copy, profile = ai / "egress.model-servers.json", profiles / "model-servers.json"
+other = root / "application-inputs" / "fp-application-other" / "egress.model-servers.json"
+assert read(copy) == read(profile) == {} and copy.stat().st_mode & 0o777 == 0o440
+print("PASS the AI plugin finds a list without a server before the operator writes one")
+
+
+def models(given, **settings):
+    return configure("model-servers", ai.name, "0", given=given if isinstance(given, str) else json.dumps(given), **settings)
+
+
+inside = {"name": "Our model", "host": "ollama", "port": 11434, "addresses": ["10.1.2.3"], "inside": True, "tls": False}
+outside = {"name": "Proxy", "host": "Proxy.example.test", "port": 443, "addresses": ["10.1.3.0/24", "fd12::5"], "inside": False, "ca": CA}
+own = {"hosts": ["office.example.test"], "addresses": ["203.0.113.7"]}
+other.parent.mkdir()
+other.write_text("{}")
+done = models({"allowPublicHosts": True, "installation": own, "servers": [inside, outside]})
+assert done.returncode == 0, done.stderr
+assert json.loads(done.stdout) == {"public": True, "servers": [
+    {"host": "ollama", "port": 11434, "cidrs": ["10.1.2.3/32"]},
+    {"host": "proxy.example.test", "port": 443, "cidrs": ["10.1.3.0/24", "fd12::5/128"]}]}
+written = read(copy)
+assert written == read(profile) == read(other)
+assert written["installation"] == {"hosts": own["hosts"], "addresses": ["203.0.113.7/32"]} and written["allowPublicHosts"] is True
+assert written["servers"][1] == {**outside, "host": "proxy.example.test", "addresses": ["10.1.3.0/24", "fd12::5/128"], "tls": True}
+for helm in (False, True):
+    assert configure("approvals", "household", *"abcdef", helm=helm).returncode == 0
+assert read(copy) == read(profile) == written
+print("PASS the list reaches every plugin that has the profile, and a rerun keeps it")
+for given in ("", "[]", "null", {"other": 1}, {"allowPublicHosts": True}, {"allowPublicHosts": 1}, {"servers": {}}, {"servers": [1]},
+              {"allowPublicHosts": True, "installation": {"hosts": [], "addresses": ["203.0.113.7"]}}, {"installation": {"hosts": []}},
+              {"servers": [inside, inside]}, {"servers": [{**inside, "port": n} for n in range(1, 34)]},
+              *({"servers": [{**inside, **change}]} for change in (
+                  {"inside": False}, {"inside": "yes"}, {"ca": CA}, {"tls": True, "ca": "x"}, {"port": 0}, {"port": "1"}, {"port": True}, {"name": ""},
+                  {"name": "a\nb"}, {"key": "x"}, {"host": "10.1.2.3"}, {"host": "https://ollama"}, {"host": "a..b"}, {"host": "ollama\n"}, {"host": 5},
+                  {"addresses": []}, {"addresses": "10.1.2.3"}, {"addresses": ["ollama"]}, {"addresses": [5]}, {"addresses": ["10.1.2.3/24"]},
+                  {"addresses": ["10.1.2.0/255.255.255.0"]}, {"addresses": ["127.0.0.1"]}, {"addresses": ["0.0.0.0/0"]}, {"addresses": ["169.254.169.254"]},
+                  {"addresses": ["::1"]}, {"addresses": ["::/0"]}, {"addresses": ["::ffff:10.1.2.3"]}, {"addresses": ["fe80::1%eth0"]}))):
+    answer = models(given)
+    assert answer.returncode and not answer.stdout and "Traceback" not in answer.stderr, (given, answer)
+assert read(copy) == read(profile) == read(other) == written
+print("PASS a list that the plugin could not read is refused and changes nothing")
+assert json.loads(models({}).stdout) == {"public": False, "servers": []} and read(copy)["servers"] == read(profile)["servers"] == []
+print("PASS off leaves the AI plugin no server")

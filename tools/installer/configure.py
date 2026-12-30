@@ -38,13 +38,15 @@ interruption converges on the same state. Nothing here prints a secret.
   calendar-subscriptions SCOPE UID [add ORIGIN ADDRESS | remove ORIGIN]
                                 replace the calendar servers Calendar may subscribe to with the JSON on standard input,
                                 or add or remove one; prints their origins, addresses and ports
+  model-servers SCOPE UID       replace the servers that the AI plugin may reach with the JSON on standard input, for every
+                                plugin bound to the profile; prints their addresses and ports
   audit-writers                 Identity's, fp_auth's (when installed), the Registry's and Authorization's Audit writer keys and Audit's trust in them,
                                 for installations created before those services wrote to Audit; keeps keys that exist
   provisioner                   the fp_provisioner password (operator/provisioner-password, for
                                 provision-provisioner.sh) and the controller's provisioner URL; makes the
                                 application input root and the workload credential root writable by the controller
                                 (PRD 0031)
-  approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK EXTERNAL_NETWORK MIGRATION_NETWORK]
+  approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK EXTERNAL_NETWORK MIGRATION_NETWORK MODELS_NETWORK]
                                 the operator's egress profiles (Compose: each network's ID and its destination
                                 document, which the controller delivers to a plugin bound to it); on Kubernetes
                                 profile names only, which the chart's fp-egress-profile-* policies enforce
@@ -834,6 +836,116 @@ def audit_writers():
     secure(root / "audit" / "trust.json", entries)
 
 
+def application_scope(organization, plugin):
+    """The name that the controller gives the inputs of a plugin (application-scope)."""
+    return "fp-application-" + sha256("\0".join(("fp.application.v1", organization, plugin)).encode()).hexdigest()[:48]
+
+
+def model_servers_document(scope):
+    """Where a plugin finds its list of model servers. Makes the directory as inputs does."""
+    target, uid = root / "application-inputs" / scope, root.stat().st_uid
+    target.parent.mkdir(exist_ok=True)
+    os.chown(target.parent, uid, 999)
+    target.parent.chmod(0o770)
+    target.mkdir(exist_ok=True)
+    os.chown(target, uid if KUBERNETES else 999, 999)
+    target.chmod(0o750)
+    return target / "egress.model-servers.json"
+
+
+def model_servers(scope, uid):
+    """Validate the operator's list of model servers (PRD 0103) and write it. The plugin refuses to start with an entry
+    that it cannot read, so the rules are at least as strict as its own. Prints what suite.sh keeps for the chart."""
+    import ipaddress
+    import re
+
+    def fields(value, needed, optional, what):
+        if not isinstance(value, dict) or not needed <= set(value) <= needed | optional:
+            raise SystemExit(f"{what} needs {', '.join(sorted(needed)) or 'nothing'}" + (f" and takes {', '.join(sorted(optional))}." if optional else "."))
+        return value
+
+    label = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+
+    def host_name(value):
+        host = value.lower() if isinstance(value, str) and value.isascii() else ""
+        if len(host) > 253 or not re.fullmatch(rf"{label}(\.{label})*", host) or host.rsplit(".", 1)[-1][0].isdigit():
+            raise SystemExit(f"{value}: a host must be a name, not an address or a URL.")
+        return host
+
+    def block(value, host):
+        try:
+            net = ipaddress.ip_network(value) if isinstance(value, str) and "%" not in value else None
+        except ValueError:
+            net = None
+        # Other notations of an IPv4 address, and address blocks with a mask instead of a length.
+        if net is None or "/" in value and not value.rsplit("/", 1)[1].isdigit() or net.version == 6 and any(
+                net.overlaps(ipaddress.ip_network(other)) for other in ("::ffff:0:0/96", "64:ff9b::/96")):
+            raise SystemExit(f"{host}: addresses must be IPv4 or IPv6 addresses, or blocks such as 10.1.2.0/24.")
+        return net
+
+    try:
+        given = json.load(sys.stdin)
+    except ValueError:
+        raise SystemExit('Expected JSON of the form {"servers": [...]}; see INSTALL.md.') from None
+    fields(given, set(), {"allowPublicHosts", "installation", "servers"}, "The file")
+    public, servers = given.get("allowPublicHosts", False), given.get("servers", [])
+    if type(public) is not bool:
+        raise SystemExit("allowPublicHosts must be true or false.")
+    if not isinstance(servers, list) or len(servers) > 32:
+        raise SystemExit("servers must be a list of at most 32 servers.")
+    document = {"allowPublicHosts": public, "servers": []}
+    if "installation" in given:
+        own = fields(given["installation"], {"hosts", "addresses"}, set(), "installation")
+        if not all(isinstance(own[name], list) for name in own):
+            raise SystemExit("installation needs lists of hosts and addresses.")
+        document["installation"] = {"hosts": [host_name(host) for host in own["hosts"]],
+                                    "addresses": [str(block(value, "installation")) for value in own["addresses"]]}
+    if public and not all(document.get("installation", {}).get(name) for name in ("hosts", "addresses")):
+        raise SystemExit("allowPublicHosts needs installation, with the host names and public addresses of this installation.")
+    never = [ipaddress.ip_network(value) for value in (
+        "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3", "100.100.100.200", "::", "::1", "fe80::/10", "ff00::/8",
+        "fd00:ec2::254", "fd20:ce::254")]
+    seen, approved = set(), []
+    for entry in servers:
+        fields(entry, {"name", "host", "port", "addresses", "inside"}, {"tls", "ca"}, "Each server")
+        host, port, name, tls = host_name(entry["host"]), entry["port"], entry["name"], entry.get("tls", True)
+        if type(port) is not int or not 0 < port < 65536:
+            raise SystemExit(f"{host}: port must be a number from 1 to 65535.")
+        if not isinstance(name, str) or not 0 < len(name) <= 100 or not name.isprintable():
+            raise SystemExit(f"{host}: name must have 1 to 100 characters.")
+        if type(entry["inside"]) is not bool or type(tls) is not bool:
+            raise SystemExit(f"{host}: inside and tls must be true or false.")
+        if not tls and (not entry["inside"] or "ca" in entry):
+            raise SystemExit(f"{host}: only a server inside can do without TLS, and it takes no ca.")
+        if (host, port) in seen:
+            raise SystemExit(f"{host}:{port} is listed twice.")
+        seen.add((host, port))
+        if not isinstance(entry["addresses"], list) or not 0 < len(entry["addresses"]) <= 32:
+            raise SystemExit(f"{host}: addresses must be a list of 1 to 32 addresses.")
+        blocks = [block(value, host) for value in entry["addresses"]]
+        if any(net.version == other.version and net.overlaps(other) for net in blocks for other in never):
+            raise SystemExit(f"{host}: this address is never a model server.")
+        server = {"name": name, "host": host, "port": port, "addresses": [str(net) for net in blocks],
+                  "inside": entry["inside"], "tls": tls}
+        if "ca" in entry:
+            server["ca"] = certificate_authority(host, entry["ca"])
+        document["servers"].append(server)
+        approved.append({"host": host, "port": port, "cidrs": server["addresses"]})
+    data = json.dumps(document)
+    if len(data) > 250_000:  # The controller delivers at most 256 KiB.
+        raise SystemExit("The list is too long.")
+    # Every plugin that was given the profile has a copy. On Kubernetes the installer writes it, also before the installation.
+    copies = set((root / "application-inputs").glob("*/egress.model-servers.json"))
+    if KUBERNETES:
+        copies.add(model_servers_document(scope))
+    for copy in sorted(copies):
+        secure(copy, data, 0o440, int(uid))
+    profile = root / "controller" / "egress" / "model-servers.json"
+    if profile.exists():
+        secure(profile, data)
+    print(json.dumps({"public": public, "servers": approved}))
+
+
 def destinations():
     """The operator's destination document of each egress profile, which the controller delivers on Compose as
     egress.<profile>.json to every plugin bound to the profile. Operator changes, such as mail-servers, are kept."""
@@ -846,6 +958,7 @@ def destinations():
     external = directory / "files-external-storage.json"
     migration = directory / "contacts-migration.json"
     calendar = directory / "calendar-subscriptions.json"
+    models = directory / "model-servers.json"
     documents = {
         # Contacts' direct imports: none until the operator approves sources with contacts-migration.
         "contacts-migration": json.loads(migration.read_text()) if migration.exists() else {"destinations": []},
@@ -857,19 +970,25 @@ def destinations():
                                      prefix="files", memberQuotaBytes=10 * 1024 ** 3),
         # Calendar's subscriptions: none until the operator lists calendar servers with outside-access.
         "calendar-subscriptions": json.loads(calendar.read_text()) if calendar.exists() else {"destinations": []},
+        # The AI plugin's servers: none until the operator lists them with outside-access.
+        "model-servers": json.loads(models.read_text()) if models.exists() else {},
     }
     for profile, document in documents.items():
         secure(directory / f"{profile}.json", json.dumps(document))
 
 
 def approvals(organization, mail_network="", storage_network="", calendar_network="", external_network="",
-              migration_network=""):
+              migration_network="", models_network=""):
     # On Kubernetes a profile names no network: the operator's fp-egress-profile-* policies grant its destinations.
     networks = dict(zip(("mail-destinations", "files-object-storage", "calendar-subscriptions", "files-external-storage",
-                         "contacts-migration"),
-                        (mail_network, storage_network, calendar_network, external_network, migration_network)))
+                         "contacts-migration", "model-servers"),
+                        (mail_network, storage_network, calendar_network, external_network, migration_network, models_network)))
     # Applications installed from a source carry their egress bindings in their approval, so no approvals list.
     if KUBERNETES:
+        # The AI plugin comes from the Administrative Shell and needs its document from the start: no server by default.
+        delivered = model_servers_document(application_scope(organization, NAMESPACE + "ai"))
+        if not delivered.exists():
+            secure(delivered, "{}", 0o440, root.stat().st_uid)
         secure(root / "controller" / "application-inputs.json", {"egressProfiles": {profile: {} for profile in networks}})
         return
     destinations()
@@ -882,7 +1001,7 @@ COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, b
                 administration=administration, installed=installed, directory=directory, inputs=inputs, approvals=approvals,
                 **{"mail-servers": mail_servers, "files-external-storage": files_external_storage,
                    "contacts-migration": contacts_migration, "mail-public-hosts": mail_public_hosts,
-                   "calendar-subscriptions": calendar_subscriptions,
+                   "calendar-subscriptions": calendar_subscriptions, "model-servers": model_servers,
                    "audit-writers": audit_writers, "authorization-controller": authorization_controller,
                    "settings-gateway": settings_gateway, "services-gateway": services_gateway})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

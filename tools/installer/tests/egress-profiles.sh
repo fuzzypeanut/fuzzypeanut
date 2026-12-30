@@ -17,9 +17,10 @@ docker run --rm --network none --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,mode=1
     --set mailPublicHosts=true --set-json 'mailPrivateServers=[{"cidr":"10.0.0.8/32","ports":[993]}]' \
     --set filesExternalStorage.enabled=true --set-json 'filesExternalStorage.privateCidrs=["10.0.0.0/24"]' \
     --set-json 'calendarSubscriptions=[{"cidr":"192.88.99.10/32","ports":[8443]}]' \
-    --set contactsMigration.enabled=true --set-json 'contactsMigration.pinned=[{"cidr":"10.0.0.9/32","ports":[8443]}]' |
+    --set contactsMigration.enabled=true --set-json 'contactsMigration.pinned=[{"cidr":"10.0.0.9/32","ports":[8443]}]' \
+    --set-json 'modelServers={"public":true,"servers":[{"cidrs":["10.0.0.10/32"],"port":11434}]}' |
     awk 'BEGIN {RS="(^|\n)---\n"} /kind: NetworkPolicy/ && /\n  name: fp-egress-profile-/ {print "---"; print}' >"$work/profiles.yaml"
-for profile in mail-destinations files-external-storage calendar-subscriptions contacts-migration; do
+for profile in mail-destinations files-external-storage calendar-subscriptions contacts-migration model-servers; do
     grep -qx "  name: fp-egress-profile-$profile" "$work/profiles.yaml" ||
         { echo "the chart did not render the $profile profile" >&2; exit 1; }
 done

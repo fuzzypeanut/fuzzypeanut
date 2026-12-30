@@ -232,6 +232,31 @@ spec:
         {{- end }}
     {{- end }}
 {{- end }}
+{{- if or .Values.modelServers.public .Values.modelServers.servers }}
+---
+# The AI plugin reaches only the model servers an operator allowed (suite.sh outside-access model-servers). It connects only
+# to the hosts in its operator-written document.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fp-egress-profile-model-servers
+  namespace: {{ $workloads }}
+spec:
+  podSelector: {matchLabels: {egress.fuzzypeanut.io/model-servers: approved}}
+  policyTypes: [Egress]
+  egress:
+    {{- if .Values.modelServers.public }}
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8, {{ .Values.podCidr }}]}}]
+      ports: [{protocol: TCP, port: 443}]
+    {{- end }}
+    {{- range .Values.modelServers.servers }}
+    - to:
+        {{- range .cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{protocol: TCP, port: {{ int .port }}}]
+    {{- end }}
+{{- end }}
 {{- if .Values.contactsMigration.enabled }}
 ---
 # Contacts reads the import sources an operator approved (suite.sh contacts-migration) only while the operator allows it
