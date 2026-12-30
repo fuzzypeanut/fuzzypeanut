@@ -144,6 +144,20 @@ Each of the three kinds has a share for each item: up to 1 GiB, less when the hi
 
 A copy of a document, workbook or presentation that a member attaches to a message has at most 8 MiB.
 
+## Processors for the editors
+
+For up to 18 people who edit at the same moment, give the installation at least **4 processors** for itself. This is what was measured with Documents, Spreadsheets and Presentations in use at the same time and an edit every 2 to 3 seconds from each person. A processor here is a logical one, as the operating system counts them.
+
+| Processors for the servers | People at once in the three editors | Result |
+| --- | --- | --- |
+| 4 | 18 | Worked in all four runs, three with Docker Compose and one on Kubernetes. A change reached the others after 1.3 to 3.5 seconds (median). The servers used nearly all of the 4 processors, so other work on the machine needs more |
+| 2 | 7 | Worked in one run, with Docker Compose |
+| 2 | 18 | Did not work in one run, with Docker Compose: pages loaded again and again, and people could hardly edit |
+
+When there are too few processors, pages load again and again. Edits that are not saved yet stay in the local draft of the browser.
+
+Other numbers of people or processors were not measured, nor Mail and Calendar under the same load.
+
 ## Memory of the database
 
 One PostgreSQL serves the platform and all applications, with at most 2560 MiB. This is a limit, not a reservation. Documents, Spreadsheets and Presentations each let it build one large content at a time. Storing the largest workbook can take about 1,170 MiB there. If PostgreSQL runs out of memory, all applications stop until it has recovered.
