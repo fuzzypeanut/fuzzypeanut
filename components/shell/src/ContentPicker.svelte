@@ -45,13 +45,18 @@
     if (dialog.open) dialog.close()
     done(choice)
   }
+  function fail() {
+    withdraw()
+    phase = 'failed'
+    // The focus can have been in the application that is gone now.
+    if (!dialog.contains(document.activeElement)) dialog.querySelector<HTMLElement>('header button')?.focus()
+  }
   function choose(value: unknown) {
     // Without an action of the member in this dialog, the application decided and not the member.
     if (ended || controller.signal.aborted || !acted) return
     const choice = readChoice(value)
     if (choice) return finish(choice)
-    withdraw()
-    phase = 'failed'
+    fail()
   }
 
   async function start() {
@@ -74,9 +79,7 @@
       if (controller.signal.aborted) closing(Promise.resolve().then(() => handle.unmount()))
       else {mounted = handle; phase = 'ready'}
     } catch {
-      if (controller.signal.aborted) return
-      withdraw()
-      phase = 'failed'
+      if (!controller.signal.aborted) fail()
     }
   }
 

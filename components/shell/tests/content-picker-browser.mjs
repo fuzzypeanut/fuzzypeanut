@@ -140,6 +140,7 @@ try {
     await button(dialog, 'Choose badly').click()
     await dialog.getByText('The application could not offer its content.').waitFor()
     assert.equal(await button(dialog, 'Choose').count(), 0)
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Close')
     await button(dialog, 'Close').click()
     await until(async () => await output.textContent() === 'null', 'an unusable choice is no choice')
     // Storing a result can take longer than the browser remembers the click.

@@ -14,6 +14,7 @@ export {shell, appearance}
 export * as settings from './settings.js'
 export * as pluginSettings from './plugin-settings.js'
 export * as content from './content.js'
+export * as contentSources from './content-sources.js'
 
 export interface AuthenticationMethods {
   local: boolean
