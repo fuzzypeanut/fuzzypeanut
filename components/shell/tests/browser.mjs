@@ -2146,7 +2146,7 @@ try {
     await workspace.getByText('Workspace appearance saved.',{exact:true}).waitFor()
     console.log('PASS an unconfirmed workspace appearance finds its own stored change and is never reported as failed or changed by others')
     assert.equal(await orgPage.count(), 0)
-    const own = {organizations:['org-household'],organizationLabels:{'org-household':'Household Workspace'},actorId:credentials.actor}
+    const own = {organizations:['org-household'],organizationLabels:{'org-household':'Household Workspace'}}
     assert.deepEqual(await membership(), {...own, multipleOrganizations:false})
     const snapshot = async () => ({
       server:await get(),

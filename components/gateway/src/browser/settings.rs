@@ -44,8 +44,7 @@ impl Scope {
     }
 
     async fn routes(&self) -> Result<Vec<CandidateRoute>> {
-        let (mut routes, catalog) = catalog_routes(&self.app, &self.handle, &self.organization).await
-            .map_err(crate::plain)?;
+        let (mut routes, catalog) = catalog_routes(&self.app, &self.handle, &self.organization).await?;
         // Infrastructure providers have server and organization settings only. The workspace never lists them, and
         // they have no member whose values could be diagnosed.
         if self.member.is_none() && let Some(providers) = catalog.get("providers") {

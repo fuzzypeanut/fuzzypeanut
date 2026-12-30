@@ -663,8 +663,6 @@ async function sustain(name, adapter, seconds, restart) {
   const drafts = Array.from({length: 6}, () => [])
   // When each member's page was covered: [from, to], without the end while it still is.
   const covers = Array.from({length: 6}, () => [])
-  // How often the pages ask whether they may still show the application.
-  const questions = {'/api/v1/registry/contributions': 0, '/api/v1/session/organizations': 0}
   try {
     const people = (await accounts()).slice(0, 6)
     const contexts = await Promise.all(people.map(person => newContext(browser, person)))
@@ -679,10 +677,6 @@ async function sustain(name, adapter, seconds, restart) {
         if (message.text() === 'fp-cover off') { covers[index].at(-1)?.push(Date.now()); log(`member ${index} page uncovered`) }
       })
       page.on('pageerror', error => log(`member ${index} page error: ${error.message}`))
-      page.on('request', request => {
-        const path = new URL(request.url()).pathname
-        if (path in questions) questions[path]++
-      })
       page.on('response', response => {
         if (response.status() >= 400 && response.url().includes('org.fuzzypeanut.' + adapter.plugin)) {
           log(`member ${index} HTTP ${response.status()} ${response.request().method()} ${new URL(response.url()).pathname.split('.').at(-1)}`)
@@ -756,7 +750,7 @@ async function sustain(name, adapter, seconds, restart) {
       }
     }
     const shown = page => page.evaluate(() => performance.timeOrigin)
-    const deal = async index => {
+    const resume = async index => {
       if (!interrupted[index]) return
       interrupted[index] = false
       const page = pages[index]
@@ -828,13 +822,6 @@ async function sustain(name, adapter, seconds, restart) {
         await page.keyboard.press('Escape').catch(() => {})
         throw error
       }
-    }
-    // One after the other for each member: a second reload must not let two of them type in the same page at once.
-    const dealing = pages.map(() => Promise.resolve())
-    const resume = index => {
-      const turn = dealing[index].then(() => deal(index))
-      dealing[index] = turn.catch(() => {})
-      return turn
     }
 
     await restart.arrive()
@@ -950,7 +937,7 @@ async function sustain(name, adapter, seconds, restart) {
     const heap = await (await contexts[0].newCDPSession(pages[0])).send('Runtime.getHeapUsage')
     const result = {duration, members: 6, editors: adapter.editors, edits: edits.length, contentBytes: bytes, openMs,
       steadyMs: summary(times.steady), restartMs: summary(times.restart), awayMs: summary(times.away), recoveriesMs: recoveries.sort((a, b) => a - b), settledMs,
-      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, questions, covers: covers.flat().length,
+      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, covers: covers.flat().length,
       coveredMs: summary(covers.flat().map(([from, to = Date.now()]) => to - from)), untaken: untaken.length, late: late.length, recovered: recovered.length, divided: divided.length, lost: lost.length, vanished: vanished.length, restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
     measure(`${name} ${JSON.stringify(result)}`)
     await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, recovered, divided, lost, vanished, untaken, late, covers, replacements, events, saveStates, drafts, acknowledged,

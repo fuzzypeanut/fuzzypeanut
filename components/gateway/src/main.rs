@@ -3,7 +3,6 @@ mod browser;
 mod capability;
 mod connection;
 mod held;
-mod opened;
 mod places;
 mod readiness;
 mod sealed;
@@ -306,7 +305,6 @@ struct App {
     workloads: BTreeMap<String, Arc<Workload>>,
     dynamic: Option<DynamicWorkloads>,
     places: places::Places,
-    opened: opened::Opened,
     streams: Streams,
     uploads: Streams,
     answers: Streams,
@@ -438,7 +436,7 @@ impl App {
             registry_package_admission:config.registry_package_admission, controller_input_key,
             certificates_expire_at:config.certificates_expire_at.filter(|_| config.administration_only),
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, places: places::Places::new(), adapters: places::Adapters::new(), opened: opened::Opened::default(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
+            workloads, dynamic, places: places::Places::new(), adapters: places::Adapters::new(), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),
             exports: Streams::new(EXPORTS), held: Streams::new(held::HELD), pages, modules: held::Modules::default(),
             readiness: readiness::Checks::default(), pace: PACE })
     }
@@ -484,33 +482,22 @@ async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
 }
 
 async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
-    distinct_reply(request, limit, false).await.map_err(plain)
+    distinct_reply(request, limit).await.map_err(plain)
 }
 
 /// Identity's answer to a check. Its refusal for want of a place is BUSY, which a catalog check does not repeat.
 /// Every caller turns BUSY into UNAVAILABLE with `plain` before anything else sees it.
 async fn identity_reply(request: reqwest::RequestBuilder) -> Result<Value> {
-    distinct_reply(request, PROOF_REPLY_LIMIT, false).await
-}
-
-/// The Registry's answer with the catalog. It says 503 without a reason when it is full or has lost its database. Either
-/// way more questions do not help, so this is BUSY. No answer at all stays UNAVAILABLE.
-async fn registry_reply(request: reqwest::RequestBuilder) -> Result<Value> {
-    distinct_reply(request, PROOF_REPLY_LIMIT, true).await
+    distinct_reply(request, PROOF_REPLY_LIMIT).await
 }
 
 const BUSY: StatusCode = StatusCode::TOO_MANY_REQUESTS;
-
-/// The answer when a place is missing, here or at Identity. The Shell then asks no second question beside its first.
-fn busy() -> Response {
-    (UNAVAILABLE, [(header::CACHE_CONTROL, "no-store"), (header::RETRY_AFTER, "1")]).into_response()
-}
 
 fn plain(error: StatusCode) -> StatusCode {
     if error == BUSY { UNAVAILABLE } else { error }
 }
 
-async fn distinct_reply(request: reqwest::RequestBuilder, limit: usize, busy: bool) -> Result<Value> {
+async fn distinct_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
     let (client, request) = request.build_split();
     let request = request.map_err(|_| UNAVAILABLE)?;
     let mut call = UpstreamCall::new(request.url());
@@ -520,7 +507,6 @@ async fn distinct_reply(request: reqwest::RequestBuilder, limit: usize, busy: bo
         return Err(match response.status().as_u16() {
             401 | 403 | 404 | 409 => { call.answered = true; DENIED }
             503 if response.headers().contains_key(header::RETRY_AFTER) => { call.failed("had no free place"); BUSY }
-            503 if busy => { call.failed("answered 503"); BUSY }
             status => call.failed(&format!("answered {status}")),
         });
     }
@@ -1564,29 +1550,6 @@ mod tests {
             let after: usize = arrivals.iter().filter(|(at, _)| *at > withdrawn).map(|(_, size)| size).sum();
             (arrivals.last().unwrap().0.saturating_duration_since(withdrawn), after, end)
         }).await.unwrap()
-    }
-
-    #[tokio::test]
-    async fn a_registry_that_answers_503_makes_the_shell_slower_and_a_silent_one_does_not() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = format!("http://{}/", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            for answer in ["503 Service Unavailable", "503 Service Unavailable", "500 Internal Server Error", "404 Not Found", ""] {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let _ = stream.read(&mut [0; 1024]).await;
-                if !answer.is_empty() {
-                    let head = format!("HTTP/1.1 {answer}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-                    stream.write_all(head.as_bytes()).await.unwrap();
-                }
-            }
-        });
-        let client = reqwest::Client::new();
-        assert_eq!(registry_reply(client.get(&address)).await, Err(BUSY));
-        assert_eq!(json_reply(client.get(&address)).await, Err(UNAVAILABLE), "other questions stay as they are");
-        assert_eq!(registry_reply(client.get(&address)).await, Err(UNAVAILABLE));
-        assert_eq!(registry_reply(client.get(&address)).await, Err(DENIED));
-        assert_eq!(registry_reply(client.get(&address)).await, Err(UNAVAILABLE), "it closed the connection");
     }
 
     /// A download with a refusal that nobody has connected to a socket.

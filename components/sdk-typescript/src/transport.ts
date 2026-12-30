@@ -11,11 +11,9 @@ export class ApiError extends Error {
   readonly limitConfirmation?: {confirmation: string; organizations: string[]}
   readonly limitRange?: {min:number|null; max:number|null}
   readonly deletionConfirmation?: DeletionReview
-  /** Seconds to wait before the next request, from the `Retry-After` header. */
-  readonly retryAfter?: number
 
   constructor(status: number, code?: string, requestId?: string, confirmation?: ApiError['limitConfirmation'],
-              range?: ApiError['limitRange'], deletion?: DeletionReview, retryAfter?: number) {
+              range?: ApiError['limitRange'], deletion?: DeletionReview) {
     super(code ?? `HTTP ${status}`)
     this.status = status
     this.code = code
@@ -23,7 +21,6 @@ export class ApiError extends Error {
     this.limitConfirmation = confirmation
     this.limitRange = range
     this.deletionConfirmation = deletion
-    this.retryAfter = retryAfter
   }
 }
 
@@ -65,14 +62,12 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     const review = code === 'LIMIT_CONFIRMATION_REQUIRED' && token && orgs
       ? {confirmation:token, organizations:orgs} : undefined
     const {members,items,graceDays} = fields
-    const wait = response.headers.get('Retry-After')
-    const seconds = wait && /^\d{1,5}$/.test(wait) ? Number(wait) : undefined
     const count = (n:unknown):n is number=>typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
     const deletion = code === 'DELETION_CONFIRMATION_REQUIRED' && token && count(members) && count(items) &&
       count(graceDays) && graceDays > 0 && (organizations === undefined || orgs) && Object.keys(fields).length === (orgs ? 6 : 5)
       ? {confirmation:token, members, items, graceDays, ...(orgs ? {organizations:orgs} : {})} : undefined
     throw new ApiError(response.status, code ?? (mutation && response.status >= 500 ? 'OPERATION_OUTCOME_UNKNOWN' : undefined),
-                       typeof fields.requestId === 'string' ? fields.requestId : undefined, review, range, deletion, seconds)
+                       typeof fields.requestId === 'string' ? fields.requestId : undefined, review, range, deletion)
   }
   try {
     return await response.json() as T
