@@ -146,14 +146,19 @@ class ServicesTest(unittest.TestCase):
 
     def test_states_hold_for_four_seconds_from_the_question(self):
         grant = str(uuid4())
-        body = {"applicationActive": True, "grants": [{"grantId": grant, "state": "valid", "revision": 1}]}
+        body = {"applicationActive": True, "grants": [
+            {"grantId": grant, "state": "valid", "revision": 1, "consumer": "org.example.mail", "provider": "org.example.desk",
+             "interface": "fp.mail.receiver", "major": 1, "destinationId": "a", "directions": ["call"]}]}
         self.answers.append((200, {"x-fp-service-result": "platform"}, json.dumps(body).encode()))
         states = self.services.grant_states([grant])
         self.assertTrue(states.allows(grant))
+        self.assertEqual((states.grants[0].provider, states.grants[0].destination_id), ("org.example.desk", "a"))
         self.assertFalse(states.allows(str(uuid4())))
         with patch("time.monotonic", return_value=time.monotonic() + 4.1):
             self.assertFalse(states.allows(grant))
-        for answer in (HTTPException(), (200, {}, b'{"applicationActive":true,"grants":[]}')):
+        for answer in (HTTPException(), (200, {}, b'{"applicationActive":true,"grants":[]}'),
+                       (200, {}, json.dumps({"applicationActive": True, "grants": [
+                           {"grantId": grant, "state": "valid", "revision": 1}]}).encode())):
             self.answers.append(answer)
             with self.assertRaises(Retry):
                 self.services.grant_states([grant])

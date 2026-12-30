@@ -8,7 +8,7 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
 import json
@@ -107,7 +107,14 @@ class GrantState:
     grant_id: str
     state: Literal["requested", "valid", "paused", "withdrawn", "unknown"]
     reason: str | None
-    revision: int | None
+    revision: int | None = None
+    # What the grant is for. Compare it with your own record; all of it is None for an unknown grant.
+    consumer: str | None = None
+    provider: str | None = None
+    interface: str | None = None
+    major: int | None = None
+    destination_id: str | None = None
+    directions: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -203,8 +210,7 @@ class Services:
         asked = time.monotonic()
         value = self._question("grants/state", {"grantIds": ids})
         try:
-            states = tuple(GrantState(str(UUID(item["grantId"])), _state(item["state"]), item.get("reason"),
-                                      item.get("revision")) for item in value["grants"])
+            states = tuple(map(_grant_state, value["grants"]))
             if [item.grant_id for item in states] != ids or not isinstance(value["applicationActive"], bool):
                 raise ValueError
             return GrantStates(value["applicationActive"], states, asked + VALID_SECONDS)
@@ -334,7 +340,8 @@ class Services:
             transport.settimeout(_left(end))
             response = connection.getresponse()
             data = bytearray()
-            while True:
+            # http.client closes the socket itself after the last byte of an answer that ends the connection.
+            while not response.isclosed():
                 transport.settimeout(_left(end))
                 part = response.read1(65536)
                 if not part:
@@ -392,6 +399,18 @@ def _service_call(value: Mapping, valid_until: float) -> ServiceCall:
     return ServiceCall(str(UUID(value["callId"])), value["depth"], _identifier(value["organizationId"]),
                        _identifier(value["callerPluginId"]), _identifier(value["interface"]), _major(value["major"]),
                        str(UUID(member)) if member is not None else None, grant, valid_until)
+
+
+def _grant_state(value: Mapping) -> GrantState:
+    state = GrantState(str(UUID(value["grantId"])), _state(value["state"]), value.get("reason"))
+    if state.state == "unknown":
+        return state
+    directions = tuple(value["directions"])
+    if directions not in (("call",), ("call", "return")) or type(value["revision"]) is not int:
+        raise ValueError
+    return replace(state, revision=value["revision"], consumer=_identifier(value["consumer"]),
+                   provider=_identifier(value["provider"]), interface=_identifier(value["interface"]),
+                   major=_major(value["major"]), destination_id=_identifier(value["destinationId"]), directions=directions)
 
 
 def _subject(authorization: str) -> str:
