@@ -149,7 +149,8 @@ case "${1:-}" in
         "$python" sh -ec 'cp /c/sdk-typescript/package.json typescript.json; cp /c/sdk-rust/Cargo.toml rust.toml
           cp /c/sdk-python/pyproject.toml python.toml; python -I /c/registry/sdk-releases.py > /out/sdk-releases.json'
       build_env=(-e FP_MANIFEST_SCHEMA=/src/contracts/plugin-manifest.schema.json
-        -e FP_SOURCES_SCHEMA=/src/contracts/sources/v1.schema.json -e FP_SDK_RELEASES=/build/sdk-releases.json)
+        -e FP_SOURCES_SCHEMA=/src/contracts/sources/v1.schema.json -e FP_SDK_RELEASES=/build/sdk-releases.json
+        -e FP_SERVICE_INTERFACES=/src/contracts/services/interfaces.json)
     fi
     docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target "${build_env[@]}" \
       -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$work/build:/build:ro" -v "$PWD/components:/src/components:ro" \

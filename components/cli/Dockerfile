@@ -14,9 +14,11 @@ COPY components/cli/src/ src/
 COPY components/registry/src/manifest.rs components/registry/src/strict_json.rs components/registry/src/validation.rs \
     components/registry/src/version.rs /src/components/registry/src/
 COPY contracts/plugin-manifest.schema.json /src/contracts/
+COPY contracts/services/interfaces.json /src/contracts/services/
 COPY contracts/fixtures/application.json /src/contracts/fixtures/
 COPY --from=sdk-metadata /sdk-releases.json /sdk-releases.json
-ENV FP_MANIFEST_SCHEMA=/src/contracts/plugin-manifest.schema.json FP_SDK_RELEASES=/sdk-releases.json
+ENV FP_MANIFEST_SCHEMA=/src/contracts/plugin-manifest.schema.json FP_SDK_RELEASES=/sdk-releases.json \
+    FP_SERVICE_INTERFACES=/src/contracts/services/interfaces.json
 RUN target="$(uname -m)-unknown-linux-musl" && rustup target add "$target" && \
     cargo build --target "$target" --locked --release && \
     install -m 0555 "target/$target/release/fp" /fp

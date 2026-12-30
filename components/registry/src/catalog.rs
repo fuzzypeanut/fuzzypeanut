@@ -412,7 +412,7 @@ fn check_selections(releases: &BTreeMap<String, (String, Value)>, changed: &BTre
 }
 
 /// The capability of `provider` that may bind to `wanted`: its own, or once selected, the one it declares to
-/// implement it. A selection excludes every other provider and every other release of the selected one.
+/// implement it or that offers it as an interface. A selection excludes every other provider and every other release of the selected one.
 fn bindable<'a>(digest: &str, provider: &'a Value, wanted: &str, selections: &Selections)
     -> impl Iterator<Item = &'a Value>
 {
@@ -420,7 +420,10 @@ fn bindable<'a>(digest: &str, provider: &'a Value, wanted: &str, selections: &Se
         .map(|chosen| provider["id"] == chosen.plugin_id.as_str() && digest == chosen.candidate);
     let implementing: BTreeSet<&str> = items(&provider["providerDeclarations"])
         .filter(|declaration| selected == Some(true) && declaration["implements"] == wanted)
-        .filter_map(|declaration| declaration["capability"].as_str()).collect();
+        .filter_map(|declaration| declaration["capability"].as_str())
+        .chain(items(&provider["capabilities"]["provided"])
+            .filter(|offered| selected == Some(true) && offered["interface"] == wanted).filter_map(|offered| offered["id"].as_str()))
+        .collect();
     let wanted = wanted.to_owned();
     items(&provider["capabilities"]["provided"]).filter(move |offered| selected != Some(false)
         && (offered["id"] == wanted || offered["id"].as_str().is_some_and(|id| implementing.contains(id))))
@@ -1015,6 +1018,8 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             id(org)?;
             crate::routing::optional_diagnostics(&db, org).await.map_err(unavailable)
         }
+        ["service-providers", org, consumer, interface, major] =>
+            crate::services::inspect(&db, org, consumer, interface, major).await,
         ["source", rest @ ..] => crate::staging::source_command(&db, rest).await,
         ["source-fetch", rest @ ..] => crate::staging::request_fetch(&db, rest).await,
         ["source-install", rest @ ..] => crate::source_install::install_command(&db, rest).await,
@@ -1039,7 +1044,7 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|check-replacement-selections|replace-disabled|generation"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|service-providers|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|check-replacement-selections|replace-disabled|generation"),
     }
 }
 

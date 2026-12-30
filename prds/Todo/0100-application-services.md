@@ -173,7 +173,7 @@ The Python, TypeScript and Rust templates have the same structure. Today they as
 | Question `kind` | Stays, with the same default |
 | New question `example` | `none` (default), `provides-service`, `uses-service`, `provides-content`. One value, so that the number of combinations to test stays small. `provides-content` comes with 0101. |
 | `plugin.json` | The parts for the chosen example only. With `none` the output is what it is today, except for the guides. |
-| Example code | Provided: the platform's small test interface with two destinations, usable beside a second provider. Used: find, let the administrator choose, call, and behave well with no provider. |
+| Example code | Provided: `fp.mail.receiver` 1.0.0 with two destinations, usable beside a second provider. Used: find, let the administrator choose, call, and behave well with no provider. |
 | Permissions | The present `<plugin>.use` with its description stays the example. No extra question. |
 | Tests | The interface's conformance tests run in `tests/run.sh` when an interface is declared |
 | Local platform | `tests/fixtures/authorization.py` stands in only for Authorization. It gets the provider list and the call endpoint, and refuses wrong questions as it does now. `tests/compat.sh` still checks against the real platform. |
@@ -204,6 +204,12 @@ What they settle beyond the design:
 - **Only operations that the contract marks can be called.** The declared interface limits what a consumer reaches.
 - **A grant belongs to one installation of each side**, counted by the Registry. An application that is installed again gets its connections back only by the administrator's choice, also when the event arrives late.
 - Sending through Mail is Mail's own capability with its own contract. Its destination is the approved sender.
+
+## Implementation record
+
+| Step | Evidence | Open |
+| --- | --- | --- |
+| AS-01, Registry and `fp plugin validate` (2026-12-30): manifest checks, migration 0050, `services/resolve`, `catalog service-providers` | Unit tests of Registry and CLI. Registry conformance against PostgreSQL with signed packages: two providers for a `many` use, a `one` use without a selection, another organization, a provider before and after activation, a withdrawn approval, installation numbers. | The HTTP endpoint with the Gateway's proof is tested with the Gateway step. Selecting a provider for an interface in the Administrative Shell has no live test yet. |
 
 Tests that the security review of the contracts asks for:
 
