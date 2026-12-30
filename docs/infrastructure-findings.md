@@ -11,11 +11,10 @@ Third-party images that an installation runs, scanned on 2026-12-28 for [PRD 006
 | PostgreSQL 18.7 (Debian 13), `6ffe8a1f…` | The database, and helper containers of `suite.sh` | 2 / 128 | 2 / 114 | 57 |
 | Python 3.13.18 slim (Debian 13), `8ecf205d…` | Short-lived installer scripts; on Kubernetes also the readiness check | 0 / 69 | 0 / 58 | 21 |
 | ORAS 1.5.0, `c5ae490b…` | Fetching a published release | 0 / 18 | 0 / 3 | 1 |
-| VersityGW 1.11.0 to 1.12.0, `6c597c8e…` | Object storage for Files | 0 / 19 | 0 / 9 | 6 |
 
 Counts are packages with a finding, so one advisory can count several times. First-party images are scanned separately, by `container-candidates.yml` and `release.yml`.
 
-VersityGW has its own [review](licenses/versitygw.md): 1.12.0 leaves 9 high findings from 6 advisories.
+VersityGW, the object storage, is no longer an upstream image: the suite builds its own ([review](licenses/versitygw.md)).
 
 ## Upgrades made
 
@@ -56,7 +55,7 @@ CVE-2026-124747 is in Alpine's busybox, in the FTP resume of `wget`. The contain
 
 ## Decision for the owner
 
-Everything above blocks production release until the owner decides. The recommendation is one time-limited acceptance for the three digests other than VersityGW, which has its own decision.
+Everything above blocks production release until the owner decides. The recommendation is one time-limited acceptance for these three digests.
 
 - **Accept until a fixed image exists, at most until 2027-03-31**, naming the advisories above. Take the libxml2 findings separately: they are the only ones that our use is known or likely to reach. Until they are fixed, approve only trusted plugins, because a plugin can run SQL on the shared server.
 - **Alternative for PostgreSQL: the Alpine image** of 18.7. On 2026-12-28 it had only the gosu findings and the busybox one. It uses another C library, so text sorts differently, and existing databases would need a dump and restore and a full qualification. It is not worth that for a denial of service that Debian plans to fix.

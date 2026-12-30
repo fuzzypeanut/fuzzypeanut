@@ -59,6 +59,12 @@ jobs:
             bash tools/distribution/scan-image.sh "$archive" "${archive%.oci.tar}.vulnerabilities.json" || failure=1
           done
           exit "$failure"
+      # On one volume with the upstream image that earlier installations ran.
+      - name: Test the object storage
+        if: matrix.image == 'object-storage'
+        run: |
+          docker build -q -t fp-object-storage:test components/object-storage
+          bash components/object-storage/tests/run.sh fp-object-storage:test
       - name: Write verified digest summary
         if: always()
         run: |
