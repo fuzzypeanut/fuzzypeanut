@@ -41,6 +41,10 @@ docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e P
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \
     -v "$root/deps:/deps:ro" -v "$PWD/components/authorization/tests:/tests:ro" "$python" python -B /tests/workload_admission.py
+# Grants and calls between applications (PRD 0100).
+docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \
+    -v "$root/deps:/deps:ro" -v "$PWD/components/authorization/tests:/tests:ro" "$python" python -B /tests/service_calls.py
 # Background access of an application's members (PRD 0098).
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \

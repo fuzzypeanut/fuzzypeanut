@@ -8,6 +8,7 @@ pub mod application_access;
 pub mod authorization;
 pub mod office_resources;
 pub mod recipient_discovery;
+pub mod services;
 pub mod settings;
 pub use application_access::{Access, ApplicationAccess};
 pub use authorization::{ApplicationAccessCheck, ApplicationAccessDecision, AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, Decision, DiagnosisGroupAccessCheck, EventEnvelope, GroupMembershipCheck, GroupMembershipDecision, ResourceReference, SettingsPermission, SettingsPermissionCheck};

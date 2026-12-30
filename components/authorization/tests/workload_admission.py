@@ -30,7 +30,8 @@ ORG = "household"
 PLUGIN = "org.fuzzypeanut.calendar"
 ACTION = "org.fuzzypeanut.calendar.personal"
 # The controller asks for the first; the admission adds the second (PRD 0098).
-SCOPES = ("authorization:sharing-directory", "authorization:application-access")
+SCOPES = ("authorization:sharing-directory", "authorization:application-access", "authorization:service-call",
+          "authorization:service-check")
 ROUTE = {"organizationId": ORG, "owner": PLUGIN, "type": "platform.route", "id": "personal",
          "capabilityVersion": "1.0.0"}
 

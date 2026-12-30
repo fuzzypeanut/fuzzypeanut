@@ -182,7 +182,9 @@ case "${1:-}" in
         npm ci
         npm run build
         ./node_modules/.bin/tsc --strict --noEmit --target ES2022 --module NodeNext tests/personal-settings.ts
-        node --test tests/wire.mjs
+        # Backends keep a copy of this file and check it with their own settings.
+        ./node_modules/.bin/tsc --strict --exactOptionalPropertyTypes --noUncheckedIndexedAccess --noEmit --target ES2022 --lib ES2022,DOM --module NodeNext src/services.ts
+        node --test tests/wire.mjs tests/services.mjs
         npm pack --pack-destination /packages
         for file in LICENSE NOTICE; do
             tar -xOzf /packages/fuzzypeanut-sdk-*.tgz "package/$file" | cmp "/work/$file" -
@@ -248,6 +250,7 @@ case "${1:-}" in
       FP_TEST_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
       FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
       FP_TEST_OIDC_IMAGE=fp-ci-oidc-wrapper:local FP_TEST_AUDIT_IMAGE=fp-ci-audit:local
+    bash components/shell/tests/run-connections.sh
     # The step ends after 35 minutes and usually takes 13. Two groups that run out of time leave room for the others. After those two something
     # general is wrong: stop, and name the groups that did not run.
     failed=() skipped=() expired=0

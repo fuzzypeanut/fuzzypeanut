@@ -55,7 +55,8 @@ def main():
             "admin-edge": ["identity:delegate"],
             "native": ["identity:establish"],
             "oidc": ["identity:establish", "identity:issue-device"],
-            "edge": ["identity:inspect", "identity:revoke", "identity:delegate", "identity:device-access", "identity:appearance"],
+            "edge": ["identity:inspect", "identity:revoke", "identity:delegate", "identity:device-access", "identity:appearance",
+                     "identity:delegate-on-behalf"],
             "server-admin": ["identity:administer-server-provider-policy"],
             "org-admin": ["identity:administer-provider-policy"],
             readiness_workload: ["identity:workload-readiness"],
@@ -457,6 +458,74 @@ def main():
                 assert grant["sub"] == actor and grant["aud"] == "fp.authorization"
                 assert grant["organization_id"] == org and grant["resource_id"] == "object-id"
                 assert grant["delegated_by"] == "edge" and 1 <= grant["exp"]-grant["iat"] <= 4
+                assert grant["session_ref"] is None, "only for an application's route"
+                assert mint(native[2]["handle"], **(settings | dict(action="platform.connections.manage")))[0] == 200
+
+                # A member's delegation for one application, turned into one for another (PRD 0100)
+                def claims_of(proof):
+                    return json.loads(urlsafe_b64decode(proof.split(".")[1]+"=="))
+                mail = dict(action="org.example.mail.use", resourceOwner="org.example.mail", resourceType="platform.route",
+                            resourceId="api")
+                desk = dict(action="org.example.desk.use", resourceOwner="org.example.desk", resourceId="api",
+                            capabilityVersion="1.0.0")
+                def on_behalf(given, workload="edge", scope="identity:delegate-on-behalf", signed_body=None, **fields):
+                    body = {"delegation":given, **desk, **fields}
+                    digest = urlsafe_b64encode(sha256(json.dumps(signed_body or body).encode()).digest()).decode().rstrip("=")
+                    return request("/internal/v1/identity/delegations/on-behalf",
+                                   assertion(workload, scope, account_command_digest=digest), body)
+                fresh = request(SESSIONS, issue())
+                assert fresh[0] in (200, 201), fresh
+                first = mint(fresh[2]["handle"], **mail)[2]["proof"]
+                again = mint(fresh[2]["handle"], **mail)[2]["proof"]
+                reference = claims_of(first)["session_ref"]
+                assert reference == claims_of(again)["session_ref"] and reference not in fresh[2]["handle"]
+                assert reference != claims_of(mint(native[2]["handle"], **mail)[2]["proof"])["session_ref"]
+                assert lookup(reference)[0] in (400, 401), "the reference is no credential"
+                single = mint(fresh[2]["handle"], **mail, onBehalf=False)[2]["proof"]
+                assert claims_of(single)["session_ref"] is None
+                refused = on_behalf(single)
+                assert (refused[0], refused[2]["code"]) == (403, "DELEGATION_REFUSED"), refused
+                chain, owners = first, ["org.example.mail", "org.example.desk", "org.example.crm", "org.example.last"]
+                for depth in (1, 2, 3):
+                    status, _, answer = on_behalf(chain, resourceOwner=owners[depth], action=owners[depth]+".use")
+                    assert status == 200, answer
+                    derived = claims_of(answer["proof"])
+                    assert (derived["sub"], derived["organization_id"], derived["resource_owner"], derived["resource_type"]) == (
+                        actor, org, owners[depth], "platform.route"), derived
+                    assert (derived["on_behalf_of"], derived["service_depth"], derived["session_ref"]) == (
+                        owners[depth-1], depth, reference), derived
+                    assert derived["exp"] - derived["iat"] <= 4 and derived["delegated_by"] == "edge"
+                    assert (answer["actorId"], answer["onBehalfOf"], answer["depth"]) == (actor, owners[depth-1], depth), answer
+                    chain = answer["proof"]
+                last = on_behalf(chain)
+                assert (last[0], last[2]["code"]) == (403, "LOOP_LIMIT"), last
+                first = mint(fresh[2]["handle"], **mail)[2]["proof"]
+                for refused in (mint(native[2]["handle"], **settings)[2]["proof"], mint(native[2]["handle"])[2]["proof"],
+                                first[:-4]+"AAAA", "nonsense", assertion("edge", "authorization:check", aud="fp.authorization"),
+                                mint(fresh[2]["handle"], **(mail | dict(action="platform.audit.read")))[2]["proof"],
+                                mint(fresh[2]["handle"], **(mail | dict(resourceOwner="fp.audit")))[2]["proof"]):
+                    status, _, answer = on_behalf(refused)
+                    assert (status, answer["code"]) == (403, "DELEGATION_REFUSED"), (refused[:30], answer)
+                for changed in (dict(service_depth=0), dict(iss="another"), dict(device_protocol="caldav"), dict(membership={"eligible":True}),
+                                dict(command_digest="x"), dict(session_ref=str(uuid4())), dict(sub=str(uuid4())),
+                                dict(exp=claims_of(first)["iat"]), dict(exp=claims_of(first)["iat"]+60)):
+                    fields = {**claims_of(first), **changed}
+                    data = encode(json.dumps({"alg":"EdDSA","typ":"JWT"}).encode())+b"."+encode(json.dumps(fields).encode())
+                    status, _, answer = on_behalf((data+b"."+encode(delegation.sign(data))).decode())
+                    assert status == (200 if "service_depth" in changed else 403), (changed, status, answer)
+                for invalid in (dict(resourceOwner="fp.authorization"), dict(resourceOwner="platform.x"), dict(resourceOwner="plain"),
+                                dict(action="platform.audit.read"), dict(resourceType="platform.organization"),
+                                dict(organizationId="other")):
+                    assert on_behalf(first, **invalid)[0] == 400, invalid
+                assert on_behalf(first, resourceOwner="org.example.mail")[0] == 403, "another application's route only"
+                assert on_behalf(first, scope="identity:delegate")[0] == 401
+                assert on_behalf(first, workload="admin-edge")[0] == 401
+                assert on_behalf(first, signed_body={"other":1})[0] == 401
+                revoked = request(SESSIONS+"/revoke", assertion("edge","identity:revoke"), {"handle":fresh[2]["handle"]})
+                assert revoked[0] in (200, 204), revoked
+                assert on_behalf(first)[0] == 403
+                print("PASS a delegation on behalf of a member keeps member, organization and session, counts its depth, and ends with the session")
+
                 # A session read can be queued while another request revokes it.
                 # Time spent waiting for PostgreSQL must consume the proof budget. Begin late in a second, so that the lock
                 # is short, and end it with a rollback, which does not wait for the disk: Identity gives up after 1.5 s.

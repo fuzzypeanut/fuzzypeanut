@@ -21,6 +21,7 @@ interruption converges on the same state. Nothing here prints a secret.
                                 recipient-directory and group-check admissions for these applications' routes; each
                                 admits the workloads the controller enrolls for the application's plugin
   settings-gateway              administrative Gateway client identity for approved workloads
+  services-gateway              application Gateway's listener, key and trust for calls between applications
   authorization-controller      Authorization's trust in the controller's key, which binds each workload it enrolls
                                 to its plugin for the recipient directory
   inputs APP SCOPE UID          the operator inputs of Mail, Files, Calendar or Contacts: Files' storage credential,
@@ -160,6 +161,47 @@ def settings_gateway():
     updated = config | transport
     if config != updated:
         secure(path, updated, owner=owner)
+
+
+def services_gateway():
+    """The private listener of the application Gateway for calls between applications (PRD 0100), on initial install and
+    when upgrading an existing suite. The key asks Authorization about such calls and can do nothing else."""
+    path = root / "app" / "gateway.json"
+    config = json.loads(path.read_text())
+    owner = path.stat().st_uid
+    # The certificate stays outside the mount, where it is renewed. Its name is not the one of the published origin.
+    folder = root / "ca" / "gateway-services"
+    if not (folder / "tls.crt").exists():
+        folder.mkdir(mode=0o700, exist_ok=True)
+        hosts = ["gateway-services"] + ([platform_host("gateway-services")] if KUBERNETES else [])
+        certificate("gateway-services", hosts, folder)
+    bundle = root / "app" / "services.pem"
+    identity = (folder / "tls.crt").read_bytes() + (folder / "tls.key").read_bytes()
+    if not bundle.exists() or bundle.read_bytes() != identity:
+        secure(bundle, identity, owner=owner)
+    if "serviceKey" in config:
+        # Never restore a permission that the operator removed after the upgrade.
+        return
+    private = operator / "owner-services.pem"
+    keep(private, lambda: openssl("genpkey", "-algorithm", "ED25519"), 0o600)
+    public = openssl("pkey", "-in", private, "-pubout")
+    secure(operator / "owner-services.pub", public)
+    secure(root / "app" / "owner-services.key", openssl("pkey", "-in", private, "-outform", "DER"), owner=owner)
+    secure(root / "authorization" / "owner-services.pub", public)
+    trusted = root / "authorization" / "trust.json"
+    entries = json.loads(trusted.read_text())
+    entries["owner-services"] = {"keys": {"default": "/run/fp/owner-services.pub"}, "scopes": ["authorization:service-gateway"]}
+    secure(trusted, entries)
+    # Identity issues the delegation for the called application at the request of the same key as for a member's request.
+    trusted = root / "identity" / "trust.json"
+    entries = json.loads(trusted.read_text())
+    scopes = entries["owner-app"]["scopes"]
+    entries["owner-app"]["scopes"] = scopes + [scope for scope in ["identity:delegate-on-behalf"] if scope not in scopes]
+    secure(trusted, entries)
+    # Last, so that an interrupted run starts again.
+    secure(path, config | {
+        "serviceKey": {"issuer": "owner-services", "keyId": "default", "privateKeyFile": "/run/fp/owner-services.key"},
+        "servicesIdentityFile": "/run/fp/services.pem"}, owner=owner)
 
 
 def trust(service, principal, public, scope):
@@ -842,7 +884,7 @@ COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, b
                    "contacts-migration": contacts_migration, "mail-public-hosts": mail_public_hosts,
                    "calendar-subscriptions": calendar_subscriptions,
                    "audit-writers": audit_writers, "authorization-controller": authorization_controller,
-                   "settings-gateway": settings_gateway})
+                   "settings-gateway": settings_gateway, "services-gateway": services_gateway})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]](*sys.argv[2:])

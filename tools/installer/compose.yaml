@@ -64,6 +64,8 @@ services:
       FP_WORKLOAD_CA_KEY_FILE: /run/fp/workload-ca.key
       FP_WORKLOAD_TRUST_CA_FILE: /run/fp/ca.crt
       FP_WORKLOAD_AUTHORIZATION_ORIGIN: https://authorization:8443
+      # The application Gateway's private listener for calls between applications (PRD 0100).
+      FP_WORKLOAD_SERVICES_ORIGIN: https://gateway-services:8445
       FP_IDENTITY_ORIGIN: https://identity:8443
       FP_IDENTITY_CA_FILE: /run/fp/ca.crt
       FP_AUDIT_ORIGIN: https://audit:8443

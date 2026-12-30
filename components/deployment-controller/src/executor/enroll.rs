@@ -70,6 +70,7 @@ pub(crate) struct Enrollment {
     trust_ca: Vec<u8>,
     authorization_origin: String,
     audit_origin: Option<String>,
+    services_origin: Option<String>,
     identity: Admission,
     audit: Option<Admission>,
     authorization: Option<Admission>,
@@ -271,6 +272,10 @@ impl Enrollment {
         if audit.is_some() != audit_origin.is_some() {
             return Err("ENROLLMENT_CONFIGURATION");
         }
+        let services_origin = match env::var("FP_WORKLOAD_SERVICES_ORIGIN") {
+            Ok(_) => Some(https_origin("FP_WORKLOAD_SERVICES_ORIGIN")?.to_string()),
+            Err(_) => None,
+        };
         let cluster_domain =
             env::var("FP_KUBERNETES_CLUSTER_DOMAIN").unwrap_or_else(|_| "cluster.local".into());
         if cluster_domain.len() > 180 || !cluster_domain.split('.').all(crate::dns_label) {
@@ -282,6 +287,7 @@ impl Enrollment {
             trust_ca,
             authorization_origin,
             audit_origin,
+            services_origin,
             identity,
             audit,
             authorization,
@@ -373,6 +379,12 @@ impl Enrollment {
         })
     }
 
+    /// Names the Gateway's private listener for calls between applications (PRD 0100).
+    pub(crate) fn connect_services(&self, bundle: &mut Bundle) -> Result<()> {
+        let origin = self.services_origin.as_deref().ok_or("ENROLLMENT_CONFIGURATION")?;
+        bundle.set_setting("services", json!({"origin":origin.trim_end_matches('/')}))
+    }
+
     pub(crate) async fn admit(
         &self,
         organization: &str,
@@ -420,6 +432,7 @@ impl Enrollment {
         organization: &str,
         plugin: &str,
         audit: bool,
+        services: bool,
     ) -> Result<()> {
         let bundle_dir = root.join(identity);
         if compose_bundle_present(&bundle_dir)? {
@@ -448,6 +461,9 @@ impl Enrollment {
         }
         self.withdraw(organization, identity).await?;
         let mut bundle = self.issue(identity, vec![name.to_owned()], organization, audit)?;
+        if services {
+            self.connect_services(&mut bundle)?;
+        }
         if let Some((_, application)) = bundle.files.iter_mut().find(|(n, _)| *n == APPLICATION) {
             *application = merge_application(settings.as_deref(), application)?;
         }
@@ -570,6 +586,9 @@ impl Adapter {
             organization,
             profile.audit,
         )?;
+        if profile.services {
+            enrollment.connect_services(&mut bundle)?;
+        }
         if let Some(url) = &profile.database_url {
             bundle.set_setting("databaseUrl", json!(url))?;
         }
@@ -848,6 +867,7 @@ mod tests {
             trust_ca: authorities().root.as_bytes().to_vec(),
             authorization_origin: "https://authorization:8443/".into(),
             audit_origin: audit.then(|| "https://audit:8443/".into()),
+            services_origin: audit.then(|| "https://gateway-services:8445/".into()),
             identity: admission(
                 "fp.identity",
                 "identity:workload-admission",
@@ -955,6 +975,20 @@ mod tests {
             .decode(first.readiness_public.lines().nth(1).unwrap())
             .unwrap();
         assert_eq!(&der[12..], key.public_key().as_ref());
+    }
+
+    #[test]
+    fn an_application_that_takes_part_in_calls_learns_the_gateways_listener() {
+        let issue = |enrollment: &Enrollment| enrollment.issue(IDENTITY, vec!["fp-a".into()], "org-a", false).unwrap();
+        let configured = enrollment(true);
+        let mut bundle = issue(&configured);
+        configured.connect_services(&mut bundle).unwrap();
+        let application: Value = serde_json::from_slice(file(&bundle, "application.json")).unwrap();
+        assert_eq!(application["services"], json!({"origin":"https://gateway-services:8445"}));
+        assert_eq!(application["workloadIdentity"], IDENTITY);
+        // An installation without the listener refuses the workload instead of starting one that can never call.
+        let without = enrollment(false);
+        assert_eq!(without.connect_services(&mut issue(&without)), Err("ENROLLMENT_CONFIGURATION"));
     }
 
     #[test]

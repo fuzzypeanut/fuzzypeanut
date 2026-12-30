@@ -213,7 +213,7 @@ spec:
          object.spec.podSelector.matchLabels['fuzzypeanut.io/workload'] ==
            object.metadata.name.replace('fp-platform-', 'fp-') &&
          (!has(object.spec.podSelector.matchExpressions) || size(object.spec.podSelector.matchExpressions) == 0) &&
-         size(object.spec.egress) == 3 && object.spec.egress.all(r,
+         size(object.spec.egress) in [3, 4] && object.spec.egress.all(r,
            size(r.to) > 0 && size(r.ports) > 0 &&
            r.ports.all(p, has(p.port) && type(p.port) == int && !has(p.endPort)) &&
            r.to.all(p, !has(p.ipBlock) && has(p.namespaceSelector) && has(p.podSelector) &&
@@ -228,8 +228,11 @@ spec:
             (r.to.all(p, p.namespaceSelector.matchLabels == {'kubernetes.io/metadata.name': 'fuzzypeanut-system'} &&
                (p.podSelector.matchLabels == {'app.kubernetes.io/name': 'authorization'} ||
                 p.podSelector.matchLabels == {'app.kubernetes.io/name': 'audit'})) &&
-             r.ports.all(p, p.protocol == 'TCP' && int(p.port) == 8443)))))
-      message: Controller platform egress reaches only DNS and the platform PostgreSQL, Authorization and Audit.
+             r.ports.all(p, p.protocol == 'TCP' && int(p.port) == 8443)) ||
+            (r.to.all(p, p.namespaceSelector.matchLabels == {'kubernetes.io/metadata.name': 'fuzzypeanut-system'} &&
+               p.podSelector.matchLabels == {'app.kubernetes.io/name': 'app'}) &&
+             r.ports.all(p, p.protocol == 'TCP' && int(p.port) == 8445)))))
+      message: Controller platform egress reaches only DNS, the platform PostgreSQL, Authorization and Audit, and the Gateway's private listener.
     # --- end workload enrollment ---
 ---
 apiVersion: admissionregistration.k8s.io/v1

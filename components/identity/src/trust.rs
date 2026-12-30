@@ -89,7 +89,7 @@ impl Trust {
                         | "identity:manage-account-administrators" | "identity:reset-account-authenticator"
                         | "identity:administer-provider-policy" | "identity:administer-server-provider-policy"
                         | "identity:issue-device" | "identity:manage-devices" | "identity:device-access"
-                        | "identity:workload-admission"
+                        | "identity:workload-admission" | "identity:delegate-on-behalf"
                         | "identity:record-provider-test" | "identity:activate-provider"
                         | "identity:link-federated-account" | "identity:unlink-federated-account"
                         | "identity:migrate-federated-account" | "identity:accept-federated-invitation"

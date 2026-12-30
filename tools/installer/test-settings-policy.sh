@@ -23,10 +23,10 @@ subprocess.run(["python", "/configure.py", "policy", "home", actor, "members", "
 policy = json.loads(Path("/owner/operator/policy.json").read_text())
 ceiling = json.loads(Path("/owner/authorization/ceiling.json").read_text())
 actions = {"platform.settings.server.manage", "platform.settings.organization.manage", "platform.settings.diagnose",
-           "platform.providers.manage"}
+           "platform.providers.manage", "platform.connections.manage"}
 for scope in (ceiling, policy["organization"], policy["members"][actor]["scopes"]):
     assert actions <= set(scope["allow"])
-rules = [rule for rule in policy["entitlements"] if rule["action"].startswith(("platform.settings.", "platform.providers."))]
+rules = [rule for rule in policy["entitlements"] if rule["action"].startswith(("platform.settings.", "platform.providers.", "platform.connections."))]
 assert len(rules) == len(actions) and {rule["action"] for rule in rules} == actions
 for rule in rules:
     assert rule["actorId"] == actor and "groupId" not in rule and rule["effect"] == "allow"
@@ -138,5 +138,49 @@ assert subprocess.run([*verify,"sslserver",client],capture_output=True).returnco
 configure()
 assert client.read_bytes() == renewed
 print("PASS", os.environ["FP_TARGET"], "renewed administrative certificate with existing private key and client-only usage")
+
+# PRD 0100: the private listener for calls between applications, on initial install and when upgrading. Its key can ask
+# Authorization about such calls and nothing else, and no other principal can.
+gateway, bundle = app / "gateway.json", app / "services.pem"
+authorization = Path("/owner/authorization/trust.json")
+before = {path: json.loads(path.read_text()) for path in (gateway, authorization, trust)}
+administrative = (admin / "gateway.json").read_text()
+def services():
+    subprocess.run(["python","/configure.py","services-gateway"],check=True)
+services()
+assert json.loads(gateway.read_text()) == before[gateway] | {
+    "serviceKey": {"issuer":"owner-services","keyId":"default","privateKeyFile":"/run/fp/owner-services.key"},
+    "servicesIdentityFile": "/run/fp/services.pem"}
+assert (admin / "gateway.json").read_text() == administrative
+assert json.loads(authorization.read_text()) == before[authorization] | {
+    "owner-services": {"keys":{"default":"/run/fp/owner-services.pub"},"scopes":["authorization:service-gateway"]}}
+expected = json.loads(json.dumps(before[trust]))
+expected["owner-app"]["scopes"].append("identity:delegate-on-behalf")
+assert json.loads(trust.read_text()) == expected
+signing = subprocess.check_output(["openssl","pkey","-inform","DER","-in",app / "owner-services.key","-pubout"])
+assert signing == Path("/owner/authorization/owner-services.pub").read_bytes() == Path("/owner/operator/owner-services.pub").read_bytes()
+assert signing != Path("/owner/operator/owner-app.pub").read_bytes()
+for path in (bundle, app / "owner-services.key", gateway):
+    assert (path.stat().st_uid,path.stat().st_gid,path.stat().st_mode & 0o777) == (1000,999,0o640), path
+subprocess.run([*verify,"sslserver",bundle],capture_output=True,check=True)
+assert subprocess.run([*verify,"sslclient",bundle],capture_output=True).returncode != 0
+names = subprocess.check_output(["openssl","x509","-in",bundle,"-noout","-ext","subjectAltName"],text=True).split("\n")[1].replace(" ","")
+assert names == "DNS:gateway-services" + (",DNS:gateway-services.fuzzypeanut-system.svc.cluster.local" if os.environ["FP_TARGET"] == "helm" else "")
+# An interrupted run is completed with the same key.
+gateway.write_text(json.dumps(before[gateway]))
+services()
+assert json.loads(gateway.read_text())["serviceKey"]["issuer"] == "owner-services"
+assert subprocess.check_output(["openssl","pkey","-inform","DER","-in",app / "owner-services.key","-pubout"]) == signing
+# A permission that the operator withdrew stays withdrawn.
+trust.write_text(json.dumps(before[trust]))
+authorization.write_text(json.dumps(before[authorization]))
+installed = bundle.read_bytes()
+services()
+assert json.loads(trust.read_text()) == before[trust] and json.loads(authorization.read_text()) == before[authorization]
+assert bundle.read_bytes() == installed
+subprocess.run(["python", "/certificates.py", "reissue", "91"], check=True)
+assert bundle.read_bytes() != installed and public(bundle) == public("/owner/ca/gateway-services/tls.key")
+subprocess.run([*verify,"sslserver",bundle],capture_output=True,check=True)
+print("PASS", os.environ["FP_TARGET"], "private listener for calls: its own certificate and key, least trust, upgrade, interruption and renewal")
 CHECK
 done

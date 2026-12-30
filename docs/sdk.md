@@ -55,8 +55,11 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 - New: `authorization::check_application_access` and its models, and the helper `ApplicationAccess` for work that no member's request starts ([PRD 0098](../prds/Done/0098-background-access.md)). It signs the question with the workload's key, shares answers for at most 4 seconds and pauses between failed questions. `lost` ends long work when the last "yes" expires, even while a question is open. An ID that is not a UUID is `Unknown` in the helper; the generated call gets 400 for the whole question.
 - Also new since the commit that introduced 0.1.1: `check_settings_permission` and `check_diagnosis_group_access`, `capability_path`, `capability_availability`, and the module `settings` with the combining rules for overrides and limits.
 
+- New module `services` for [calls between applications](../contracts/services/v1.md): `Services` with `call`, `call_for_member`, `providers`, `grant_states` and `verify`, and `retry_pause`. It keeps no connection open and repeats nothing.
+
 ### Python 0.1.1 to 0.1.2
 
+- New module `services` for [calls between applications](../contracts/services/v1.md), with the same functions as in Rust. They block. `handling` names the call being handled as the parent of calls made inside it.
 - New: `Client.check_application_access` and its models. The caller signs the proof. One invalid member ID makes the platform refuse the whole question with 400.
 - Also new since the commit that introduced 0.1.1: `check_settings_permission` and `check_diagnosis_group_access`, `capability_path`, `capability_availability`, and the module `settings` with the combining rules for overrides and limits.
 
@@ -102,6 +105,8 @@ These are new:
 - Settings v1 is new, as the namespace `pluginSettings`. The namespace `settings` holds the combining rules for overrides and limits.
 - Authorization v1, in `@fuzzypeanut/sdk/authorization`: `checkSettingsPermission` and `checkDiagnosisGroupAccess`. `checkApplicationAccess` is only in the Rust and Python SDKs.
 - `MountContext` has `actions` and `action` for [contextual actions](../contracts/contextual-actions-v1.md). `discovery.applications` also returns the actions and their points.
+- `MountContext` has `services` for [requests of the member to other applications](../contracts/services/v1.md#in-the-members-browser). `serviceGrants` lists, requests and withdraws grants in the page of an application, and `connections` is their counterpart for the Administrative Shell.
+- `@fuzzypeanut/sdk/services` is for the backend of a plugin and has the same calls as the Rust and Python SDKs. The file `src/services.ts` imports nothing, so a backend without the package can keep an unchanged copy of it.
 - `ApiError` has `limitConfirmation`, `limitRange` and `deletionConfirmation` for the 409 answers of Settings v1.
 - New helpers: `capabilityPath`, `capabilityAvailability`, `exportAudit`, and `registerWorkWithAI` with `aiCapabilities`. `readAudit` takes an optional filter and `administration.inviteAccount` an optional organization.
 

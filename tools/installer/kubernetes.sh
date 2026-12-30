@@ -448,6 +448,7 @@ start_platform() {
     # the sharing directory (issue #125).
     configure authorization-controller
     configure settings-gateway
+    configure services-gateway
     announce_certificates
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
     sync_secrets
@@ -471,6 +472,10 @@ start_platform() {
     if ! done_stage authorization-controller; then
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
         mark authorization-controller
+    fi
+    if ! done_stage services-gateway; then
+        operator authorization authorization workload-key admit installer owner-services /bootstrap/owner-services.pub >/dev/null
+        mark services-gateway
     fi
     release true
     ns scale deployment "${deployments[@]}" --replicas=1 >/dev/null

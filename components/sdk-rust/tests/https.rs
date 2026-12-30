@@ -87,6 +87,88 @@ fn application_access_is_shared_bounded_and_never_guessed() {
 
 #[test]
 #[ignore = "requires the dedicated HTTPS contract fixture"]
+fn calls_between_applications_have_one_outcome() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use fuzzypeanut_sdk::services::{Caller, Direction, Kind, MAX_BODY, Request, Services, State};
+    use serde_json::json;
+    const ID: &str = "6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11";
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let ca = std::fs::read(std::env::var("FP_SDK_TEST_CA").unwrap()).unwrap();
+        let platform = std::env::var("FP_SDK_TEST_ORIGIN").unwrap();
+        let services = |origin: Value| Services::from_application(&json!({"workloadIdentity":"fp.workload.fixture","authorizationOrigin":platform,
+            "services":origin}), &ca, |_| vec![7; 64]);
+        let ours = services(json!({"origin":platform})).unwrap();
+        let post = |operation| Request { method: Method::POST, operation, body: b"{}".to_vec(), content_type: Some("application/json"), ..Request::default() };
+        let failed = async |operation| { let error = ours.call(ID, post(operation)).await.unwrap_err(); (error.kind, error.code) };
+        let is = |kind, code: &str| (kind, code.to_owned());
+
+        // The provider's answer, whatever its status is
+        let answer = ours.call(ID, Request { idempotency_key: Some("1"), parent: Some(ID), ..post("/echo?a=1&b=%2F") }).await.unwrap();
+        assert_eq!((answer.status, answer.content_range.as_deref()), (409, Some("bytes 0-1/2")));
+        assert_eq!(serde_json::from_slice::<Value>(&answer.body).unwrap(), json!({"Accept":"application/json","Content-Type":"application/json",
+            "Idempotency-Key":"1","X-FP-Parent-Call":ID,"Content-Length":"2"}));
+        let read = ours.call_for_member("a.b.c", "org.example.desk", "fp.mail.receiver", 1, Request { operation: "/echo", ..Request::default() }).await;
+        assert_eq!(serde_json::from_slice::<Value>(&read.unwrap().body).unwrap()["Content-Length"], Value::Null);
+        assert_eq!(ours.call(ID, post("/full")).await.unwrap().body.len(), MAX_BODY);
+        assert_eq!(ours.call(ID, post("/redirect")).await.unwrap().status, 307, "a redirect is an answer and is not followed");
+
+        // What may have happened is unknown, and nothing is repeated
+        for operation in ["/short", "/large", "/wrong"] { assert_eq!(failed(operation).await, is(Kind::Unknown, "OUTCOME_UNKNOWN"), "{operation}"); }
+        let busy = ours.call(ID, post("/busy")).await.unwrap_err();
+        assert_eq!((busy.kind, busy.code.as_str(), busy.retry_after), (Kind::Retry, "CALL_LIMIT", Some(std::time::Duration::from_secs(15))));
+        let client = Client::new(&platform, &ca).unwrap();
+        let counts: Value = client.request(Method::GET, "/api/v1/fixture/questions", "fixture-proof", None, None).await.unwrap();
+        for operation in ["short", "large", "wrong", "busy", "redirect"] { assert_eq!(counts[operation], 1, "{operation}"); }
+
+        // What was never sent
+        let refused = is(Kind::Refused, "INVALID_ARGUMENT");
+        for operation in ["", "echo", "/a/../b", "/a?b=\"", "/a#b", "/a?b c"] { assert_eq!(failed(operation).await, refused, "{operation}"); }
+        for wrong in [Request { content_type: Some("a\r\nb: c"), ..post("/never") }, Request { accept: Some(""), ..post("/never") },
+            Request { idempotency_key: Some("a "), ..post("/never") }, Request { parent: Some("other"), ..post("/never") }, Request { method: Method::HEAD, ..post("/never") },
+            Request { body: vec![0; MAX_BODY + 1], ..post("/never") }] {
+            assert_eq!(ours.call(ID, wrong).await.unwrap_err().code, refused.1);
+        }
+        assert_eq!(ours.call("other", post("/never")).await.unwrap_err().code, refused.1);
+        let nobody = services(json!({"origin":"https://fp-client:1"})).unwrap().call(ID, post("/never")).await.unwrap_err();
+        assert_eq!((nobody.kind, nobody.code), is(Kind::Retry, "PLATFORM_UNAVAILABLE"));
+        let absent = services(Value::Null).unwrap().call(ID, post("/never")).await.unwrap_err();
+        assert_eq!((absent.kind, absent.code), is(Kind::Unavailable, "PROVIDER_UNAVAILABLE"));
+        for origin in [json!({}), json!({"origin":"http://fp-client"}), json!({"origin":"https://fp-client/path"})] {
+            assert!(matches!(services(origin), Err(Error::Origin)));
+        }
+
+        // Questions
+        let other = "ad15e5ce-660e-46d2-904b-2cc520acbde3";
+        let states = ours.grant_states(&[ID, other]).await.unwrap();
+        assert!(states.allows(ID) && !states.allows(other) && states.current());
+        let target = states.grants[0].target.as_ref().unwrap();
+        assert_eq!((target.destination_id.as_str(), &target.directions[..]), ("a", &[Direction::Call, Direction::Return][..]));
+        assert_eq!((states.grants[1].state, &states.grants[1].target), (State::Unknown, &None));
+        assert_eq!(ours.grant_states(&[ID, ID]).await.unwrap_err().code, refused.1);
+        let question = ours.providers("fp.mail.receiver", 1).await.unwrap_err();
+        assert_eq!((question.kind, question.code), is(Kind::Retry, "PLATFORM_UNAVAILABLE"), "a question is never unknown");
+
+        // Who calls
+        let token = "t".repeat(43);
+        let delegation = |member: &str| format!("Bearer a.{}.c", URL_SAFE_NO_PAD.encode(json!({"sub":member}).to_string()));
+        let verify = async |operation: &str, authorization: Option<String>|
+            ours.verify(&token, &Method::POST, operation, b"{}", authorization.as_deref()).await;
+        let call = verify("/grant", None).await.unwrap();
+        assert_eq!(call.caller, Caller::Grant { grant_id: ID.into(), revision: 2, destination_id: "a".into(), direction: Direction::Call });
+        assert!(call.current() && call.caller_plugin_id == "org.example.mail");
+        assert_eq!(verify("/member", Some(delegation(ID))).await.unwrap().caller, Caller::Member(ID.into()));
+        for (operation, authorization, kind) in [("/grant", Some(delegation(ID)), Kind::Refused), ("/member", None, Kind::Refused),
+            ("/member", Some(delegation(other)), Kind::Refused), ("/member", Some("Bearer x".into()), Kind::Refused), ("/no", None, Kind::Refused),
+            ("/both", None, Kind::Retry), ("/deep", None, Kind::Retry), ("/down", None, Kind::Retry)] {
+            assert_eq!(verify(operation, authorization).await.unwrap_err().kind, kind, "{operation}");
+        }
+        assert_eq!(ours.verify("short", &Method::POST, "/grant", b"", None).await.unwrap_err().kind, Kind::Refused);
+    });
+}
+
+#[test]
+#[ignore = "requires the dedicated HTTPS contract fixture"]
 fn live_wire_conformance() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {

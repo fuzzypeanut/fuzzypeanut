@@ -147,12 +147,19 @@ services:
     <<: *gateway
     environment:
       FP_GATEWAY_CONFIG_FILE: /run/fp/gateway.json
+      # The private listener for calls between applications (PRD 0100), if gateway.json has a serviceKey. It listens
+      # only on the network that the controller gives to the applications that take part, and is never published.
+      FP_GATEWAY_SERVICES_LISTEN: gateway-services:8445
       FP_FRONTEND_BLOBS: /packages
       FP_CARDDAV_ENABLED: ${FP_OWNER_CARDDAV_ENABLED:-1}
       FP_CALDAV_ENABLED: ${FP_OWNER_CALDAV_ENABLED:-1}
       FP_WEBDAV_ENABLED: ${FP_OWNER_WEBDAV_ENABLED:-1}
     volumes: ["${FP_SECRETS_DIR}/app:/run/fp:ro", "${FP_SECRETS_DIR}/packages:/packages:ro"]
-    networks: [postgres, ingress, connected]
+    networks:
+      postgres: {}
+      ingress: {}
+      connected: {}
+      services: {aliases: [gateway-services]}
     ports: ["127.0.0.1:18443:8443"]
   admin:
     <<: *gateway
@@ -168,6 +175,7 @@ services:
     environment:
       <<: *controller-env
       FP_CONNECTED_DOCKER_NETWORK: ${FP_CONNECTED_ID}
+      FP_SERVICES_DOCKER_NETWORK: ${FP_SERVICES_ID:-}
       FP_CONNECTED_CREDENTIAL_ROOT: ${FP_SECRETS_DIR}/workload-credentials
       FP_APPLICATION_INPUT_POLICY: /run/fp/application-inputs.json
       FP_APPLICATION_INPUT_ROOT: ${FP_SECRETS_DIR}/application-inputs
@@ -208,6 +216,8 @@ services:
 networks:
   ingress: {}
   connected:
+    internal: true
+  services:
     internal: true
   # Outbound access for the fetcher alone. Host and address rules are enforced by the fetcher itself.
   sources: {}

@@ -35,6 +35,9 @@ struct Snapshot {
     /// Services whose signed definition declares `audit: true` (PRD 0031 Q2).
     #[serde(default, rename = "workloadAudit")]
     audit: BTreeMap<String, bool>,
+    /// Services of an application that takes part in calls between applications (PRD 0100).
+    #[serde(default, rename = "workloadServices")]
+    services: BTreeMap<String, bool>,
     /// Platform-provisioned installations record their input bindings in the approval (handoff 1.12).
     #[serde(default)]
     inputs: Option<application::Bindings>,
@@ -99,6 +102,10 @@ pub(crate) struct ConnectedWorkload {
     application_config: bool,
     inputs: Option<application::Inputs>,
     audit: bool,
+    /// Calls to other applications through the Gateway (PRD 0100): the setting `services` and the network rule for it.
+    services: bool,
+    /// Compose: the internal network on which only such workloads reach the Gateway's private listener.
+    services_network: Option<String>,
     /// The plugin whose signed release the workload runs; enrollment binds its sharing-directory key to it.
     plugin: String,
     /// Kubernetes: the provisioned database's runtime URL, which enrollment writes into `application.json`.
@@ -106,7 +113,8 @@ pub(crate) struct ConnectedWorkload {
 }
 
 impl ConnectedWorkload {
-    fn new(target: &Target, identity: &str, port: u16, inputs: Option<application::Inputs>, audit: bool, plugin: &str)
+    fn new(target: &Target, identity: &str, port: u16, inputs: Option<application::Inputs>, audit: bool,
+        services: bool, plugin: &str)
         -> Result<Self>
     {
         if !workload_identity(identity) || port < 1024 {
@@ -123,6 +131,12 @@ impl ConnectedWorkload {
         }) {
             return Err("ADAPTER_CONFIGURATION");
         }
+        let services_network = if services && matches!(target, Target::Compose) {
+            Some(env::var("FP_SERVICES_DOCKER_NETWORK").ok().filter(|id| docker_id(id) && *id != network)
+                .ok_or("ADAPTER_CONFIGURATION")?)
+        } else {
+            None
+        };
         let credential_dir = if matches!(target, Target::Compose) {
             let root = credential_root();
             let root = std::path::Path::new(&root);
@@ -153,7 +167,7 @@ impl ConnectedWorkload {
                 identities.split_ascii_whitespace().any(|approved| approved == identity)
             })
         };
-        Ok(Self { identity: identity.into(), port, network, credential_dir, application_config, inputs, audit,
+        Ok(Self { identity: identity.into(), port, network, credential_dir, application_config, inputs, audit, services, services_network,
             plugin: plugin.into(),
             database_url: None })
     }
@@ -176,8 +190,9 @@ impl ConnectedWorkload {
         mounts
     }
 
-    fn egress_networks(&self) -> &[String] {
-        self.inputs.as_ref().map_or(&[], |inputs| inputs.networks())
+    /// Every network besides the connected one: the approved egress networks and the one for calls between applications.
+    fn further_networks(&self) -> Vec<&String> {
+        self.inputs.iter().flat_map(|inputs| inputs.networks()).chain(&self.services_network).collect()
     }
 
     fn secret(&self) -> String {
@@ -375,10 +390,11 @@ impl Adapter {
             {
                 return Err("ADAPTER_NETWORK_MISMATCH");
             }
-            for egress in connected.egress_networks() {
+            for egress in connected.further_networks() {
                 let (status, network) = self.call(Method::GET, &format!("/networks/{egress}"), &[], None).await?;
                 if !status.is_success() || network["Id"] != egress.as_str() || *egress == connected.network
                     || network["Driver"] != "bridge" || network["Scope"] != "local"
+                    || connected.services_network.as_ref() == Some(egress) && network["Internal"] != true
                 {
                     return Err("ADAPTER_NETWORK_MISMATCH");
                 }
@@ -431,8 +447,8 @@ impl Adapter {
             if !matches!(status, StatusCode::CREATED | StatusCode::CONFLICT) {
                 return Err("ADAPTER_CREATE_FAILED");
             }
-            // Approved egress networks attach before the first start; observation verifies the exact set.
-            for egress in workload.connected.iter().flat_map(|c| c.egress_networks()) {
+            // The further networks attach before the first start; observation verifies the exact set.
+            for egress in workload.connected.iter().flat_map(|c| c.further_networks()) {
                 let body = json!({"Container":workload.name});
                 let (status, _) = self.call(Method::POST, &format!("/networks/{egress}/connect"), &[], Some(&body)).await?;
                 if !status.is_success() {
@@ -538,7 +554,7 @@ impl Adapter {
                 items[2]["metadata"]["annotations"] = marker;
                 items[2]["metadata"]["annotations"][enroll::IDENTITY_ANNOTATION] = json!(profile.identity);
                 // The platform services this workload's bundle names, which the installer's policy grants otherwise.
-                items.push(platform_egress(workload, &profile.network));
+                items.push(platform_egress(workload, &profile.network, profile.services));
                 paths.push(paths[0].clone());
             }
         }
@@ -707,11 +723,12 @@ impl Adapter {
 }
 
 /// Egress from one controller-enrolled workload to DNS and the platform services its bundle names: PostgreSQL,
-/// Authorization and Audit in the platform namespace. The admission policy accepts exactly this shape.
-fn platform_egress(workload: &Workload, platform: &str) -> Value {
+/// Authorization and Audit in the platform namespace, and the Gateway's private listener for a workload with `services`.
+/// The admission policy accepts exactly this shape.
+fn platform_egress(workload: &Workload, platform: &str, services: bool) -> Value {
     let service = |name: &str| json!({"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":platform}},
         "podSelector":{"matchLabels":{"app.kubernetes.io/name":name}}});
-    json!({"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy",
+    let mut policy = json!({"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy",
         "metadata":{"namespace":workload.namespace,"name":workload.name.replacen("fp-", "fp-platform-", 1)},
         "spec":{"podSelector":{"matchLabels":{(SERVICE_OWNER):workload.name}},"policyTypes":["Egress"],"egress":[
             {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},
@@ -719,7 +736,11 @@ fn platform_egress(workload: &Workload, platform: &str) -> Value {
              "ports":[{"protocol":"UDP","port":53},{"protocol":"TCP","port":53}]},
             {"to":[service("postgres")],"ports":[{"protocol":"TCP","port":5432}]},
             {"to":[service("authorization"),service("audit")],"ports":[{"protocol":"TCP","port":8443}]}
-        ]}})
+        ]}});
+    if services && let Some(rules) = policy["spec"]["egress"].as_array_mut() {
+        rules.push(json!({"to":[service("app")],"ports":[{"protocol":"TCP","port":8445}]}));
+    }
+    policy
 }
 
 /// Whether the API server is only waiting for a Kubernetes object's dependents before it removes the object.
@@ -774,14 +795,14 @@ fn docker_connection_matches(container: &Value, workload: &Workload) -> bool {
     };
     let Some(networks) = container["NetworkSettings"]["Networks"].as_object() else { return false };
     let expected = connected.mounts();
-    let egress = connected.egress_networks();
+    let further = connected.further_networks();
     mounts.len() == expected.len() && expected.iter().all(|(source, target)| {
         mounts.iter().any(|mount| mount["Type"] == "bind" && mount["Source"].as_str() == source.as_deref()
             && mount["Destination"] == target.as_str() && mount["RW"] == false)
     }) && container["HostConfig"]["NetworkMode"] == connected.network
-        && networks.len() == 1 + egress.len() && networks.values().all(|network| {
+        && networks.len() == 1 + further.len() && networks.values().all(|network| {
             network["NetworkID"] == connected.network
-                || egress.iter().any(|id| network["NetworkID"] == id.as_str())
+                || further.iter().any(|id| network["NetworkID"] == id.as_str())
                 || (container["State"]["Running"] == false && network["NetworkID"] == "")
         })
 }
@@ -926,7 +947,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
     let snapshot: Snapshot = serde_json::from_value(snapshot).map_err(|_| "HANDOFF_RESPONSE_INVALID")?;
     if snapshot.workloads.keys().ne(snapshot.plans.keys())
         || !snapshot.indexes.keys().all(|service| snapshot.workloads.contains_key(service))
-        || !snapshot.audit.keys().all(|service| snapshot.workloads.contains_key(service))
+        || !snapshot.audit.keys().chain(snapshot.services.keys()).all(|service| snapshot.workloads.contains_key(service))
     {
         return Err("HANDOFF_RESPONSE_INVALID");
     }
@@ -942,6 +963,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
         };
         let name = workload_name(fence.organization, fence.request, fence.nonce, &service);
         let audit = snapshot.audit.get(&service).copied().unwrap_or(false);
+        let services = snapshot.services.get(&service).copied().unwrap_or(false);
         let workload = Workload {
             namespace: namespace.into(),
             name: name.clone(),
@@ -969,9 +991,9 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                         }
                         // A bundle that exists, whoever wrote it, is used as it is.
                         enrollment.compose(root, owner, identity, &name,
-                            fence.organization, &snapshot.plugin, audit).await?;
+                            fence.organization, &snapshot.plugin, audit, services).await?;
                     }
-                    let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit,
+                    let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit, services,
                         &snapshot.plugin)?;
                     // On Kubernetes the workload's database URL reaches it only through enrollment, which writes
                     // the complete application.json without reading the Secret.
@@ -1006,7 +1028,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
 
 #[cfg(test)]
 mod tests {
-    use super::{Adapter, OWNER, Target, engine_image_approved, keeps_workload, installation_id, never_started};
+    use super::{Adapter, OWNER, ConnectedWorkload, Target, Workload, docker_connection_matches, platform_egress, engine_image_approved, keeps_workload, installation_id, never_started};
     use reqwest::{Client, StatusCode, Url};
     use serde_json::{Value, json};
     use std::{io::{Read, Write}, net::TcpListener, thread};
@@ -1049,6 +1071,38 @@ mod tests {
         let result = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
             adapter.discard_never_started("/containers/fp-a/json", json!({"Id":"c".repeat(64)})));
         (result, engine.join().unwrap())
+    }
+
+    #[test]
+    fn only_a_workload_that_takes_part_in_calls_reaches_the_gateways_private_listener() {
+        let workload = Workload { namespace: "fp-workloads".into(), name: format!("fp-{}", "a".repeat(32)), index: None,
+            image: String::new(), cpu_millis: 100, memory_mib: 64, connected: None };
+        let rules = |services| platform_egress(&workload, "fuzzypeanut-system", services)["spec"]["egress"].as_array().unwrap().clone();
+        let (plain, calling) = (rules(false), rules(true));
+        assert_eq!(plain.len(), 3);
+        assert!(!json!(plain).to_string().contains("8445"));
+        assert_eq!(calling[..3], plain[..]);
+        assert_eq!(calling[3..], [json!({"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"fuzzypeanut-system"}},
+            "podSelector":{"matchLabels":{"app.kubernetes.io/name":"app"}}}],"ports":[{"protocol":"TCP","port":8445}]})]);
+    }
+
+    #[test]
+    fn a_container_is_on_the_services_network_only_if_its_workload_takes_part_in_calls() {
+        let [connected, services] = ["a", "b"].map(|digit| digit.repeat(64));
+        let workload = |part: bool| Workload { namespace: "default".into(), name: format!("fp-{}", "a".repeat(32)), index: None,
+            image: String::new(), cpu_millis: 100, memory_mib: 64, connected: Some(ConnectedWorkload {
+                identity: format!("fp.workload.{}", "c".repeat(64)), port: 8443, network: connected.clone(), credential_dir: Some("/credentials".into()),
+                application_config: true, inputs: None, audit: false, services: part, services_network: part.then(|| services.clone()),
+                plugin: "org.example.desk".into(), database_url: None }) };
+        let container = |networks: &[&String]| {
+            let mounts: Vec<_> = ["tls.crt", "tls.key", "gateway-ca.crt", "readiness.pk8", "application.json"].iter().map(|name|
+                json!({"Type":"bind","Source":format!("/credentials/{name}"),"Destination":format!("/run/fp/workload/{name}"),"RW":false})).collect();
+            let networks: serde_json::Map<_, _> = networks.iter().enumerate().map(|(index, id)| (index.to_string(), json!({"NetworkID":id}))).collect();
+            json!({"HostConfig":{"NetworkMode":connected},"Mounts":mounts,"State":{"Running":true},"NetworkSettings":{"Networks":networks}})
+        };
+        let (one, both) = (container(&[&connected]), container(&[&connected, &services]));
+        assert!(docker_connection_matches(&one, &workload(false)) && docker_connection_matches(&both, &workload(true)));
+        assert!(!docker_connection_matches(&both, &workload(false)) && !docker_connection_matches(&one, &workload(true)));
     }
 
     #[test]

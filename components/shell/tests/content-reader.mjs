@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {checkContent, contentReader, contentTable, pngSize} from '../../sdk-typescript/src/content.ts'
+import {applicationServices} from '../src/application-services.ts'
 
 const number = value => String.fromCharCode(value >>> 24, value >>> 16 & 255, value >>> 8 & 255, value & 255)
 const chunk = (name, data = '') => number(data.length) + name + data + 'crc!'
@@ -83,7 +84,9 @@ test('four requests run at a time, and a failed one makes room', async () => {
     {code: 'constructor'}, new TypeError('gone'), '<html>']
   for (let i = 0; i < 7; i++) {
     while (!running[i]) await new Promise(resolve => setTimeout(resolve))
-    if (i === 0 || i === 6) running[i].resolve(outcomes[i]); else running[i].reject(outcomes[i])
+    const outcome = outcomes[i]
+    if (outcome instanceof Error) running[i].reject(outcome)
+    else running[i].resolve(new Response(typeof outcome === 'string' ? outcome : JSON.stringify(outcome), {status: outcome.code ? 409 : 200}))
   }
   assert.deepEqual(await Promise.all(answers), ['table', 'UNAVAILABLE', 'NOT_CURRENT', 'TOO_LARGE', 'FAILED', 'FAILED', 'FAILED'])
   assert.equal(most, 4)
@@ -96,4 +99,30 @@ test('nothing is read after the host has ended', async () => {
   ended.abort()
   await assert.rejects(reader.read('org.example.sheets', 'a'), {name: 'AbortError'})
   assert.equal(asked, 0)
+})
+
+test('it reads through the services that the Shell gives to a module', async context => {
+  const asked = []
+  let answer = () => Response.json({kind: 'table', ...information, table})
+  context.mock.method(globalThis, 'fetch', async (address, options) => {
+    if (address.startsWith('/api/v1/services/providers?')) return Response.json({providers: [{pluginId: 'org.example.sheets', name: 'Sheets', version: '1.0.0',
+      path: '/api/v1/plugins/org.example.sheets/content', operations: [{method: 'POST', path: '/read'}]}]})
+    asked.push([address, options.method, options.body, options.headers.get('X-FP-Organization'), options.headers.get('Content-Type')])
+    return answer()
+  })
+  const {signal} = new AbortController()
+  const reader = contentReader(applicationServices({organization: 'household', consumer: 'org.example.documents', signal}), signal)
+  const read = (plugin = 'org.example.sheets') => reader.read(plugin, 'a-1').then(content => content.table, error => error.problem)
+  assert.deepEqual(await reader.providers(), [{pluginId: 'org.example.sheets', name: 'Sheets'}])
+  assert.deepEqual(await read(), table)
+  assert.deepEqual(asked, [['/api/v1/plugins/org.example.sheets/content/read', 'POST', '{"reference":"a-1"}', 'household', 'application/json']])
+  for (const [made, problem] of [
+    [() => Response.json({code: 'CONTENT_UNAVAILABLE'}, {status: 404}), 'UNAVAILABLE'], [() => Response.json({code: 'NOT_CURRENT'}, {status: 409}), 'NOT_CURRENT'],
+    [() => Response.json({kind: 'table', ...information, table}, {status: 500}), 'FAILED'], [() => new Response('<html>', {status: 502}), 'FAILED'],
+    [() => new Response(' '.repeat(2_900_001) + '{}'), 'FAILED'], [() => { throw new TypeError('gone') }, 'FAILED'],
+  ]) {
+    answer = made
+    assert.equal(await read(), problem)
+  }
+  assert.equal(await read('org.example.gone'), 'MISSING')
 })

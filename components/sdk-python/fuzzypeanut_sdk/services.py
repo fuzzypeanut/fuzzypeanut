@@ -8,7 +8,7 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
 import json
@@ -31,6 +31,7 @@ METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 GRANT_SECONDS, MEMBER_SECONDS, QUESTION_SECONDS = 22.0, 7.0, 4.0
 _ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+_HEADER = re.compile(r"[!-~](?:[ -~]*[!-~])?")
 _CODE = re.compile(r"[A-Z][A-Z_]{0,63}")
 _parent: ContextVar[str | None] = ContextVar("fp_parent_call", default=None)
 
@@ -107,7 +108,14 @@ class GrantState:
     grant_id: str
     state: Literal["requested", "valid", "paused", "withdrawn", "unknown"]
     reason: str | None
-    revision: int | None
+    revision: int | None = None
+    # What the grant is for. Compare it with your own record; all of it is None for an unknown grant.
+    consumer: str | None = None
+    provider: str | None = None
+    interface: str | None = None
+    major: int | None = None
+    destination_id: str | None = None
+    directions: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -203,8 +211,7 @@ class Services:
         asked = time.monotonic()
         value = self._question("grants/state", {"grantIds": ids})
         try:
-            states = tuple(GrantState(str(UUID(item["grantId"])), _state(item["state"]), item.get("reason"),
-                                      item.get("revision")) for item in value["grants"])
+            states = tuple(map(_grant_state, value["grants"]))
             if [item.grant_id for item in states] != ids or not isinstance(value["applicationActive"], bool):
                 raise ValueError
             return GrantStates(value["applicationActive"], states, asked + VALID_SECONDS)
@@ -267,6 +274,8 @@ class Services:
               idempotency_key: str | None, delegation: str | None, seconds: float) -> Answer:
         if method not in METHODS or len(body) > MAX_BODY:
             raise ValueError("An allowed method and a body of at most 4 MiB are required")
+        if not all(_HEADER.fullmatch(value) for value in (accept, content_type, idempotency_key) if value is not None):
+            raise ValueError("A header has printable ASCII characters only")
         headers = {"Accept": accept}
         if content_type is not None:
             headers["Content-Type"] = content_type
@@ -283,10 +292,10 @@ class Services:
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         try:
             status, _, raw = self._send("POST", "/internal/v1/services/" + path, headers, body, None, QUESTION_SECONDS)
+            if status != 200:
+                _failure(raw)
         except Unknown:
             raise Retry("PLATFORM_UNAVAILABLE") from None  # A question changes nothing.
-        if status != 200:
-            _failure(raw)
         try:
             return json.loads(raw)
         except ValueError:
@@ -334,7 +343,8 @@ class Services:
             transport.settimeout(_left(end))
             response = connection.getresponse()
             data = bytearray()
-            while True:
+            # http.client closes the socket itself after the last byte of an answer that ends the connection.
+            while not response.isclosed():
                 transport.settimeout(_left(end))
                 part = response.read1(65536)
                 if not part:
@@ -392,6 +402,18 @@ def _service_call(value: Mapping, valid_until: float) -> ServiceCall:
     return ServiceCall(str(UUID(value["callId"])), value["depth"], _identifier(value["organizationId"]),
                        _identifier(value["callerPluginId"]), _identifier(value["interface"]), _major(value["major"]),
                        str(UUID(member)) if member is not None else None, grant, valid_until)
+
+
+def _grant_state(value: Mapping) -> GrantState:
+    state = GrantState(str(UUID(value["grantId"])), _state(value["state"]), value.get("reason"))
+    if state.state == "unknown":
+        return state
+    directions = tuple(value["directions"])
+    if directions not in (("call",), ("call", "return")) or type(value["revision"]) is not int:
+        raise ValueError
+    return replace(state, revision=value["revision"], consumer=_identifier(value["consumer"]),
+                   provider=_identifier(value["provider"]), interface=_identifier(value["interface"]),
+                   major=_major(value["major"]), destination_id=_identifier(value["destinationId"]), directions=directions)
 
 
 def _subject(authorization: str) -> str:

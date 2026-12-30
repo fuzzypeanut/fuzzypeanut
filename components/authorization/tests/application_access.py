@@ -139,7 +139,7 @@ def main():
                 assert db.execute("SELECT admit_controller_workload_key(%s,%s,'authorization:sharing-directory',%s,%s,'fixture')",
                                   (name, "".join(pem(key).split()), organization, plugin)).fetchone() == ("ADMITTED",)
                 assert db.execute("SELECT scopes FROM workload_key_state WHERE issuer=%s", (name,)).fetchone() == (
-                    ["authorization:sharing-directory", SCOPE],)
+                    ["authorization:sharing-directory", SCOPE, "authorization:service-call", "authorization:service-check"],)
         print("PASS the controller's unchanged admission gives a workload the background access scope")
 
         server = ThreadingHTTPServer(("127.0.0.1", 9443), Identity)

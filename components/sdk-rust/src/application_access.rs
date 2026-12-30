@@ -183,7 +183,7 @@ impl ApplicationAccess {
 }
 
 /// The lowercase form in which the platform answers; None for the nil UUID, which it refuses, and for anything else.
-fn canonical(id: &str) -> Option<String> {
+pub(crate) fn canonical(id: &str) -> Option<String> {
     let valid = id.len() == 36 && id.bytes().enumerate().all(|(at, byte)| match at {
         8 | 13 | 18 | 23 => byte == b'-',
         _ => byte.is_ascii_hexdigit(),

@@ -65,6 +65,8 @@ Names that begin with `fp.` belong to the platform. A package defines names only
 | `DUPLICATE_ID` | Two capabilities of the package offer the same interface with the same major version |
 | `REFERENCE_UNKNOWN` | `returnRoute` names no route of the package |
 
+A use with `one` provider needs an administrator's selection, and only a provider with a `providerDeclarations` entry for the capability can be selected. Without one, a package serves only consumers with `many`. `fp plugin validate` does not refuse that.
+
 An entry with `many` is no edge of the dependency graph and appears in no binding. The check of the contract file shows that both sides mean the same text. It does not show that the provider behaves as the text says.
 
 ### The platform range

@@ -656,6 +656,12 @@ components:
           type: object
           description: Services whose signed definition declares `audit` true (1.13). Other services are omitted.
           additionalProperties: {const: true}
+        workloadServices:
+          type: object
+          description: >-
+            Every service of an application that calls or is called through the platform (1.17). Its workload gets the
+            address of the Gateway's private listener and the network rule for it. Empty for other applications.
+          additionalProperties: {const: true}
         workloadIndexes:
           description: >-
             Signed OCI image index digest per manifest service whose signed image is an index (1.11). The service's

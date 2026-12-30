@@ -158,7 +158,8 @@ def main():
             assert retained_rows() == before
             with psycopg.connect(urls["migration"], autocommit=True) as db:
                 assert db.execute("SELECT scopes, withdrawn_at FROM workload_key_state WHERE issuer=%s", (enrolled,)).fetchone() == (
-                    ["authorization:sharing-directory", "authorization:application-access"], None)
+                    ["authorization:sharing-directory", "authorization:application-access", "authorization:service-call",
+                     "authorization:service-check"], None)
             refused = subprocess.run([previous, "migrate"], env=admin, capture_output=True, text=True)
             assert refused.returncode != 0 and "previously applied but is missing" in refused.stderr, refused
             print("PASS the upgrade gives enrolled workloads background access; the previous release alone refuses this database")

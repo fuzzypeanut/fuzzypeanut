@@ -334,6 +334,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # The workload runs the approved platform manifest; the signed index digest travels with it.
         assert snapshot["workloadIndexes"] == {service["id"]: index["digest"] for service in manifest["services"]}
         assert snapshot["workloadAudit"] == {manifest["services"][0]["id"]: True}
+        assert snapshot["workloadServices"] == {}
         assert snapshot["executionPlans"] == {service["id"]: service["resources"]
                                                for service in manifest["services"]}
         for field, projected in (("secretRefs", "workloadSecrets"), ("egressProfiles", "workloadEgress")):
@@ -731,6 +732,7 @@ with tempfile.TemporaryDirectory() as tmp:
         def application(name, provided=(), consumed=()):
             package = json.loads(json.dumps(manifest).replace("org.fuzzypeanut.calendar", f"org.fuzzypeanut.{name}"))
             package["capabilities"] = {"provided": list(provided), "consumed": list(consumed)}
+            package["registrations"]["routes"] = [{**package["registrations"]["routes"][0], "methods": ["GET", "POST", "PUT"]}]
             return package, signed_candidate(name, package)
 
         route = manifest["registrations"]["routes"][0]
@@ -738,9 +740,16 @@ with tempfile.TemporaryDirectory() as tmp:
                               "interface": receiver["id"], "contract": contract}
         use = {"id": receiver["id"], "range": ">=1.0.0 <2.0.0", "contract": contract, "optional": True, "providers": "many",
                "returnRoute": route["id"]}
-        packages = {"courier": application("courier", consumed=[use]),
-                    "single": application("single", consumed=[dict(use, providers="one")]),
-                    "desk": application("desk", [offer("desk")]), "helpdesk": application("helpdesk", [offer("helpdesk")])}
+        tools_offer, tools_use = [], []
+        if os.environ.get("FP_TEST_SERVICES") == "1":
+            from service_calls import COURIER_TOOLS, TOOLS, exercise, tools_contract
+
+            tools = {"path": "/contracts/tools.json", "digest": stage_json(tools_contract())["digest"]}
+            tools_offer, tools_use = [[{"id": name, "contract": tools, **more} for name in (TOOLS, COURIER_TOOLS)] for more in (
+                {"version": "1.0.0", "route": route["id"]}, {"range": ">=1.0.0 <2.0.0", "optional": True, "providers": "one"})]
+        packages = {"courier": application("courier", tools_offer[1:], [use, *tools_use[:1]]),
+                    "single": application("single", consumed=[dict(use, providers="one"), *tools_use[:1]]),
+                    "desk": application("desk", [offer("desk"), *tools_offer[:1]], tools_use[1:]), "helpdesk": application("helpdesk", [offer("helpdesk")])}
         org, revision = "org-services", 0
         catalog("controller-key", "admit-activator", "fixture-provider", org, "fixture-key", fixture_activator)
 
@@ -765,6 +774,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert [item["pluginId"] for item in found] == ["org.fuzzypeanut.desk", "org.fuzzypeanut.helpdesk"]
         assert all(item["selected"] and item["installation"] == 1 and item["candidate"] == packages[item["pluginId"].split(".")[-1]][1]
                    and {"method": "POST", "path": "/deliveries", "kind": "call"} in item["operations"] for item in found)
+        if tools_offer:
+            exercise(folder, org, REGISTRY, connections["runtime"], catalog, {name: package["id"] for name, (package, _) in packages.items()},
+                     lambda name: catalog("revoke-approval", org, packages[name][0]["id"], revision))
+            raise SystemExit(0)
         # A use with one provider binds none of several offers until an administrator selects one.
         assert [item["selected"] for item in services("single")["providers"]] == [False, False]
         listed = discovered()

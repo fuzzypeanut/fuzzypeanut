@@ -61,6 +61,19 @@ class ServicesTest(unittest.TestCase):
                 self.assertEqual(services.command_digest(case["method"], case["target"], digest, case["delegation"],
                                                          case["parentCall"]), case["commandDigest"])
 
+    def test_a_question_is_never_unknown(self):
+        self.platform(401, "unknown", "PROOF_REPLAYED")
+        self.answers.append((500, {}, b"oops"))
+        for _ in range(2):
+            with self.assertRaises(Retry):
+                self.services.grant_states([])
+
+    def test_a_wrong_header_value_is_not_sent(self):
+        for wrong in ({"content_type": "a\r\nb: c"}, {"accept": ""}, {"idempotency_key": chr(233)}, {"idempotency_key": " a"}):
+            with self.subTest(wrong), self.assertRaises(ValueError):
+                self.services.call(str(uuid4()), "POST", "/a", **wrong)
+        self.assertEqual(self.sent, [])
+
     def test_a_call_is_bound_and_names_its_parent_only_inside(self):
         grant = {"grantId": str(uuid4()), "revision": 2, "destinationId": "a", "direction": "call"}
         value = self.verified(grant=grant)
@@ -146,14 +159,19 @@ class ServicesTest(unittest.TestCase):
 
     def test_states_hold_for_four_seconds_from_the_question(self):
         grant = str(uuid4())
-        body = {"applicationActive": True, "grants": [{"grantId": grant, "state": "valid", "revision": 1}]}
+        body = {"applicationActive": True, "grants": [
+            {"grantId": grant, "state": "valid", "revision": 1, "consumer": "org.example.mail", "provider": "org.example.desk",
+             "interface": "fp.mail.receiver", "major": 1, "destinationId": "a", "directions": ["call"]}]}
         self.answers.append((200, {"x-fp-service-result": "platform"}, json.dumps(body).encode()))
         states = self.services.grant_states([grant])
         self.assertTrue(states.allows(grant))
+        self.assertEqual((states.grants[0].provider, states.grants[0].destination_id), ("org.example.desk", "a"))
         self.assertFalse(states.allows(str(uuid4())))
         with patch("time.monotonic", return_value=time.monotonic() + 4.1):
             self.assertFalse(states.allows(grant))
-        for answer in (HTTPException(), (200, {}, b'{"applicationActive":true,"grants":[]}')):
+        for answer in (HTTPException(), (200, {}, b'{"applicationActive":true,"grants":[]}'),
+                       (200, {}, json.dumps({"applicationActive": True, "grants": [
+                           {"grantId": grant, "state": "valid", "revision": 1}]}).encode())):
             self.answers.append(answer)
             with self.assertRaises(Retry):
                 self.services.grant_states([grant])

@@ -69,6 +69,30 @@ spec:
     - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $workloads }}}}}]
       ports: [{protocol: TCP, port: 5432}, {protocol: TCP, port: 8443}]
 ---
+# Calls between applications (PRD 0100): the private listener of the application Gateway. It has a Service of its own,
+# because the Service of the Shell can be published. The controller opens the way out only for a workload that takes part.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-services
+  labels: {{- include "fp.labels" "gateway-services" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: app}
+  ports:
+    - {name: services, port: 8445, targetPort: 8445}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-services
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: app}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $workloads }}}}}]
+      ports: [{protocol: TCP, port: 8445}]
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

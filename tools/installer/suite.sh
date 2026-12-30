@@ -147,9 +147,11 @@ installer_revision() {
     if [[ "$fp_source" == release ]]; then cat "$installer/RELEASE"; else git -C "$checkout" rev-parse --short=12 HEAD; fi
 }
 export FP_SUITE_TAG=${FP_SUITE_TAG:-$(cat "$home/tag" 2>/dev/null || installer_revision)}
-export FP_CONNECTED_ID FP_POSTGRES_ID FP_DOCKER_GROUP
+export FP_CONNECTED_ID FP_POSTGRES_ID FP_SERVICES_ID FP_DOCKER_GROUP
 FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 0)
 FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
+# Applications that call each other reach the Gateway's private listener there (PRD 0100).
+FP_SERVICES_ID=$(docker network inspect "${project}_services" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
 # The controller runs controller-owned migrations on the PostgreSQL network (PRD 0031).
 FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
 
@@ -690,11 +692,17 @@ start_platform() {
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
     configure settings-gateway
+    configure services-gateway
     announce_certificates
     if ! done_stage authorization-controller; then
         dc up -d --wait postgres >/dev/null
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
         mark authorization-controller
+    fi
+    if ! done_stage services-gateway; then
+        dc up -d --wait postgres >/dev/null
+        operator authorization authorization workload-key admit installer owner-services /bootstrap/owner-services.pub >/dev/null
+        mark services-gateway
     fi
     if ! done_stage storage-volume; then
         # The provider runs as 999:999 and serves one bucket from its private volume.
@@ -710,6 +718,7 @@ start_platform() {
     dc up -d --wait "${platform[@]}" >/dev/null
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}')
     FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}')
+    FP_SERVICES_ID=$(docker network inspect "${project}_services" --format '{{.Id}}')
     # Egress profiles name networks by ID, and a restore or a recreated network changes IDs. Derive them from the
     # current networks on every start; the controller also needs the connected network's ID.
     approve_inputs

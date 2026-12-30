@@ -341,7 +341,7 @@ mod tests {
             "route": {"organizationId": "household", "owner": "org.fuzzypeanut.calendar", "type": "platform.route",
                       "id": "personal", "capabilityVersion": "1.0.0"}})).unwrap() };
         let enrolled = |organization: &str, plugin: &str| Enrolled {
-            organization_id: organization.into(), plugin_id: plugin.into() };
+            organization_id: organization.into(), plugin_id: plugin.into(), public_key: "key".into() };
         let (first, second) = ("fp.workload.".to_owned() + &"a".repeat(64), "fp.workload.".to_owned() + &"b".repeat(64));
         // An entry without an issuer follows the plugin: any workload the controller enrolled for it, such as the new
         // workload identity of a Shell re-enable, and nothing else.

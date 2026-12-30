@@ -62,12 +62,19 @@ impl Claims {
 pub struct Enrolled {
     pub organization_id: String,
     pub plugin_id: String,
+    /// The admitted key that signed, so that a later question can ask whether it still holds.
+    pub public_key: String,
 }
 
 pub const ADMISSION_SCOPE: &str = "authorization:workload-admission";
 pub const SHARING_SCOPE: &str = "authorization:sharing-directory";
 /// Asking which members may still use the calling application (PRD 0098). Every admission by the controller includes it.
 pub const APPLICATION_ACCESS_SCOPE: &str = "authorization:application-access";
+/// Calling another application, and asking who calls (PRD 0100). Only the admission by the controller gives them.
+pub const SERVICE_CALL_SCOPE: &str = "authorization:service-call";
+pub const SERVICE_CHECK_SCOPE: &str = "authorization:service-check";
+/// The Gateway of the applications, which carries those calls.
+pub const SERVICE_GATEWAY_SCOPE: &str = "authorization:service-gateway";
 
 /// `fp.workload.<64 lowercase hex>`, the only principals whose keys the controller may admit.
 pub fn workload_issuer(issuer: &str) -> bool {
@@ -141,10 +148,10 @@ impl Trust {
         let mut signers = HashMap::new();
         for (issuer, entry) in entries {
             ensure!(identifier(&issuer) && !entry.scopes.is_empty()
-                    && entry.scopes.iter().all(|s| matches!(s.as_str(), "authorization:check" | "authorization:list-organizations" | SHARING_SCOPE | APPLICATION_ACCESS_SCOPE | ADMISSION_SCOPE))
-                    // Only a platform principal may admit workload keys, and it holds that scope alone.
-                    && !(workload_issuer(&issuer) && entry.scopes.contains(ADMISSION_SCOPE))
-                    && (entry.scopes.iter().all(|s| s != ADMISSION_SCOPE) || entry.scopes.len() == 1),
+                    && entry.scopes.iter().all(|s| matches!(s.as_str(), "authorization:check" | "authorization:list-organizations" | SHARING_SCOPE | APPLICATION_ACCESS_SCOPE | ADMISSION_SCOPE | SERVICE_GATEWAY_SCOPE))
+                    // Only a platform principal may admit workload keys or carry calls, and it holds that scope alone.
+                    && [ADMISSION_SCOPE, SERVICE_GATEWAY_SCOPE].iter().all(|scope| !entry.scopes.contains(*scope)
+                        || !workload_issuer(&issuer) && entry.scopes.len() == 1),
                     "invalid workload trust policy");
             ensure!(entry.keys.len() <= 8 && (entry.public_key_file.is_some() || !entry.keys.is_empty()),
                 "invalid workload key policy");
@@ -253,7 +260,7 @@ impl Trust {
             if let Some(claims) = Self::validate(token, &hint.iss, &key, &scopes, needed)
                 && claims.exp > Utc::now().timestamp()
             {
-                return Ok(Some((claims, Some(Enrolled { organization_id, plugin_id }))));
+                return Ok(Some((claims, Some(Enrolled { organization_id, plugin_id, public_key: material }))));
             }
         }
         Ok(None)

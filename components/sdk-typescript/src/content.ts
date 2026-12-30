@@ -161,14 +161,14 @@ export class ContentError extends Error {
   constructor(problem: ContentProblem) { super(problem); this.name = 'ContentError'; this.problem = problem }
 }
 const problems: Record<string, ContentProblem> = {
-  CONTENT_UNAVAILABLE: 'UNAVAILABLE', NOT_CURRENT: 'NOT_CURRENT', CONTENT_TOO_LARGE: 'TOO_LARGE',
+  CONTENT_UNAVAILABLE: 'UNAVAILABLE', NOT_CURRENT: 'NOT_CURRENT', CONTENT_TOO_LARGE: 'TOO_LARGE', PROVIDER_UNAVAILABLE: 'MISSING',
 }
 
 export interface ContentProvider { pluginId: string; name: string }
 /** The part of the mount context's `services` that reading needs. */
 export interface ContentServices {
   providers(interfaceId: string, major: number): Promise<readonly {pluginId: string; name: string}[]>
-  request(pluginId: string, interfaceId: string, major: number, path: string, options: RequestInit & {maxBytes: number}): Promise<unknown>
+  request(pluginId: string, interfaceId: string, major: number, path: string, options: RequestInit & {maxBytes: number}): Promise<Response>
 }
 
 /** Reads content for one mounted host. At most 4 requests run at a time, and each ends after 5 seconds. */
@@ -186,10 +186,12 @@ export function contentReader(services: ContentServices, ended: AbortSignal) {
       else await new Promise<void>(resolve => waiting.push(resolve))
       try {
         ended.throwIfAborted()
-        const answer = await services.request(pluginId, contentInterface, contentMajor, '/read', {
+        const response = await services.request(pluginId, contentInterface, contentMajor, '/read', {
           method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({reference}),
           maxBytes: ANSWER_BYTES, signal: AbortSignal.any([ended, AbortSignal.timeout(contentLimits.milliseconds)]),
         })
+        const answer: unknown = await response.json()
+        if (!response.ok) throw answer
         const content = checkContent(answer)
         if (!content) throw new ContentError('FAILED')
         return content
