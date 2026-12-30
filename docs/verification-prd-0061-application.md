@@ -67,6 +67,25 @@ PostgreSQL used 597 CPU-seconds and at most 1,677 MiB with cache on Compose, and
 highest load average was 31 and 20. On Compose the first minutes followed other work on the host, so its figures are not a
 comparison of the two targets.
 
+**Large workbook: passed on Compose on 2026-12-30** ([output](evidence/prd-0061-application/office-large-workbook-compose.txt)).
+Spreadsheets alone, with six members, five of them editing, in a workbook of 400,053 cells and 150,037 formulas (16.4 MB).
+It follows the application's own "Large dataset" example: 50,000 rows of transactions and a second sheet with 20 `SUMIFS`,
+`SUMIF` and `COUNTIF` over whole columns. Five rows depend on the members' counters, so typing one changes the summary.
+
+| Measurement | Result |
+| --- | --- |
+| Open for all six members | 8.6 s |
+| Edits | 684 in 302 s, none lost, no page loaded again |
+| Edit to peer, connected: p50 / p95 / p99 | 4.7 / 16.7 / 22.6 s |
+| Around the restart: p50 / p95 / p99 | 8.4 / 20.7 / 23.5 s |
+| Return after a disconnection | 13.5 to 26.5 s |
+| Peak memory | Spreadsheets service 107 MiB, PostgreSQL 2,035 MiB with cache (limit 2.5 GiB), one browser page 620 MiB of JavaScript memory at the end |
+| Database growth | 160 MB |
+
+So a workbook of this size works with several editors at once, but changes reach the others in seconds, not at once. The test
+checks the members' cells, not the results in the summary. K3s was not run with this size, nor were the other two editors at
+the same time. The test script for this run is `c8712ec` on the branch `test/large-workbook` (`FP_SUSTAIN_ROWS=50000`).
+
 **What ran.** The code of [platform #315](https://github.com/fuzzypeanut/fuzzypeanut/pull/315) at `eed06de`, with the test script of
 `75e3566`. The runs began before that commit existed, from a local one with the same components, pins and installer; a
 comparison showed no other difference than that script, one browser test and the API description in `contracts/shell`. The
