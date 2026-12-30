@@ -38,7 +38,7 @@ CREATE TABLE permission_replacement (
     PRIMARY KEY (organization_id,plugin_id,to_action,from_action)
 );
 REVOKE ALL ON permission_replacement,permission_set_aside,permission_event FROM PUBLIC,fp_authorization_runtime;
-GRANT SELECT ON permission_set_aside TO fp_authorization_runtime;
+GRANT SELECT ON permission_replacement,permission_set_aside TO fp_authorization_runtime;
 
 -- The service refuses a policy beyond these limits altogether (Policy::valid), so no change here may reach one.
 CREATE FUNCTION policy_within_limits(policy jsonb, plugin text)

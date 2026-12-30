@@ -106,7 +106,7 @@ only an operator who moved an organization by hand meets this case.
 
 Access to a plugin's permissions belongs to Authorization. The Registry reports there when a plugin was uninstalled, purged, upgraded or rolled back ([contract](../../contracts/registry/handoff-v1.md#permission-events)). Set all four or none of `FP_AUTHORIZATION_ORIGIN`, `FP_AUTHORIZATION_CA_FILE`, `FP_AUTHORIZATION_ISSUER` and `FP_AUTHORIZATION_KEY_FILE`. The key needs the scope `authorization:permission-lifecycle` and no other.
 
-Reports are kept and repeated until Authorization confirms them. Until then an uninstalled plugin cannot be approved again (`PERMISSIONS_PENDING`), so nobody gets old access without a question. Without this configuration the Registry says so when it starts, and an uninstalled plugin stays blocked.
+Reports are kept and repeated until Authorization confirms them. Until then an uninstalled plugin cannot be approved again (`PERMISSIONS_PENDING`), so nobody gets old access without a question. Without this configuration the Registry says so when it starts, and an uninstalled plugin stays blocked. An answer about earlier access or replaced permissions gets `409` for as long as a report about that plugin waits. If this lasts, the Registry's log names the cause.
 
 An uninstallation that an operator made with `catalog uninstall-retain` before this version is not reported afterwards. If that plugin is installed again, its earlier access works again without a question. Withdraw it in the Shell under Application access first.
 

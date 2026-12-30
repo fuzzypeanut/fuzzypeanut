@@ -84,10 +84,11 @@ pub async fn change_access(State(app): State<Arc<App>>, headers: HeaderMap,
 pub async fn application_actions(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
     match authorized(&app,&headers,INSTALL_PLUGINS).await {
-        Ok((claims,revision,policy)) => match set_aside(&app.db,&claims.organization_id).await {
-            Ok(waiting) if Utc::now().timestamp()<claims.exp => response(StatusCode::OK,json!({"revision":revision,
+        Ok((claims,revision,policy)) => match tokio::try_join!(set_aside(&app.db,&claims.organization_id),
+            replaceable(&app.db,&claims.organization_id)) {
+            Ok((waiting,replaceable)) if Utc::now().timestamp()<claims.exp => response(StatusCode::OK,json!({"revision":revision,
                 "administratorApproved":app.ceiling.approves_application_actions(),
-                "groups":policy.application_groups(),"setAside":waiting})),
+                "groups":policy.application_groups(),"setAside":waiting,"replaceable":replaceable})),
             _ => unavailable(),
         },
         Err(error) => error,
@@ -107,6 +108,17 @@ async fn set_aside(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
         .bind(org).fetch_all(db).await?;
     Ok(rows.into_iter().map(|(plugin,action,groups,members)| json!({"pluginId":plugin,"action":action,
         "groupCount":groups.len(),"groups":groups.into_iter().take(20).collect::<Vec<_>>(),"memberCount":members})).collect())
+}
+
+/// The permissions that a release withdrew from people who had them, and that no replacement was confirmed for.
+async fn replaceable(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
+    let rows = sqlx::query_as::<_, (String, String)>("SELECT DISTINCT s.plugin_id,s.action FROM permission_set_aside s
+        WHERE s.organization_id=$1 AND s.reason='release' AND NOT pg_is_in_recovery() AND NOT EXISTS (
+            SELECT FROM permission_replacement r WHERE r.organization_id=s.organization_id AND r.plugin_id=s.plugin_id
+                AND r.from_action=s.action)
+        ORDER BY s.plugin_id,s.action LIMIT 512")
+        .bind(org).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(plugin,action)| json!({"pluginId":plugin,"action":action})).collect())
 }
 
 pub async fn admit_actions(State(app): State<Arc<App>>, headers: HeaderMap,

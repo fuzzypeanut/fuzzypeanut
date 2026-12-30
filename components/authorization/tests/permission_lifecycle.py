@@ -372,6 +372,40 @@ def main():
                             assert report("released", [SHARE], [USE, READ])[0] == 200
                         assert report("rolledBack", [READ], [USE, SHARE])[0] == 200
                         assert held() == before - {(lost, SHARE)}, (command, order, held())
+                # An administrator takes the earlier permission away while the release that replaces it is not active yet.
+                for command, lost in (
+                        ({"kind": "rule", "groupId": "editors", "action": SHARE, "effect": "allow", "assigned": False}, "anna"),
+                        ({"kind": "grant", "memberId": ben, "action": SHARE, "resource": route(PLUGIN, "share"), "assigned": False}, "ben"),
+                        ({"kind": "access", "owner": PLUGIN, "memberId": ben, "action": SHARE, "assigned": False}, "ben"),
+                        ({"kind": "access", "owner": PLUGIN, "groupId": "editors", "action": SHARE, "assigned": False}, "anna"),
+                        ({"kind": "rule", "groupId": "editors", "action": SHARE, "effect": "deny", "assigned": True}, "anna")):
+                    reset()
+                    assert change(renamed)[0] == 200 and {("anna", READ), ("ben", READ)} <= held()
+                    assert manage(command)[0] == 200, command
+                    rest = {("anna", SHARE), ("ben", SHARE)} - {(lost, SHARE)}
+                    assert held() == before - shares | rest | {(name, READ) for name, _ in rest}, (command, held())
+                    assert report("released", [SHARE], [USE, READ])[0] == 200
+                    assert held() == before - shares | {(name, READ) for name, _ in rest}, (command, held())
+                    assert report("rolledBack", [READ], [USE, SHARE])[0] == 200
+                    assert held() == before - shares | rest, (command, held())
+                # Of a split, only what replaces the withdrawn permission goes, and a sibling stays.
+                reset()
+                assert change(split)[0] == 200
+                assert access({"groupId": "members", "action": WRITE, "assigned": False})[0] == 200
+                assert {("anna", READ), ("ben", READ)} <= held() and not any(action == WRITE for _, action in held())
+                print("PASS what an administrator takes away before a release is active does not come back as its replacement")
+
+                # Whoever lost a permission without getting its replacement is offered it until it is confirmed.
+                reset()
+                assert review()["replaceable"] == []
+                assert report("uninstalled", [USE, SHARE])[0] == 200 and review()["replaceable"] == []
+                assert decide([USE, READ], True)[0] == 200 and held() == before - shares
+                assert review()["replaceable"] == [{"pluginId": PLUGIN, "action": SHARE}]
+                assert review(OTHER_ORG)["replaceable"] == []
+                assert change(renamed)[0] == 200 and review()["replaceable"] == []
+                assert held() == before - shares | {("anna", READ), ("ben", READ)}
+                print("PASS a replacement that was not given after a yes is offered again, and only until it is given")
+
                 def store(policy_):
                     stored("UPDATE organization_policy SET snapshot=%s::jsonb,revision=revision+1 WHERE organization_id=%s RETURNING 1",
                            json.dumps(policy_), ORG)

@@ -1,4 +1,4 @@
-import {administration, type PermissionCatalog} from '../../sdk-typescript/src/index'
+import {administration, type ApplicationActions, type PermissionCatalog} from '../../sdk-typescript/src/index'
 
 /** The routes of a release that one permission opens, with what a review knows of the permission. */
 export interface ReviewedPermission {
@@ -28,19 +28,42 @@ export function replacements(permissions: ReviewedPermission[]) {
     .map(from => ({from, by: replacing.filter(permission => permission.replaces?.includes(from))}))
 }
 
+/** The earlier access was given again, but the new permissions that take its place were not. */
+export class ReplacementRefused extends Error {}
+
+/** The plugins that have permissions for people who lost an earlier one without getting the one that replaces it. */
+export function unreplaced<T extends {pluginId: string; permissions: ReviewedPermission[]}>(plugins: T[],
+  actions: Pick<ApplicationActions, 'setAside' | 'replaceable'>): T[] {
+  return plugins.filter(plugin => !actions.setAside.some(item => item.pluginId === plugin.pluginId)
+    && replacements(plugin.permissions).some(({from}) =>
+      actions.replaceable.some(item => item.pluginId === plugin.pluginId && item.action === from)))
+}
+
 /**
- * Applies what the administrator answered in a review: first the access that an earlier uninstallation set aside, because
- * without a yes nobody has access, then the new permissions for those who have the earlier ones. Without an answer (null)
- * nothing is decided and the question remains. candidate is the release that the review showed: the answer is refused if
- * another one is confirmed meanwhile.
+ * Applies what the administrator answered in a review. With yes, the access that an earlier uninstallation set aside comes
+ * first, because without it nobody has access, and then the new permissions for those who have the earlier ones. With no
+ * it is the other way round: the question remains until everything else is saved. Without an answer (null) nothing is
+ * decided. candidate is the release that the review showed: the answer is refused if another one is confirmed meanwhile.
  */
 export async function applyAccessReview(organization: string, plugin: string, candidate: string,
   answer: {replace: boolean; restore: boolean | null}, signal: AbortSignal): Promise<void> {
   let {revision, setAside} = await administration.applicationActions(organization, signal)
-  // Saving again after only the first part succeeded goes on with the second.
-  if (answer.restore !== null && setAside.some(item => item.pluginId === plugin)) {
-    ({revision} = await administration.decideSetAside(organization, plugin, candidate, answer.restore, revision,
-      crypto.randomUUID(), signal))
+  const {restore} = answer
+  const decide = async () => {
+    if (restore === null || !setAside.some(item => item.pluginId === plugin)) return false
+    ;({revision} = await administration.decideSetAside(organization, plugin, candidate, restore, revision, crypto.randomUUID(), signal))
+    return true
   }
-  if (answer.replace) await administration.replaceActions(organization, plugin, candidate, revision, crypto.randomUUID(), signal)
+  const replace = async () => {
+    if (answer.replace) ({revision} = await administration.replaceActions(organization, plugin, candidate, revision, crypto.randomUUID(), signal))
+  }
+  if (restore === false) {
+    await replace()
+    await decide()
+    return
+  }
+  const restored = await decide()
+  try { await replace() } catch (failure) {
+    throw restored ? new ReplacementRefused('', {cause: failure}) : failure
+  }
 }

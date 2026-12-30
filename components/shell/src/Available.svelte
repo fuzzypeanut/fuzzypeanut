@@ -5,7 +5,7 @@
     type InstallReview} from '../../sdk-typescript/src/index'
   import ProviderReview from './ProviderReview.svelte'
   import AccessReview from './AccessReview.svelte'
-  import {applyAccessReview, permissionLabel, replacements, type ReviewedPermission} from './permissions'
+  import {applyAccessReview, permissionLabel, ReplacementRefused, replacements, type ReviewedPermission} from './permissions'
   import Reselection from './Reselection.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
@@ -172,8 +172,10 @@
         try {
           await applyAccessReview(organization, plugin.pluginId, review.candidate, {replace: changing, restore}, scope.signal)
           actions = await administration.applicationActions(organization, scope.signal)
-        } catch {
-          message = `${plugin.name ?? plugin.pluginId} is being installed, but the earlier access could not be changed. Answer the question under Manage plugins or use Application access.`
+        } catch (failure) {
+          message = `${plugin.name ?? plugin.pluginId} is being installed. ${failure instanceof ReplacementRefused
+            ? 'The earlier access was given again, but the new permissions that replace it were not. Give them'
+            : 'The earlier access could not be changed. Answer the question'} under Manage plugins once the plugin is active.`
         }
       }
       if (actions?.administratorApproved) {

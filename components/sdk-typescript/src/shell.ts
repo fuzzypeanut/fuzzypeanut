@@ -1016,6 +1016,10 @@ export type ReadApplicationActionsResponse = {
     groupCount: number
     memberCount: number
   }[]
+  replaceable: {
+    pluginId: string
+    action: string
+  }[]
 }
 
 export type AdmitApplicationActionsRequest = {

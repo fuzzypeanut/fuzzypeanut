@@ -9,8 +9,18 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
     SELECT array_agg(name) FROM earlier
 $$;
 
+-- The permission and every later one that takes its place. They exist beside each other from the confirmation of a release
+-- until it runs, and what an administrator takes away in between must not come back with it.
+CREATE FUNCTION replacing_permissions(org text, plugin text, permission text) RETURNS text[]
+LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
+    WITH RECURSIVE later(name) AS (
+        SELECT permission UNION SELECT r.to_action::text FROM permission_replacement r JOIN later l ON r.from_action=l.name
+            WHERE r.organization_id=org AND (plugin IS NULL OR r.plugin_id=plugin))
+    SELECT array_agg(name) FROM later
+$$;
+
 -- Whether an exact allow rule of this holder goes with the withdrawal of a permission, for one resource or (NULL) for all.
--- A replaced permission was for another route of the same plugin.
+-- A permission that replaced it, or that it replaced, is for another route of the same plugin.
 CREATE FUNCTION policy_rule_withdrawn(rule jsonb, holder_key text, holder text, permission text, names text[], resource jsonb)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,public,pg_temp AS $$
     SELECT coalesce(rule->>holder_key=holder AND rule->>'effect'='allow' AND rule->>'action'=ANY(names)
@@ -22,7 +32,7 @@ $$;
 -- Gives one permission of a plugin to a member or a group, or takes it away. The service has checked the administrator's
 -- own access and every reserved name before it calls.
 -- Taking it away removes every allow rule through which this member or group holds the permission, and what is set aside
--- for them, so that no rollback returns it. The permissions that it replaced go with it.
+-- for them, so that no rollback returns it. The permissions that it replaced, and those that replace it, go with it.
 CREATE FUNCTION change_permission_access(org text, who uuid, request uuid, command jsonb,
     expected bigint, deadline bigint, checked bigint)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -72,7 +82,7 @@ BEGIN
         END LOOP;
         IF NOT policy_within_limits(updated,plugin) THEN RETURN NULL; END IF;
     ELSE
-        names := replaced_permissions(org,plugin,permission);
+        names := replaced_permissions(org,plugin,permission)||replacing_permissions(org,plugin,permission);
         IF updated#>rules ?| names THEN
             updated := jsonb_set(updated,rules,(updated#>rules)-names);
         END IF;
@@ -98,7 +108,8 @@ REVOKE ALL ON FUNCTION change_permission_access(text,uuid,uuid,jsonb,bigint,bigi
 GRANT EXECUTE ON FUNCTION change_permission_access(text,uuid,uuid,jsonb,bigint,bigint,bigint) TO fp_authorization_runtime;
 
 -- As in 0013. Removing an allow rule of a role, or an exact grant of a member, also covers the permissions that the
--- withdrawn one replaced and what is set aside for a rollback, as above.
+-- withdrawn one replaced, those that replace it and what is set aside for a rollback, as above. A new refusal of a role
+-- also covers those that replace the refused permission. Lifting it lifts only the named one.
 CREATE OR REPLACE FUNCTION change_application_access(org text, who uuid, request uuid, command jsonb,
     expected bigint, deadline bigint, checked bigint)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -113,7 +124,8 @@ DECLARE
     rule jsonb;
     effect text := command->>'effect';
     permission text := command->>'action';
-    names text[] := replaced_permissions(org,NULL,command->>'action');
+    later text[] := replacing_permissions(org,NULL,command->>'action');
+    names text[] := replaced_permissions(org,NULL,command->>'action')||later;
 BEGIN
     SELECT revision,snapshot INTO current_revision,current_policy FROM organization_policy
         WHERE organization_id=org FOR UPDATE;
@@ -146,7 +158,11 @@ BEGIN
             THEN RETURN NULL; END IF;
         current_rules := coalesce(current_policy#>ARRAY['groups',role_id,effect],'[]'::jsonb);
         IF (current_rules ? permission)=assigned THEN RETURN NULL; END IF;
-        IF assigned THEN current_rules := current_rules || to_jsonb(permission);
+        IF assigned AND effect='deny' THEN
+            current_rules := (current_rules-later)||to_jsonb(later);
+            -- The service refuses a policy with more altogether.
+            IF jsonb_array_length(current_rules)>1024 THEN RETURN NULL; END IF;
+        ELSIF assigned THEN current_rules := current_rules || to_jsonb(permission);
         ELSIF effect='deny' THEN current_rules := current_rules - permission;
         ELSE
             current_rules := current_rules - names;
@@ -188,5 +204,5 @@ END;
 $$;
 REVOKE ALL ON FUNCTION change_application_access(text,uuid,uuid,jsonb,bigint,bigint,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION change_application_access(text,uuid,uuid,jsonb,bigint,bigint,bigint) TO fp_authorization_runtime;
-REVOKE ALL ON FUNCTION replaced_permissions(text,text,text),policy_rule_withdrawn(jsonb,text,text,text,text[],jsonb)
+REVOKE ALL ON FUNCTION replaced_permissions(text,text,text),replacing_permissions(text,text,text),policy_rule_withdrawn(jsonb,text,text,text,text[],jsonb)
     FROM PUBLIC,fp_authorization_runtime;

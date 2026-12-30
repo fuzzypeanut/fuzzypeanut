@@ -29,8 +29,8 @@ $$;
 -- What the signed package of the release that the organization confirmed last says about its permissions: which it
 -- defines, and which take the place of earlier ones on which route. The Gateway passes this on to Authorization, so a
 -- browser cannot name a replacement itself, and refuses an answer about another candidate than this one. A package from a
--- source counts from its confirmation on, before it is loaded. reported: Authorization confirmed every event, so none can
--- arrive after the answer and undo it.
+-- source counts from its confirmation on, before it is loaded. reported: Authorization confirmed every event recorded so
+-- far, so no late one of an earlier release undoes the answer.
 CREATE FUNCTION registry_permission_release(org text, plugin_id text, signing_issuer text, signing_key text, signing_pem text,
     deadline timestamptz) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$

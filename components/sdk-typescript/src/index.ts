@@ -436,6 +436,7 @@ export interface ApplicationActions {
   groups: string[]
   /** Access that an uninstallation set aside and nobody answered for yet. */
   setAside: {pluginId: string; action: string; groups: string[]; groupCount: number; memberCount: number}[]
+  replaceable: {pluginId: string; action: string}[]
 }
 
 /** One deployment-approved OIDC profile. `changed`: the disabled registration must be staged again. */

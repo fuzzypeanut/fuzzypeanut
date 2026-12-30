@@ -1921,7 +1921,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [revision, administratorApproved, groups, setAside]
+                required: [revision, administratorApproved, groups, setAside, replaceable]
                 properties:
                   revision: {type: integer, minimum: 0, maximum: 9007199254740991}
                   administratorApproved: {type: boolean}
@@ -1938,6 +1938,15 @@ paths:
                         groups: {type: array, maxItems: 20, items: {type: string}}
                         groupCount: {type: integer, minimum: 0}
                         memberCount: {type: integer, minimum: 0, description: Members who had the permission without a group}
+                  replaceable:
+                    type: array
+                    description: Permissions that a release withdrew from people who had them, without a confirmed replacement. If the installed release replaces one of them, replaceActions can still give the new ones.
+                    items:
+                      type: object
+                      required: [pluginId, action]
+                      properties:
+                        pluginId: {type: string}
+                        action: {type: string}
         '401': {description: Browser session required}
         '403': {description: platform.plugins.install required}
         '503': {description: Authorization unavailable}

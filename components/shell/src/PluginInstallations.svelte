@@ -6,7 +6,7 @@
   import ProviderReview from './ProviderReview.svelte'
   import AccessReview from './AccessReview.svelte'
   import Reselection from './Reselection.svelte'
-  import {applyAccessReview, permissionLabel, replacements, type ReviewedPermission} from './permissions'
+  import {applyAccessReview, permissionLabel, ReplacementRefused, replacements, unreplaced, type ReviewedPermission} from './permissions'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
@@ -26,6 +26,7 @@
   let frontend = $state(false)
   let inputs = $state(false)
   let actions = $state<ApplicationActions>()
+  let offered = $state<{pluginId: string; name: string}[]>([])
   let restore = $state<boolean | null>(null)
   let replace = $state(true)
   let open = $state(false)
@@ -50,7 +51,13 @@
     catalogs = next
     try {
       const current = await administration.applicationActions(organization,scope.signal)
-      if (!open) actions = current
+      // An upgrade or an answer may have left people without the permission that replaces their earlier one.
+      const lost = current.replaceable.length
+        ? unreplaced((await administration.accessPermissions(organization,scope.signal).catch(() => ({plugins:[]}))).plugins,current) : []
+      if (!open) {
+        actions = current
+        offered = lost.map(({pluginId,name}) => ({pluginId,name}))
+      }
     } catch { /* Only those who may install plugins answer for earlier access. */ }
     if (failed && !busy) error = 'Plugin lifecycle status could not be loaded.'
   }
@@ -84,6 +91,7 @@
     installations.some(item => item.pluginId === plugin && item.state === 'active')))
   let answered = $state<{plugin: string; candidate: string; name: string; permissions: ReviewedPermission[]}>()
   let answering = $state(false)
+  const asked = $derived(!!actions?.setAside.some(item => item.pluginId === answered?.plugin))
 
   async function answer(plugin: string) {
     error = ''
@@ -104,7 +112,7 @@
   }
 
   async function saveAnswer() {
-    if (!answered || restore === null || busy) return
+    if (!answered || (asked ? restore === null : !replace) || busy) return
     busy = true
     error = ''
     try {
@@ -114,7 +122,13 @@
       await load()
     } catch (failure) {
       if (scope.signal.aborted) return
-      if (failure instanceof ApiError && failure.status === 409) {
+      if (failure instanceof ReplacementRefused) {
+        const name = answered?.name ?? 'the plugin'
+        answering = false
+        answered = undefined
+        await load()
+        error = `The earlier access to ${name} was given again, but the new permissions that replace it were not. Give them below.`
+      } else if (failure instanceof ApiError && failure.status === 409) {
         // The answer was for the release that the question showed.
         answering = false
         answered = undefined
@@ -134,21 +148,25 @@
     error = ''
     try {
       await administration.installPlugin(organization,confirmation,generation,requestId,scope.signal,operation)
-      let unsaved = false
+      let unsaved = ''
       const permissions = pkg.permissions ?? []
       const changing = (operation === 'install' || operation === 'upgrade') && replace && replacements(permissions).length > 0
       if (changing || (operation === 'install' && restore !== null)) {
         try {
           await applyAccessReview(organization,pkg.pluginId,pkg.candidate,
             {replace:changing,restore:operation === 'install' ? restore : null},scope.signal)
-        } catch { unsaved = true }
+        } catch (failure) {
+          unsaved = failure instanceof ReplacementRefused
+            ? 'The earlier access was given again, but the new permissions that replace it were not. This page offers them once the release is active.'
+            : 'The earlier access could not be changed. This page asks again once the release is active.'
+        }
       }
       if (scope.signal.aborted) return
       open = false
       pending = undefined
       oninstalled?.()
       await load()
-      if (unsaved) error = `${pkg.name} is being installed, but the earlier access could not be changed. Use Application access.`
+      if (unsaved) error = `${pkg.name} is being installed. ${unsaved}`
     } catch (failure) {
       if (scope.signal.aborted) return
       if (failure instanceof ApiError && [400,401,403,409,428].includes(failure.status)) {
@@ -166,6 +184,10 @@
   {@const name = installations.find(item => item.pluginId === plugin)?.name ?? plugin}
   <Status kind="info">{name} is installed again. The access that people had before is still set aside.</Status>
   <div class="fp-actions"><Button disabled={busy} onclick={() => answer(plugin)}>Decide on earlier access to {name}</Button></div>
+{/each}
+{#each offered as {pluginId,name} (pluginId)}
+  <Status kind="info">{name} has new permissions in place of earlier ones. The people who had the earlier ones do not have the new ones.</Status>
+  <div class="fp-actions"><Button disabled={busy} onclick={() => answer(pluginId)}>Give the new permissions of {name}</Button></div>
 {/each}
 {#if packages.length}
   <Table caption="Available plugin releases" columns={['Plugin','Publisher','Release','Actions']} rows={packages}
@@ -262,7 +284,7 @@
       <AccessReview plugin={answered.plugin} name={answered.name} permissions={answered.permissions}
         waiting={actions?.setAside} disabled={busy} bind:restore bind:replace />
       {#if error}<Status kind="error">{error}</Status>{/if}
-      <div class="fp-actions"><Button primary onclick={saveAnswer} disabled={busy || restore === null}>Save</Button></div>
+      <div class="fp-actions"><Button primary onclick={saveAnswer} disabled={busy || (asked ? restore === null : !replace)}>Save</Button></div>
     </div>
   {/if}
 </Dialog>
