@@ -134,10 +134,10 @@ def receive(request):
     if call.interface != "fp.mail.receiver" or call.major != 1 or call.grant is None or call.grant.direction != "call":
         return 403, None
     with handling(call):
-        if not open_to_applications(call.organization_id, call.grant.destination_id):
-            return 404, None
         return store(call.organization_id, call.caller_plugin_id, call.grant.destination_id, request.body)
 ```
+
+`store` is your own function. In one transaction, it first looks for the operation ID and gives a repeat its first result. Only for a new one does it check the destination, and then it stores the work.
 
 `request.operation` is the path below your offered route, with its query, and `request.body` is the body. Pass both exactly as they arrived. A path that your framework has decoded and put together again does not fit the token, and the answer is `Refused`.
 
@@ -145,7 +145,7 @@ def receive(request):
 - Every operation for applications needs the token. A member's ordinary request at such an operation gets 403.
 - With a member, `call.member_id` is set and there is no grant. Check the member's delegation as in every other request.
 - Everything in the body comes from outside, also when the caller is known. Check it like the input of a stranger.
-- Check at every call that the destination is still open to applications. A grant does not say so, because the people who manage the destination can close it without the administrator.
+- Check before every new effect that the destination is still open to applications. A grant does not say so, because the people who manage the destination can close it without the administrator. A repeat of something that you have stored still gets its first result, also when the destination is closed or gone now. The interface names the answers: `fp.mail.receiver` has 503 `DESTINATION_UNAVAILABLE` for a closed destination and 404 for one that is gone.
 - Store the caller's operation ID together with the effect, in one transaction, **for the organization and the calling application of the verified answer**. Two applications can send the same ID, and neither may get the result of the other. A repeat with the same ID and content gives the first result and has no second effect. The same ID with other content is a conflict.
 - Answer quickly and do long work afterwards. Do not call back while you answer if you can avoid it: that needs a second place, and there may be none.
 - `handling` names this call as the reason of the calls that you make inside it, so that two applications cannot call each other without end. A chain ends after three calls. It reaches a function that you start with `asyncio.to_thread`, but not a thread of your own; use `handling` again there. Work that you store and do later needs a rule of its own against loops.

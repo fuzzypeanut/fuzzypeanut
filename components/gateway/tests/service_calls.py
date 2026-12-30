@@ -598,10 +598,12 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         away = grant(TOOLS, destination="away", directions=("call",))
 
         # A disabled application, and a withdrawn key
+        assert desk.services.grant_states([]).application_active
         running(lambda: disable("desk"), "disabling the provider")
         assert courier.services.grant_states([tools]).grants[0].reason == "PROVIDER_INACTIVE"
         fails(Unavailable, "PROVIDER_INACTIVE", courier.services.call, tools, "POST", "/echo")
-        assert not desk.services.grant_states([tools]).application_active
+        assert not desk.services.grant_states([tools]).application_active and not desk.services.grant_states([]).application_active
+        assert courier.services.grant_states([]).application_active
         subprocess.run([authorization, "workload-key", "withdraw", "fixture", courier.identity, str(folder / "live-courier.pub")], env=admin, check=True)
         fails(Retry, "PROOF_INVALID", courier.services.providers, "fp.mail.receiver", 1)
         print("PASS live: a disabled provider is named as the reason, and a withdrawn key can ask nothing")
