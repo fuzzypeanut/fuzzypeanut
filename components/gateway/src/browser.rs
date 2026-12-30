@@ -1500,12 +1500,28 @@ enum ReleasePermissions {
     ReplaceActions { plugin: String },
 }
 
+/// Whether the member may do this for the organization now.
+async fn permitted(app: &App, handle: &str, organization: &str, action: &str) -> Result<()> {
+    let proof = app.identity_key.proof("fp.identity", "identity:delegate", json!({"jti":Uuid::new_v4().to_string()}))?;
+    let delegated = super::json_reply(app.identity.client.post(app.identity.url("/internal/v1/identity/delegations", None))
+        .bearer_auth(proof).json(&json!({"handle":handle,"organizationId":organization,"action":action,
+            "resourceOwner":"fp.authorization","resourceType":"platform.organization","resourceId":organization,
+            "capabilityVersion":"1.0.0"}))).await?;
+    let decision = super::json_reply(app.authorization.client.post(app.authorization.url("/api/v1/authorization/check", None))
+        .bearer_auth(delegated["proof"].as_str().ok_or(UNAVAILABLE)?)
+        .json(&json!({"organizationId":organization,"action":action,"resource":{"organizationId":organization,
+            "owner":"fp.authorization","type":"platform.organization","id":organization,"capabilityVersion":"1.0.0"}}))).await?;
+    if decision["decision"] == "allow" { Ok(()) } else { Err(DENIED) }
+}
+
 /// Completes the command with the permissions of the release that the organization confirmed. They come from its signed
 /// package through the Registry, never from the browser: Authorization cannot tell which permission replaces which.
-async fn release_permissions(app: &App, handle: &str, organization: &str, change: serde_json::Value) -> Result<serde_json::Value> {
+async fn release_permissions(app: &App, handle: &str, organization: &str, action: &str, change: serde_json::Value) -> Result<serde_json::Value> {
     let change: ReleasePermissions = serde_json::from_value(change).map_err(|_| INVALID)?;
     let (ReleasePermissions::DecideSetAside {plugin, ..} | ReleasePermissions::ReplaceActions {plugin}) = &change;
     if !super::identifier(plugin) { return Err(INVALID); }
+    // Without the right, the answer must not tell which plugins the organization has.
+    permitted(app, handle, organization, action).await?;
     let current = lookup(app, handle, Some(organization)).await?.ok_or(DENIED)?;
     let actor = current["actorId"].as_str().filter(|id| Uuid::parse_str(id).is_ok()).ok_or(UNAVAILABLE)?;
     let release = registry_admin(app, organization, PERMISSION_CATALOG, "permission-catalog",
@@ -1717,7 +1733,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             let mut command = if action == "platform.application-access.manage" || route == APPLICATION_ACTIONS {
                 let mut change: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 if route == APPLICATION_ACTIONS && change["kind"] != "admitActions" {
-                    change = release_permissions(&app, &handle, organization, change).await?;
+                    change = release_permissions(&app, &handle, organization, action, change).await?;
                 }
                 json!({"change":change})
             } else if action == MANAGE_SERVER_SETTINGS || path.ends_with("/organization-appearance") {
