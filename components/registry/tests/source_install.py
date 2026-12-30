@@ -60,8 +60,12 @@ def pem(key, path):
 
 
 def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False,
-            key_id=KEY_ID, settings=(), configuration=False, defines=(), named=None):
+            key_id=KEY_ID, settings=(), configuration=False, defines=(), named=None, renamed=None):
     def mutate(manifest):
+        if renamed:
+            changed = json.loads(json.dumps(manifest).replace(f'"{plugin}.read"', f'"{plugin}.{renamed}"'))
+            manifest.clear()
+            manifest.update(changed)
         manifest["permissions"]["definitions"][0].update(named or {})
         manifest["permissions"]["definitions"] += [
             {"id": f"{plugin}.{name}", "description": f"Fixture permission {name}"} for name in defines]
@@ -1048,7 +1052,7 @@ try:
     # also holds in the emergency of R-18, when the publisher key of the earlier release was revoked after the disablement.
     third_key = Ed25519PrivateKey.generate()
     third = {"key": third_key, "key_id": "org.example.install-key-3"}
-    vault3 = package("org.example.vault", "1.0.2", **third)
+    vault3 = package("org.example.vault", "1.0.2", **third, renamed="open", named={"replaces": ["org.example.vault.read"]})
     vault_reader3 = package("org.example.vaultreader", "1.0.2", dependencies=needs_vault, secrets=["api-token"], **third)
     vault_early = package("org.example.vault", "0.9.0", **third)
     unrelated = package("org.example.unrelated", "1.0.0", **third)
@@ -1104,6 +1108,18 @@ try:
         assert stage(item) == item.candidate
     assert s.catalog("check-replacement", ORG, vault_id, vault3.candidate, "amd64", revision) == \
         {"candidate": vault3.candidate, "requires": [], "missing": []}
+    # PRD 0102: what the update may carry over, once Authorization knows every earlier event of the plugin.
+    routes = [route["id"] for route in vault3.manifest["registrations"]["routes"]]
+    carried = {"review": False, "replacements": [{"from": f"{vault_id}.read", "fromRouteId": route,
+                                                  "action": f"{vault_id}.open", "routeId": route} for route in routes]}
+    reported(vault_id)
+    assert s.catalog("carried-permissions", ORG, vault_id, vault3.candidate, "amd64") == carried
+    s.catalog("carried-permissions", ORG, vault_id, vault_reader3.candidate, "amd64", error="CANDIDATE_UNKNOWN")
+    Authorization.stopped = True
+    assert sql("UPDATE registry_permission_event SET delivered_at=NULL WHERE plugin=%s RETURNING id", (vault_id,))
+    s.catalog("carried-permissions", ORG, vault_id, vault3.candidate, "amd64", error="PERMISSIONS_PENDING")
+    sql("UPDATE registry_permission_event SET delivered_at=clock_timestamp() WHERE plugin=%s", (vault_id,))
+    Authorization.stopped = None
     s.catalog("replace-disabled", ORG, vault_id, vault3.candidate, "amd64", error="DISABLE_REQUIRED")
     s.catalog("replace-disabled", ORG, dependent, vault3.candidate, "amd64", error="OPERATION_UNKNOWN")
     s.catalog("replace-disabled", ORG, reader_id, vault3.candidate, "amd64", error="CANDIDATE_UNKNOWN")
@@ -1117,6 +1133,12 @@ try:
     uninstall(vault_id, "update-vault", "--replacing")
     assert reported(vault_id) == known, "nobody loses access by a platform update"
     operator_install(vault3, "--replacement", vault3.candidate, grants[vault_id])
+    # The permission that replaces an approved one is approved with it, and the Shell can still offer the replacement.
+    assert sql("SELECT grants FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, vault_id)) == \
+        [([f"{vault_id}.open"],)]
+    status, offered = post("catalog/permissions", {"release": vault_id}, "permission-catalog", ORG)
+    assert status == 200 and offered["replacements"] == [
+        {key: item[key] for key in ("from", "action", "routeId")} for item in carried["replacements"]], offered
     assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id)), \
         "the update does not switch a disabled application on"
     assert offer(reader_id)["disabled"] is True

@@ -961,9 +961,17 @@ administration() { with_policy administration "$FP_ORGANIZATION" "$(cat "$state/
 # After an update: names the permissions that this organization never admitted. Whether the operator left one out on
 # purpose cannot be known, so the update gives them to nobody.
 administration_notice() {
-    local missing kind app permission route installs
+    local missing kind app permission route installs undecided=' '
+    if [[ -f "$home/.undecided-access" ]]; then
+        while read -r app; do
+            undecided+="$app "
+            printf '%s has a new permission in place of an earlier one, and the update gave it to nobody. Until an administrator decides, nobody can use the functions that need it. The question is in the Administrative Shell under Manage plugins.\n\n' "${app^}"
+        done <"$home/.undecided-access"
+        rm -f "$home/.undecided-access"
+    fi
     missing=$(administration) && installs=$(installed_workloads) || return 0
     while read -r kind app permission route; do
+        [[ "$kind" != required || "$undecided" != *" $app "* ]] || continue
         [[ -n "$kind" ]] && grep -q " org\.fuzzypeanut\.$app\$" <<<"$installs" || continue
         if [[ "$kind" == optional ]]; then
             printf '%s has administrative functions that nobody in this organization may use. The update changed no access. To give them to the first administrator, run:\n\n  bash %s/suite.sh grant-administration %s\n\n' \
@@ -2069,6 +2077,88 @@ refuse_inputs() {
     fail 'The approved inputs are not exactly those the new releases declare for the first time. No applications have been retired.'
 }
 
+# PRD 0102: access to a permission that the new release of an application replaces. The Registry decides from the two signed
+# packages (carried-permissions) and answers {review, replacements}. The access is carried over only where the new permissions
+# allow no more than the earlier one did. For everything else, review, an administrator decides in the Shell after the update.
+# describe_access APP DECISION: a line of the plan, nothing if no permission is replaced.
+describe_access() {
+    if [[ "$(jq -r .review <<<"$2")" == true ]]; then
+        printf '    %s: the new release replaces a permission in a way that needs a decision. This update gives the new one to nobody. An administrator decides afterwards under Manage plugins.\n' "${1^}"
+        return
+    fi
+    [[ "$(jq '.replacements | length' <<<"$2")" != 0 ]] || return 0
+    query_registry "SELECT snapshot FROM organization_policy WHERE organization_id='$FP_ORGANIZATION'" fp_authorization |
+        jq -r --arg app "${1^}" --argjson decision "$2" '
+            def holders(rules; owners): [rules, (owners | to_entries[] | select(.value) | .key)] | unique | length;
+            . as $policy | $decision.replacements | group_by(.from)[] | .[0].from as $from |
+            [$policy.entitlements[] | select(.effect == "allow" and .action == $from)] as $rules |
+            ($policy.groups | map_values(.allow // [] | index($from) != null)) as $groups |
+            ($policy.members | map_values(.scopes.allow // [] | index($from) != null)) as $members |
+            "    \($app): \($from) becomes \(map(.action) | unique | join(" and ")). Who has it now keeps the same access: " +
+            "groups \(holders($rules[].groupId // empty; $groups)), members named singly \(holders($rules[].actorId // empty; $members))."'
+}
+# plan_access PLAN: with a published release, whose verified packages are already here, before anything stops. What the
+# update then finds must be the same, or it carries nothing over (carry_access). An installation whose database does not
+# answer, and a source checkout, which signs its packages during the update, see these lines there.
+plan_access() {
+    local app version running package decision work shown=
+    work=$(mktemp -d "$home/.access-plan.XXXXXXXX")
+    for app in $(installed_apps); do
+        version=$(jq -er --arg app "$app" '.activation[] | select(.application == $app) | .version' "$1")
+        [[ "$(installed_version "$app")" != "$version" ]] || continue
+        running=$(query_registry "SELECT jsonb_build_object('manifest',c.manifest,'grants',p.grants,'candidate',p.candidate)
+            FROM registry_approval p JOIN registry_candidate c ON c.digest=p.candidate AND c.architecture=p.architecture
+            WHERE p.organization='$FP_ORGANIZATION' AND p.plugin='org.fuzzypeanut.$app'" 2>/dev/null) || break
+        # Disabled, it is reviewed when it is enabled.
+        [[ -n "$running" ]] || continue
+        jq .manifest <<<"$running" >"$work/running.json"
+        # shellcheck disable=SC2154  # store: release.sh
+        package=$(jq -er --arg id "org.fuzzypeanut.$app" --arg version "$version" \
+            '.plugins[] | select(.id == $id) | .versions[] | select(.version == $version) | .manifest.digest' "$store/index.json")
+        decision=$(docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" -v "$work/running.json:/running.json:ro" -v "$store/blobs/sha256/${package#sha256:}:/release.json:ro" \
+            "fuzzypeanut-registry:$FP_SUITE_TAG" carried-permissions /running.json "$(jq -c .grants <<<"$running")" /release.json | jq -ceS .) ||
+            { rm -rf -- "$work"; fail "$app: the permissions of the two releases could not be compared. Nothing was changed."; }
+        planned_access[$app]="$(jq -r .candidate <<<"$running") $(jq -er --arg app "$app" '.activation[] | select(.application == $app) | .digest' "$1") $decision"
+        decision=$(describe_access "$app" "$decision")
+        [[ -z "$decision" ]] || shown+="$decision"$'\n'
+    done
+    rm -rf -- "$work"
+    [[ -z "$shown" ]] || { say 'Permissions that this update replaces'; printf '%s' "$shown"; }
+}
+# carry_access APP RUNNING PACKAGE: before the first application is retired. A failure restores the backup, policy included.
+carry_access() {
+    local app=$1 plugin="org.fuzzypeanut.$1" errors attempt decision outcome
+    errors=$(mktemp)
+    for attempt in $(seq 1 15); do
+        if decision=$(registry carried-permissions "$FP_ORGANIZATION" "$plugin" "$3" "$(architecture)" 2>"$errors"); then break; fi
+        # Authorization has not received every earlier report about this application. A late one could undo the change.
+        grep -qw PERMISSIONS_PENDING "$errors" ||
+            { cat "$errors" >&2; rm -f "$errors"; fail "$app: the permissions of the two releases could not be compared. No applications have been retired."; }
+        decision='{"review":true,"replacements":[]}'
+        (( attempt == 15 )) || sleep 2
+    done
+    rm -f "$errors"
+    decision=$(jq -ceS . <<<"$decision")
+    [[ "$(jq -c '[.review, (.replacements | length)]' <<<"$decision")" != '[false,0]' ]] || return 0
+    if [[ -z "${planned_access[$app]:-}" ]]; then
+        describe_access "$app" "$decision"
+    elif [[ "${planned_access[$app]}" != "$2 $3 $decision" ]]; then
+        decision='{"review":true,"replacements":[]}'
+    fi
+    if [[ "$(jq -r .review <<<"$decision")" == false ]]; then
+        outcome=$(operator authorization authorization carry-permissions fp.installer "$FP_ORGANIZATION" "$plugin" "$3" \
+            "$(jq -c .replacements <<<"$decision")" | jq -r .carried) || outcome=
+        case "$outcome" in
+          true) say "$app: who had the earlier permission has the new one"; return ;;
+          false) ;;
+          *) fail "$app: the access could not be carried over. No applications have been retired." ;;
+        esac
+    fi
+    # administration_notice names it at the end of the update.
+    printf '%s\n' "$app" >>"$home/.undecided-access"
+}
+
 # Stateful releases cannot be upgraded in place. Stage the whole affected group
 # before withdrawing anything, retire consumers first, then install in suite order. PRD 0095 R-20: a disabled application stays
 # disabled and is enabled later at the new release. An application whose new release requires one that does not run
@@ -2155,6 +2245,12 @@ replace_applications() {
         refuse_selections "$checked"
     for app in "${retiring[@]}"; do
         plugin="org.fuzzypeanut.$app"
+        # Switched off, it is reviewed when it is enabled.
+        [[ -n "${off[$plugin]:-}" ]] ||
+            carry_access "$app" "$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .candidate' <<<"$plan")" "${staged[$app]}"
+    done
+    for app in "${retiring[@]}"; do
+        plugin="org.fuzzypeanut.$app"
         request=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .requestId' <<<"$plan")
         fence=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .fence' <<<"$plan")
         generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
@@ -2219,7 +2315,8 @@ update() {
         fail 'Rolled back the interrupted update. Run update again.'
     fi
     refuse_unfinished_restore
-    rm -f "$home/.unapproved-inputs"
+    rm -f "$home/.unapproved-inputs" "$home/.undecided-access"
+    local -A planned_access=()
     old=$(cat "$home/tag")
     new=$(installer_revision)
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
@@ -2250,6 +2347,7 @@ update() {
         rm -rf -- "$home/.update-plan"
         install -d -m 700 "$home/.update-plan"
         ( export FP_SUITE_TAG=$new; release_fetch "$home/.update-plan" )
+        FP_SUITE_TAG=$new plan_access "$home/.update-plan/verified-plan/plan.json"
     else
         ( export FP_SUITE_TAG=$new; build_images )
     fi
@@ -2360,6 +2458,7 @@ update() {
         echo 'The update failed; stopping it and restoring the installation from before it.' >&2
         quiesce
         rollback_update
+        rm -f "$home/.undecided-access"
         echo "Error: Update to $new failed and was rolled back to $old. Nothing was lost." >&2
         unapproved_notice "$new"
         exit 1

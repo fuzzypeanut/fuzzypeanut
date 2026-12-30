@@ -1,5 +1,6 @@
 mod appearance;
 mod admin;
+mod carry_over;
 mod connections;
 mod group_membership;
 mod lifecycle;
@@ -212,6 +213,8 @@ async fn main() -> Result<()> {
         ["workload-key", action, actor, issuer, key] =>
             trust::manage(&db, action, actor, issuer, Path::new(key)).await?,
         ["install-policy", args @ ..] => install(&db, args).await?,
+        ["carry-permissions", actor, org, plugin, release, replacements] =>
+            carry_over::run(&db, actor, org, plugin, release, replacements).await?,
         [] | ["serve"] => {
             let trust_file = env::var("FP_WORKLOAD_TRUST_FILE").context("FP_WORKLOAD_TRUST_FILE required")?;
             let trust = Trust::load(Path::new(&trust_file))?;
@@ -260,7 +263,7 @@ async fn main() -> Result<()> {
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
-        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
+        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]|carry-permissions ACTOR ORG PLUGIN RELEASE REPLACEMENTS]"),
     }
     Ok(())
 }

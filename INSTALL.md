@@ -454,6 +454,8 @@ The steps:
 
 **Credentials that an earlier release left behind (Docker Compose).** If the container of an application was already gone when the application was disabled or uninstalled, a deployment controller before 1.0.0 kept that container's credentials in `FP_HOME/runtime/workload-credentials` and did not withdraw its key. This release removes both in that case. It does not remove what an earlier release left, because the files do not say which installation they belonged to. They stay in that private directory, and in backups, until the installation is removed.
 
+**Permissions that a new release replaces.** A release can split or rename a permission of an application. If the new permissions allow no more than the earlier one did, `update` gives them to the same groups and members. It names the application, the permissions and how many have them: with a published release before it stops anything, from a clone after the backup. It does not wait for an answer. In every other case the update gives the new permission to nobody and names the application at its end. An administrator then decides under **Manage plugins**. Until then nobody can use the functions that need the permission.
+
 #### Applications that do not run during an update
 
 | Application | What `update` does |

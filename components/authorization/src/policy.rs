@@ -431,6 +431,14 @@ impl Policy {
             permission(&item.from) && item.from.starts_with(&prefix) && item.from != item.action)
     }
 
+    /// Whether an update by the installer may make these replacements without an administrator: also the earlier permissions
+    /// can be used now. Where the operator or the organization closed one, the new one stays closed until somebody decides.
+    pub fn allows_carry_over(&self, org: &str, plugin: &str, replacements: &[Replacement], ceiling: &Scope) -> bool {
+        self.allows_replacement(org, plugin, replacements, ceiling) && replacements.iter().all(|item|
+            self.in_ceiling(&item.from, ceiling) && !ceiling.deny.contains(&item.from)
+                && self.organization.allow.contains(&item.from) && !self.organization.deny.contains(&item.from))
+    }
+
     pub fn holds_group(&self, actor: Uuid, group: &str) -> bool {
         self.members.get(&actor).is_some_and(|member| member.group_ids.contains(group))
     }

@@ -19,13 +19,37 @@ Status: **In progress.** PP-04 is on `main` for 1.0.0. PP-01, PP-02 and PP-03 ar
 Known limits:
 
 - An uninstallation that an operator made with the command line before this change is not reported afterwards, because the Registry cannot tell it from a step of an interrupted update. The old access works again when that plugin is installed again.
-- When the installer updates an application whose new release splits or renames a permission, nobody gets the new permissions by themselves: only the reviews in the Shell offer them. This must be solved before the first split.
+- What an update by the installer carries over is recorded in Authorization, not on the **Audit** page yet ([updates](#updates-by-the-installer)).
 - If what a rollback returns would exceed the limits of the policy, nothing returns and no page says so.
 - Application access answers with at most 500 members and all groups. If the answer exceeds 1 MiB, the page does not load, and access can be withdrawn only by the operator.
 
 The release notes of the version with this PRD must say the first and the third.
 
-Condition for the first official split of a permission: the installer carries the replacement over in an update.
+Condition for the first official split of a permission: the installer carries the replacement over in an update. This is implemented and not qualified: a full update on Compose and Kubernetes, and one that fails and is rolled back, are open.
+
+## Updates by the installer
+
+An update carries access to a replaced permission over without a question only if the new permissions together allow no more than the earlier one did. The Registry decides this from the two signed packages, for the whole package or not at all (`carry_over` in `components/registry/src/manifest.rs`):
+
+- Every route of a new permission was served before by one approved route of the earlier permission, with the same methods. A narrower route of the earlier permission still exists.
+- The new permission did not exist before. AI tools and other registrations that name it named the earlier one.
+
+Then:
+
+- The plan shows the application, both permissions and the number of groups and members. With a published release this comes before anything stops. In a source checkout it comes after the backup and before the first application is replaced, because the packages are signed there during the update.
+- The access is carried over before the first application is replaced, only as the plan showed it, and once. Who has the earlier permission at that moment gets the new one, for the routes that they had. Refusals are copied. What was set aside or withdrawn stays so.
+- Authorization records it in `policy_operator_journal` with the operator `fp.installer`, the package and the pairs.
+- An update that fails restores the databases, and with them the earlier access.
+
+Everything else is left to an administrator: a permission that allows more, one that the ceiling or the organization refuses, a policy without room, and a report to Authorization that is still on its way. The update succeeds, gives the new permission to nobody, and names the application and **Manage plugins**. It never waits for an answer. A disabled application is reviewed when it is enabled.
+
+Open:
+
+- The owner has not confirmed that the installer may do this without an administrator, nor that an update which nobody watches may do it too. The decision is in one place, `carry_access` in `tools/installer/suite.sh`.
+- Delivery to Audit. The rows have an `event_id` for it and must not be deleted. When this branch and [0100](0100-application-services.md) are joined, the later migration makes `service_events_waiting()` read them as well.
+- After a rollback, an earlier "no" to a replacement is forgotten with the restored database. A later update may then carry it over, which gives no more than the people have.
+- The rule compares routes. What an application allows inside a route is not visible to it, so the review of a split must check that.
+- A release must list all earlier names of a permission in `replaces`, or an update that skips a release finds no predecessor.
 
 ## What exists
 

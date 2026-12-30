@@ -72,6 +72,12 @@ installer that installs the provider again in the same update passes
 staged, trusted release that is not older the one that enabling the
 disabled PLUGIN starts. It approves nothing.
 
+`catalog carried-permissions ORG PLUGIN CANDIDATE ARCHITECTURE` says what a suite
+update may carry over from the approved release to a staged one that replaces a
+permission ([PRD 0102](../../prds/Todo/0102-plugin-permissions.md#updates-by-the-installer)).
+`carried-permissions RUNNING GRANTS_JSON RELEASE` answers the same from two
+manifest files. Both change nothing.
+
 An enabled plugin whose required provider is disabled or uninstalled stays
 enabled without serving, and serves again when the provider returns. It
 does not stop the installation of other plugins. A plugin that requires the

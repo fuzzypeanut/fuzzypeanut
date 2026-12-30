@@ -81,7 +81,7 @@ These two fields of `permissions.definitions[]` are optional and were [added lat
 ```
 
 - `name` has at most 60 characters. The administration shows it in lists, with the description below. Without a name it shows the description. The ID is under technical details.
-- `replaces` lists earlier permissions of the same plugin. Use it when a release splits or renames one. The review proposes to give the new permissions to exactly the people who have the earlier one, and the administrator decides. A new permission without `replaces` belongs to nobody until an administrator gives it.
+- `replaces` lists earlier permissions of the same plugin. Use it when a release splits or renames one. The review proposes to give the new permissions to exactly the people who have the earlier one, and the administrator decides. An update of the suite by its installer gives them without a question if they allow no more than the earlier one did ([PRD 0102](../prds/Todo/0102-plugin-permissions.md#updates-by-the-installer)). A new permission without `replaces` belongs to nobody until an administrator gives it.
 - Whoever has the earlier permission on one of its routes gets the new one on all routes that the new one opens. A rule for a single record stays limited to that record.
 - A replaced permission lies below the plugin's own ID (`NAMESPACE_VIOLATION`), and the package does not define it any more (`DUPLICATE_ID`).
 - Each replaced permission counts once for each route that the new permission opens. A package can have at most 64 of these in total (`REPLACEMENT_LIMIT`).

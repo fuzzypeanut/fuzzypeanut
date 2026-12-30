@@ -8,12 +8,13 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 extract() { sed -n "/^$1() {\$/,/^}\$/p" tools/installer/suite.sh; }
 # shellcheck disable=SC1090
-source <(for name in mark stage_application inputs_of refuse_inputs refuse_selections replace_applications; do extract "$name"; done
+source <(for name in mark stage_application inputs_of refuse_inputs refuse_selections carry_access replace_applications; do extract "$name"; done
     grep '^mark() ' tools/installer/suite.sh; grep '^apps=(' tools/installer/suite.sh)
-declare -F mark stage_application inputs_of refuse_inputs refuse_selections replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
+declare -F mark stage_application inputs_of refuse_inputs refuse_selections carry_access replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
 # shellcheck disable=SC2034
 FP_ORGANIZATION=org fp_target=compose source_name=official state=$work/state home=$work
 approved_inputs=()
+declare -A planned_access=()
 say() { printf '%s\n' "$*"; [[ "$1" != 'This update switches off'* ]] || echo "announced ${1#*: }" >>"$work/log"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 architecture() { echo amd64; }
@@ -52,6 +53,8 @@ registry() {
       uninstall-retain)
         [[ "${*: -1}" == --replacing ]] || return 1
         echo "uninstall $app" >>"$work/log"; echo '{"state":"uninstalled","data":"retained"}' ;;
+      # None of these releases replaces a permission: carried-access.sh.
+      carried-permissions) echo '{"review":false,"replacements":[]}' ;;
       replace-disabled) echo "disabled $app gets $2" >>"$work/log" ;;
       inspect-execution) printf '{"candidate":"new-%s"}\n' "${1#request-}" ;;
       *) echo "unexpected: registry $command $*" >&2; return 1 ;;

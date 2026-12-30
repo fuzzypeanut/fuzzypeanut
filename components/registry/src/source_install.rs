@@ -747,13 +747,13 @@ fn new_inputs(declared: Option<&Value>, approved: Option<&Value>) -> Result<BTre
     Ok(declared.into_keys().filter(|name| !approved.contains_key(name)).collect())
 }
 
-/// Preflight uses only the portion of the old approval still requested. In
-/// particular, a new mandatory permission cannot be discovered after retirement.
+/// Preflight uses only the portion of the old approval still requested, and the plugin's own permissions that replace a
+/// part of it (PRD 0102). In particular, a new mandatory permission cannot be discovered after retirement.
 /// ACCEPTED is what the operator approved for this replacement: exactly the inputs
 /// the release declares beyond the old approval. Otherwise those are named on standard error.
 pub(crate) fn check_replacement(manifest: &Value, mut approval: Approval, accepted: &BTreeSet<String>) -> Result<()> {
-    let (grants, _, egress, secrets) = unattended(manifest);
-    approval.grants.retain(|grant| grants.contains(grant));
+    let (_, _, egress, secrets) = unattended(manifest);
+    approval.grants = crate::manifest::succeeding_grants(manifest, &approval.grants);
     let declared = approval_inputs(manifest, &json!({"egress":egress, "secrets":secrets}));
     let new = new_inputs(declared.as_ref(), approval.inputs.as_ref())?;
     // An approval without an input record was provisioned by an operator, not by the platform.
@@ -770,15 +770,15 @@ pub(crate) fn check_replacement(manifest: &Value, mut approval: Approval, accept
 }
 
 /// Pin an installer replacement to the exact staged candidate and keep only
-/// previously approved requests. The ordinary admission checks still require
+/// previously approved requests and what replaces them. The ordinary admission checks still require
 /// all mandatory permissions, including any added by a new version.
-fn replacement_grants(args: &[&str], candidate: &str, grants: &mut Vec<String>) -> Result<()> {
+fn replacement_grants(args: &[&str], candidate: &str, manifest: &Value, grants: &mut Vec<String>) -> Result<()> {
     match args {
         [] => Ok(()),
         ["--replacement", expected, previous] => {
             if candidate != *expected { return Err("CANDIDATE_CHANGED"); }
             let approved: BTreeSet<String> = serde_json::from_str(previous).map_err(|_| "INVALID_REQUEST")?;
-            grants.retain(|grant| approved.contains(grant));
+            *grants = crate::manifest::succeeding_grants(manifest, &approved).into_iter().collect();
             Ok(())
         }
         _ => Err(INSTALL_USAGE),
@@ -842,7 +842,7 @@ pub async fn install_command(db: &PgPool, args: &[&str]) -> Result<Value> {
             Ok(Reviewed::Pending) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
             Ok(Reviewed::Ready { manifest, candidate, digest }) => {
                 let (mut grants, frontend, egress, secrets) = unattended(&manifest);
-                replacement_grants(options, &candidate, &mut grants)?;
+                replacement_grants(options, &candidate, &manifest, &mut grants)?;
                 change = Change { operation: "install".into(), manifest_digest: Some(digest.clone()),
                     grants: Some(grants), frontend: Some(frontend), egress, secrets, ..change };
                 let (status, body) = answer(confirm(db, org, actor, &signer, expiry, &change, &manifest, &candidate,
@@ -1042,6 +1042,11 @@ mod tests {
         ]}});
         let none = BTreeSet::new();
         assert_eq!(check_replacement(&release, prior(), &none), Err("GRANT_REQUIRED"));
+        // One that takes the place of an approved permission is approved with it. Nobody has access through that.
+        for (replaced, expected) in [("obsolete", Ok(())), ("unknown", Err("GRANT_REQUIRED"))] {
+            release["permissions"]["definitions"] = json!([{"id":"write","replaces":[replaced]}]);
+            assert_eq!(check_replacement(&release, prior(), &none), expected, "{replaced}");
+        }
         release["permissions"]["requests"][1]["optional"] = json!(true);
         assert_eq!(check_replacement(&release, prior(), &none), Ok(()));
         release["frontend"] = json!({"digest":"module"});
@@ -1095,8 +1100,8 @@ mod tests {
         assert!(matches_unattended(&manifest, &approval));
         let (mut grants, ..) = unattended(&manifest);
         let options = ["--replacement", "staged", r#"["read","old"]"#];
-        assert_eq!(replacement_grants(&options, "different", &mut grants), Err("CANDIDATE_CHANGED"));
-        replacement_grants(&options, "staged", &mut grants).unwrap();
+        assert_eq!(replacement_grants(&options, "different", &manifest, &mut grants), Err("CANDIDATE_CHANGED"));
+        replacement_grants(&options, "staged", &manifest, &mut grants).unwrap();
         assert_eq!(grants, ["read"]);
         approval.grants.remove("read");
         assert!(!matches_unattended(&manifest, &approval));
