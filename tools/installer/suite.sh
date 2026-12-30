@@ -3,7 +3,7 @@
 #
 #   suite.sh install | update | rollback [--ignore-revocations] | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data [--ignore-revocations]
-#            | renew-enrollment | recover-administrator | reissue-certificates [--if-due] | mail-servers FILE
+#            | renew-enrollment | recover-administrator | reissue-certificates [--if-due] | renew-data-mark | mail-servers FILE
 #            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
 #            | outside-access [mail-public-hosts on|off | files-external-storage on|off | calendar-subscriptions FILE|off
 #              | calendar-subscriptions add|remove HOST]
@@ -176,8 +176,20 @@ mark() { mkdir -p "$(dirname "$state/$1")"; printf '%s\n' "${2:-done}" >"$state/
 # FP_IDENTITY=oidc runs the OIDC adapters (oidc.compose.yaml); fp-auth and admin-auth are then never created.
 auth_overlay=
 if [[ "$FP_IDENTITY" == oidc ]]; then auth_overlay=$installer/oidc.compose.yaml; fi
+# Tells applications that older data was put back (PRD 0103), which the data itself cannot say. It is outside of what a
+# backup holds. Every restore makes a new one before it touches the data, so that an interrupted one cannot start old
+# data with the old mark.
+data_mark() { cat "$home/data-mark" 2>/dev/null || true; }
+new_data_mark() {
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$home/data-mark.partial"
+    [[ "$(cat "$home/data-mark.partial")" =~ ^[0-9a-f]{64}$ ]] || fail 'The mark of the data could not be made.'
+    mv "$home/data-mark.partial" "$home/data-mark"
+    sync "$home/data-mark" "$home"
+}
 dc() (
     local pinned=() images=''
+    # Whatever command recreates Authorization gives it the same mark.
+    FP_DATA_MARK=$(data_mark) && export FP_DATA_MARK
     if [[ "$fp_source" == release ]]; then
         images=$(mktemp "$home/.compose-images.XXXXXXXX") || exit 1
         trap 'rm -f -- "$images"' EXIT
@@ -669,6 +681,7 @@ upgrade_sign_in_policy() {
 }
 
 start_platform() {
+    [[ -s "$home/data-mark" ]] || new_data_mark
     renew_due_certificates stop
     upgrade_sign_in_policy
     # Installations created before Identity, fp_auth and the Registry wrote to Audit gain their writer keys here;
@@ -1948,6 +1961,7 @@ restore() {
     teardown
     # What an unfinished restore leaves is incomplete. Only a rollback has recorded the revocations before.
     if [[ "${3:-}" == --rolling-back ]]; then echo rollback; else echo restore; fi >"$home/.restoring"
+    new_data_mark
     reset_data
     docker run --rm --network none -v "$home:/home" -v "$source/installation.tar.gz:/installation.tar.gz:ro" \
         --entrypoint sh "$postgres_image" -ec \
@@ -2499,8 +2513,8 @@ rollback_update() {
         renewable_backup "$tooling/$installer/suite.sh" || fail "$expired_backup"
         record_revocations
         teardown
-        # An earlier installer's restore does not record that it deletes the data.
-        [[ ${action[0]} != restore ]] || echo rollback >"$home/.restoring"
+        # An earlier installer's restore does not record that it deletes the data, and may not make a new mark.
+        [[ ${action[0]} != restore ]] || { echo rollback >"$home/.restoring"; new_data_mark; }
         # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
         [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/$installer/suite.sh" "${action[@]}" || status=$?
@@ -2524,7 +2538,7 @@ rollback_update() {
         }
         record_revocations
         teardown
-        [[ ${action[0]} != restore ]] || echo rollback >"$home/.restoring"
+        [[ ${action[0]} != restore ]] || { echo rollback >"$home/.restoring"; new_data_mark; }
         # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
         [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" "${action[@]}" || status=$?
@@ -2631,7 +2645,7 @@ if [[ "$fp_source" == release ]]; then
 fi
 
 case "${1:-}" in
-  install | backup | restore | update | rollback | start | stop | remove | reissue-certificates) claim_installation ;;
+  install | backup | restore | update | rollback | start | stop | remove | reissue-certificates | renew-data-mark) claim_installation ;;
 esac
 case "${1:-}" in
   install | start | mail-servers | files-external-storage | contacts-migration | \
@@ -2708,6 +2722,21 @@ case "${1:-}" in
     [[ -z "$broken" ]] || fail "Installed but not running: $broken."
     if [[ -z "$waiting$unfinished" ]]; then echo 'Every installed application is running.'; else echo 'Every other installed application is running.'; fi
     certificate_warning
+    ;;
+  renew-data-mark)
+    [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    [[ ! -f "$home/update-in-progress" ]] ||
+        fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
+    refuse_unfinished_restore
+    [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
+        fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG. Nothing was changed."
+    unpause_writers || fail 'Some services are paused and do not continue.'
+    # Applications ask for the mark when they start.
+    quiesce
+    new_data_mark
+    start_platform
+    reconcile_applications
+    finish 'The applications know now that older data was put back' .
     ;;
   reissue-certificates)
     [[ -z "${2:-}" || "${2:-}" == --if-due ]] || fail 'Usage: suite.sh reissue-certificates [--if-due]'

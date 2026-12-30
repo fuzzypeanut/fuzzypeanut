@@ -22,7 +22,7 @@ services:
       FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"
   authorization:
     image: "fuzzypeanut-authorization:${FP_SUITE_TAG}"
-    environment: {FP_SETTINGS_ADMIN_ORGANIZATION: "${FP_ORGANIZATION}"}
+    environment: {FP_SETTINGS_ADMIN_ORGANIZATION: "${FP_ORGANIZATION}", FP_DATA_MARK: "${FP_DATA_MARK:-}"}
     restart: unless-stopped
   # Audit joins the connected network so the audited applications' signed writers can deliver.
   audit:

@@ -44,7 +44,7 @@ textRequest?: {
 - The window sends only after a click or key press of the member on that button. It never starts by itself, repeats by itself or takes another connection by itself.
 - The answer appears as plain text. Nothing in it is a link, is loaded or is run. **Stop** ends the request at once. An answer without its last event, or one that was cut, stopped or failed, is marked as incomplete.
 - **Replace and Insert are offered only for an answer that ended with `complete`.** Any other answer can only be copied, so that half an answer never takes the place of the member's text.
-- `finish` is called only by the member's click on Replace or Insert, which are `button` elements. The call stands directly in the click handler, before any `await` or timer. Later calls are ignored.
+- `finish` is called only by the member's click on Replace or Insert, which are `button` elements outside of any shadow root. The call stands directly in the click handler, before any `await` or timer. Later calls are ignored.
 - The text and the answer stand in no address, history entry, storage of the browser or log.
 
 ## What the Shell does

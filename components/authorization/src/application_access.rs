@@ -91,3 +91,44 @@ pub(super) async fn check(State(app): State<Arc<App>>, headers: HeaderMap, bytes
         .filter(|member| policy.permits(*member, &check, &app.ceiling) && enabled.contains(member)).collect();
     response(StatusCode::OK, json!({"allowedMemberIds":allowed,"policyRevision":revision}))
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Organization { organization_id: String }
+
+pub(super) fn valid_mark(mark: &str) -> bool {
+    mark.len() == 64 && mark.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The mark of the installation's data (PRD 0103). It changes when older data is put back, which that data cannot say.
+pub(super) async fn data_mark(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let unauthenticated = || failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let (claims, enrolled) = match app.trust.verify_enrolled(&app.db, &headers, APPLICATION_ACCESS_SCOPE).await {
+        Ok(Some((claims, enrolled))) if claims.iss == claims.sub => (claims, enrolled),
+        Ok(_) => return unauthenticated(),
+        Err(_) => return unavailable(),
+    };
+    if claims.command_digest.as_deref() != Some(URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes)).as_str()) {
+        return unauthenticated();
+    }
+    let Ok(request) = serde_json::from_slice::<Organization>(&bytes) else {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    };
+    if !enrolled.is_some_and(|workload| workload.organization_id == request.organization_id) {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    match &app.data_mark {
+        Some(mark) => response(StatusCode::OK, json!({"dataMark":mark})),
+        None => unavailable(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_mark_is_64_lowercase_hexadecimal_digits() {
+        assert!(super::valid_mark(&"0f".repeat(32)));
+        for mark in ["", "0f", &"0F".repeat(32), &"0g".repeat(32), &"0f".repeat(33)] { assert!(!super::valid_mark(mark), "{mark}"); }
+    }
+}

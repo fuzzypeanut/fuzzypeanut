@@ -20,6 +20,9 @@ images:
 # the installer and the deployment controller create, so removal deletes only this installation's objects.
 installation: ""
 
+# Changes when older data is put back (suite.sh sets it). Applications learn it from Authorization (PRD 0103).
+dataMark: ""
+
 # false runs only PostgreSQL, object storage and the access policies, for database creation and migration.
 platform: true
 organization: household

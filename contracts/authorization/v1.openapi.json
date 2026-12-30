@@ -2,6 +2,21 @@
   "openapi": "3.1.0",
   "info": {"title": "FuzzyPeanut workload authorization", "version": "1.0.0"},
   "paths": {
+    "/api/v1/authorization/data-mark": {
+      "post": {
+        "operationId": "readDataMark",
+        "description": "Whether older data was put back since the application last looked (PRD 0103). The mark is a random value outside of every backup. A new installation has one, and every restore or rollback, also that of a failed update, makes a new one before it puts data back. The application asks each time it starts, before it answers anything or works, and keeps the last mark that it handled in its database. If the two differ, or it has data but no mark, its data is older than what members and administrators decided last: it does what its own rules say, and stores the new mark in the same transaction. Without an answer it must not start work that depends on this. The proof is the application's own workload assertion as for checkApplicationAccess. The mark is the same for every application of the installation. It is not a secret and proves nothing.",
+        "security": [{"workload": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["organizationId"], "properties": {"organizationId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$"}}}}}},
+        "responses": {
+          "200": {"description": "The mark", "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["dataMark"], "properties": {"dataMark": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}}}},
+          "400": {"description": "Invalid request"},
+          "401": {"description": "Missing, expired, invalid or unbound workload proof"},
+          "403": {"description": "Another organization, or a workload that the deployment controller did not enroll"},
+          "503": {"description": "The mark is not configured, or the key's state cannot be read"}
+        }
+      }
+    },
     "/api/v1/authorization/application-access/check": {
       "post": {
         "operationId": "checkApplicationAccess",

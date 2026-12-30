@@ -17,7 +17,7 @@ A plugin named **AI** offers one interface, for example `fp.ai.text-generation`.
 | AI plugin | The provider plugin. It holds connections, keys and limits, and talks to the model. It is optional and has its own repository and database. |
 | Company model | A connection to a model server that an administrator set up for the organization |
 | Own model | A connection that a member set up with their own key, for themself only |
-| Inside, outside | Inside: a server that the operator listed as run by the organization. Outside: every other one. |
+| Inside, outside | Inside: the operator's list says that the organization runs the server and that it passes no text on. Outside: every other one, also a listed server without that statement, for example a private proxy to an outside service. |
 
 ## What exists
 
@@ -102,7 +102,7 @@ Authorization tells a plugin when a member's membership ended, when an account w
 
 ### After a restored backup
 
-The restored data cannot say that they are restored. So the installation has a mark that is not part of a backup. `install` creates it. `restore` and `rollback` make a new one **before** they put any old data back, and never take one from the backup. A failed update that returns to its own backup keeps the mark, because nobody could change anything in between. Whoever puts a database back by other means makes a new mark with a command. The controller gives it to the plugin with its configuration. The plugin keeps the last mark that it handled in its database. If the two differ, or its database has none although it is not new, it does what the table says, in one transaction, before it answers anything. Without a mark it does not start.
+The restored data cannot say that it is restored. So the installation has a mark that is not part of a backup (`FP_HOME/data-mark`). `install` creates it. Every `restore` and `rollback`, also the one of a failed update, makes a new one **before** it puts any old data back, and never takes one from the backup. A failed update is no exception, because the new release may already have run for some minutes, and somebody may have deleted a key in them. Whoever puts a database back by other means runs `suite.sh renew-data-mark`. The plugin asks Authorization for the mark with its own key each time it starts (`/api/v1/authorization/data-mark`), and keeps the last mark that it handled in its database. If the two differ, or its database has data but no mark, it does what the table says, in one transaction, before it answers anything. Without a mark it does not start.
 
 **Addresses that a member enters**
 
@@ -189,7 +189,7 @@ The slice: one company connection, the shared window, and **Rewrite with AI** in
 3. The text appears in pieces. Stop, try again, or close.
 4. **Replace** gives the text back to Documents. It is offered only for a complete answer. Any other can only be copied. In suggesting mode it becomes a suggestion. If somebody changed the passage in the meantime, Documents replaces nothing and offers to copy the text.
 
-The first version replaces text within paragraphs and says that formatting inside the selection is lost.
+The first version replaces text within one paragraph. If formatting was removed, Documents says so afterwards, with the hint that Undo restores it.
 
 **The window** is the AI plugin's page in a dialog of the Shell, as with the content picker. It needs one small addition to the mount context: the host hands over a text and gets a text or nothing back ([contract](../../contracts/text-assistant-v1.md)). So every application shows the same notice, and none of them builds it again. The Shell names the application that opened it. For the server of the AI plugin this name is a statement of the browser, not a proof, and Audit calls it that.
 

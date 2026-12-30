@@ -177,7 +177,7 @@ def main():
                    FP_SHARING_DIRECTORY_ADMISSION_FILE=str(folder / "sharing-admission.json"),
                    FP_SHARING_IDENTITY_ORIGIN="https://localhost:9443/", FP_SHARING_IDENTITY_CA_FILE="/fixture/ca.crt",
                    FP_SHARING_IDENTITY_KEY_FILE=str(folder / "identity.key"),
-                   FP_SHARING_CURSOR_KEY_FILE=str(folder / "cursor.key"))
+                   FP_SHARING_CURSOR_KEY_FILE=str(folder / "cursor.key"), FP_DATA_MARK="0f" * 32)
         with subprocess.Popen([executable], env=env) as process:
             try:
                 for _ in range(80):
@@ -221,6 +221,20 @@ def main():
                 assert ask([member], name=pinned, key=pinned_key, routeId="other")[0] == 403
                 assert ask([member], name=unlisted, key=pinned_key)[0] == 403
                 print("PASS an operator-pinned workload asks only for the route that an admission entry binds it to")
+
+                def mark(body=None, *, name=mail, key=mail_key, signed=None, scope=SCOPE):
+                    raw = json.dumps(body or {"organizationId": ORG}).encode()
+                    now = int(time.time())
+                    return call("/api/v1/authorization/data-mark", token(key, {
+                        "iss": name, "sub": name, "aud": "fp.authorization", "iat": now, "nbf": now, "exp": now + 5,
+                        "jti": str(uuid4()), "scope": scope,
+                        "command_digest": encode(sha256(signed or raw).digest()).decode()}), raw)
+
+                assert mark() == (200, {"dataMark": "0f" * 32})
+                assert mark(signed=b"other")[0] == mark(key=impostor)[0] == mark(scope="authorization:check")[0] == 401
+                assert mark({"organizationId": "elsewhere"})[0] == mark(name=pinned, key=pinned_key)[0] == 403
+                assert mark({"organizationId": ORG, "pluginId": PLUGIN})[0] == 400
+                print("PASS an enrolled workload learns the mark of the data, and only with its own bound proof")
 
                 def account(disabled):
                     Identity.disabled = {member} if disabled else set()

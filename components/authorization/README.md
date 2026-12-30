@@ -64,6 +64,10 @@ Delivery of administrative changes to Audit remains separate work.
 
 An application asks `POST /api/v1/authorization/application-access/check` which of 1 to 100 members may use one of its routes now, with its own workload key and the scope `authorization:application-access` ([PRD 0098](../../prds/Done/0098-background-access.md)). The organization and plugin come from the key's admission. A workload pinned in the trust bundle needs that scope there and an entry in `FP_SHARING_DIRECTORY_ADMISSION_FILE` that names it as `issuer`. Identity confirms that the accounts are enabled, so the sharing directory's Identity settings must be present. Without them, or when Identity or the policy cannot be read, the service answers 503 and never a partial list.
 
+## Mark of the data
+
+`POST /api/v1/authorization/data-mark` tells an enrolled workload the value of `FP_DATA_MARK`, 64 lowercase hexadecimal digits that the installers change when they put older data back ([PRD 0103](../../prds/Todo/0103-ai-capability.md)). Without the variable the service answers 503 to this question only.
+
 ## Records for Audit
 
 Authorization delivers the records about grants between applications and refused calls ([PRD 0100](../../prds/Todo/0100-application-services.md)) to Audit when `FP_AUDIT_ORIGIN`, `FP_AUDIT_CA_FILE`, `FP_AUDIT_ISSUER` and `FP_AUDIT_KEY_FILE` (an Ed25519 PKCS#8 PEM writer key that Audit trusts with `audit:write`) are set. A part of them is an error at the start. Without them, and while Audit is away, the records stay in `service_event` and nothing deletes them. A record that Audit itself refuses (HTTP 400, 409, 413 or 422) is set aside, so that the others go on. It stays in `service_event` with `refused_at` and `refusal`, the log names its ID and how many are set aside, and it is sent again after a day. A refused key or an absent Audit sets nothing aside: all records wait. During an update an Audit of the earlier release refuses the new fields, so the records of that time arrive a day later. The installers provide the writer key `owner-authorization-audit`.

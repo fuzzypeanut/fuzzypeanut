@@ -28,7 +28,7 @@ sql "CREATE TABLE registry_authority (singleton boolean, generation bigint, trus
     INSERT INTO registry_authority VALUES (true, 1, '{}')"
 
 extract() { sed -n "/^$2() {/,/^}\$/p" "$1" | sed "/^$2() {.*}\$/q"; }
-functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore finish sort_missing start_dump finish_dump'
+functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore data_mark new_data_mark finish sort_missing start_dump finish_dump'
 # shellcheck disable=SC1090
 source <(for name in $functions; do
     extract tools/installer/suite.sh "$name"
@@ -113,6 +113,20 @@ expect 'a rollback trusts a key again that the update only dropped, because it s
 [[ ! -e "$home/last-update" && ! -e "$home/revoked-publishers.json" ]]
 grep -qx 'Changes made after that update are lost: this is the data from before it.' "$work/out"
 grep -qx 'Rolled back to 1.0.0.' "$work/out"
+
+# PRD 0103: applications learn that older data was put back, also if the restore stopped just before it did.
+updated "$dropped" '' '[]'
+new_data_mark
+before=$(data_mark)
+run
+rolled=$(data_mark)
+eval "real_$(declare -f reset_data)"
+reset_data() { return 1; }
+(set -e; restore "$home/backup" --replace-data --ignore-revocations) >"$work/out" 2>&1 || true
+eval "$(declare -f real_reset_data | sed '1s/real_//')"
+[[ $status == 0 && "$before$rolled$(data_mark)" =~ ^[0-9a-f]{192}$ && "$before" != "$rolled" && "$rolled" != "$(data_mark)" ]] ||
+    { echo 'FAIL a rollback and an interrupted restore did not each make a new mark' >&2; cat "$work/out" >&2; exit 1; }
+pass 'a rollback and an interrupted restore each make a new mark before the old data is back'
 
 # The rollback is done, so it is not repeated, but its end must not read as if everything ran.
 updated "$dropped" '' '[]'

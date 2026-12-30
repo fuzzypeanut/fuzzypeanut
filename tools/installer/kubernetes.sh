@@ -206,7 +206,8 @@ chart_values() {
         --set "expose.appPort=$FP_APP_PORT" --set "expose.adminPort=$FP_ADMIN_PORT" --set-string "podCidr=$FP_POD_CIDR"
         --set "mailPublicHosts=$([[ "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && echo true || echo false)"
         --set "filesExternalStorage.enabled=$([[ "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] && echo true || echo false)"
-        --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION")
+        --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION"
+        --set-string "dataMark=$(data_mark)")
     # Private mail servers the operator approved with suite.sh mail-servers: their networks and ports.
     [[ ! -s "$state/mail-egress.json" ]] || chart_args+=(--set-json "mailPrivateServers=$(cat "$state/mail-egress.json")")
     # Contacts' direct imports, switched with suite.sh contacts-migration-access, and the pinned addresses the operator
