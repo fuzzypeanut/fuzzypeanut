@@ -50,6 +50,7 @@
     "FP_AUDIT_ORIGIN" "https://audit:8443" "FP_AUDIT_CA_FILE" "/run/fp/ca.crt"
     "FP_WORKLOAD_AUTHORIZATION_ORIGIN" (printf "https://authorization.%s:8443" $platformDomain)
     "FP_WORKLOAD_AUDIT_ORIGIN" (printf "https://audit.%s:8443" $platformDomain)
+    "FP_WORKLOAD_SERVICES_ORIGIN" (printf "https://gateway-services.%s:8445" $platformDomain)
     "FP_AUTHORIZATION_ORIGIN" "https://authorization:8443" "FP_AUTHORIZATION_CA_FILE" "/run/fp/ca.crt"
     "FP_KUBERNETES_CLUSTER_DOMAIN" .Values.clusterDomain }}
 {{- /* The memory limits are those of components/deploy/owner-dev.compose.yaml, which gives the reasons. */}}

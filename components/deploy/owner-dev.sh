@@ -47,9 +47,12 @@ export FP_DOCKER_GROUP
 FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock)
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 network="${project}_postgres"
-export FP_CONNECTED_ID FP_POSTGRES_ID
+export FP_CONNECTED_ID FP_POSTGRES_ID FP_SERVICES_ID
 set_connected_id() {
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}' 2>/dev/null ||
+        printf '%064d' 0)
+    # Applications that call each other reach the Gateway's private listener there (PRD 0100).
+    FP_SERVICES_ID=$(docker network inspect "${project}_services" --format '{{.Id}}' 2>/dev/null ||
         printf '%064d' 0)
     # Controller-owned migrations run on the PostgreSQL network (PRD 0031).
     FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}' 2>/dev/null ||
@@ -122,6 +125,17 @@ audit_writers() {
     if [[ ! -f "$FP_SECRETS_DIR/audit-settings-history" ]]; then
         operator audit audit workload-key admit owner-bootstrap owner-app /bootstrap/owner-app.pub >/dev/null
         touch "$FP_SECRETS_DIR/audit-settings-history"
+    fi
+}
+# The app Gateway's private listener, its key and the trust in it for calls between applications (PRD 0100). The key is
+# admitted once: Authorization refuses a withdrawn one, so a repeated attempt would stop every later start.
+services_gateway() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$PWD/tools/installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py services-gateway
+    if [[ ! -f "$FP_SECRETS_DIR/services-gateway" ]]; then
+        dc up -d --wait postgres
+        operator authorization authorization workload-key admit owner-bootstrap owner-services /bootstrap/owner-services.pub >/dev/null
+        touch "$FP_SECRETS_DIR/services-gateway"
     fi
 }
 # Both authentication endpoints share this exact provider revision. Keep
@@ -229,6 +243,7 @@ case "${1:-}" in
     done
     operator audit audit workload-key admit owner-bootstrap owner-admin /bootstrap/owner-admin.pub
     audit_writers
+    services_gateway
     operator identity identity operator owner-bootstrap add-provider fp_auth urn:fp:auth:local fp.local.provider
     operator identity identity operator owner-bootstrap enable-provider fp_auth
     actor=$(operator identity identity operator owner-bootstrap create-user 'Development owner')
@@ -437,6 +452,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     ;;
   start)
     audit_writers
+    services_gateway
     dc up -d --wait "${services[@]}"
     if [[ -f "$FP_SECRETS_DIR/contacts-complete" ]]; then
         mapfile -t contacts <"$FP_SECRETS_DIR/contacts-workload"
@@ -514,6 +530,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
         -v "$PWD/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
         python /generate.py upgrade-trust
     audit_writers
+    services_gateway
     dc up -d --wait "${services[@]}"
     native_application start owner-calendar calendar-native-workload 'calendar-native-dev[23]'
     native_application start owner-documents documents-native-workload 'documents-native-dev[0-9]*'

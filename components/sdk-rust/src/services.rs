@@ -248,12 +248,14 @@ impl Services {
     }
 
     /// A call without a member. The provider uses the same function for the interface's return operations.
+    /// Whoever drops the future before it ends must treat the call like [`Kind::Unknown`]: the provider may have acted.
     pub async fn call(&self, grant_id: &str, request: Request<'_>) -> Result<Answer, ServiceError> {
         let grant = canonical(grant_id).ok_or_else(invalid)?;
         self.provider(&format!("/internal/v1/services/grants/{grant}"), request, None, GRANT_LIMIT).await
     }
 
     /// A call for the member whose request is being handled. `delegation` is the proof that came with it, without `Bearer`.
+    /// Dropping the future leaves the outcome unknown, as in [`call`](Self::call).
     pub async fn call_for_member(&self, delegation: &str, provider: &str, interface: &str, major: u32, request: Request<'_>)
         -> Result<Answer, ServiceError>
     {
@@ -296,6 +298,8 @@ impl Services {
     async fn provider(&self, base: &str, request: Request<'_>, delegation: Option<&str>, limit: Duration) -> Result<Answer, ServiceError> {
         if !allowed(&request.method) || request.body.len() > MAX_BODY || !request.operation.starts_with('/')
             || !is_canonical_api_path(&format!("/api/v1{}", request.operation))
+            || ![request.accept, request.content_type, request.idempotency_key].into_iter().flatten().all(header_value)
+            || request.parent.is_some_and(|parent| canonical(parent).as_deref() != Some(parent))
         { return Err(invalid()); }
         let target = format!("{base}{}", request.operation);
         let (status, headers, body) = self.send(&target, request, delegation, limit).await?;
@@ -445,6 +449,11 @@ fn join(origin: &Url, target: &str) -> Option<Url> {
 
 fn allowed(method: &Method) -> bool {
     [Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE].contains(method)
+}
+
+/// Printable ASCII without a space at either end.
+fn header_value(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && value.bytes().all(|b| matches!(b, b' '..=b'~'))
 }
 
 fn identifier(value: &str) -> bool {

@@ -334,6 +334,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # The workload runs the approved platform manifest; the signed index digest travels with it.
         assert snapshot["workloadIndexes"] == {service["id"]: index["digest"] for service in manifest["services"]}
         assert snapshot["workloadAudit"] == {manifest["services"][0]["id"]: True}
+        assert snapshot["workloadServices"] == {}
         assert snapshot["executionPlans"] == {service["id"]: service["resources"]
                                                for service in manifest["services"]}
         for field, projected in (("secretRefs", "workloadSecrets"), ("egressProfiles", "workloadEgress")):

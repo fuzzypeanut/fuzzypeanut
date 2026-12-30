@@ -219,7 +219,7 @@ pub(crate) mod tests {
         let workload = Workload { peer: peer(), candidate: text("candidate"), image: text("image") };
         App { public_origin: ORIGIN.into(), application_origin: None, administration_only: false, registry: peer(),
             identity: peer(), authorization: peer(), registry_key: signer(), identity_key: signer(),
-            service_key: Some(signer()), calls: Arc::default(),
+            service_key: Some(signer()), services_identity_file: None, calls: Arc::default(),
             workloads: BTreeMap::from([(text("workloadIdentity"), Arc::new(workload))]), dynamic: None,
             places: places::Places::new(), adapters: places::Adapters::new(),
             streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS),

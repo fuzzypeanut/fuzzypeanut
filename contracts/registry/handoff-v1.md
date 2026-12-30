@@ -239,6 +239,13 @@ this organization from 1. It only grows, also after a purge, and is never used
 again. A completed uninstallation ends one; an upgrade, a
 rollback, disabling and a replacement by an update of the platform keep it.
 
+The execution snapshot has `workloadServices`. It maps every service of an
+application to `true` whose manifest has a use with `providers`, an offer with
+`interface`, or an offer whose contract file marks operations for calls between
+applications. The controller gives such a workload the address of the Gateway's
+private listener and, on Kubernetes, the network rule for it. The map is empty
+for other applications and absent in intents created before 1.17.
+
 An interface has no owning package, so a `one` use binds nothing until an
 administrator selects a provider. An offer appears only through an approved
 route. A plugin never appears as its own provider. A missing consumer is

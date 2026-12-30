@@ -124,7 +124,8 @@ fn calls_between_applications_have_one_outcome() {
         // What was never sent
         let refused = is(Kind::Refused, "INVALID_ARGUMENT");
         for operation in ["", "echo", "/a/../b", "/a?b=\"", "/a#b", "/a?b c"] { assert_eq!(failed(operation).await, refused, "{operation}"); }
-        for wrong in [Request { content_type: Some("a\r\nb: c"), ..post("/never") }, Request { method: Method::HEAD, ..post("/never") },
+        for wrong in [Request { content_type: Some("a\r\nb: c"), ..post("/never") }, Request { accept: Some(""), ..post("/never") },
+            Request { idempotency_key: Some("a "), ..post("/never") }, Request { parent: Some("other"), ..post("/never") }, Request { method: Method::HEAD, ..post("/never") },
             Request { body: vec![0; MAX_BODY + 1], ..post("/never") }] {
             assert_eq!(ours.call(ID, wrong).await.unwrap_err().code, refused.1);
         }

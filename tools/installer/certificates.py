@@ -40,12 +40,14 @@ LEAF_DAYS, CA_DAYS = 90, 365
 # The directories with a tls.crt and tls.key that the installer issued (owner-dev-secrets.py, configure.py).
 PLATFORM = [root / name for name in (
     "postgres", "identity", "fp-auth", "admin-auth", "oidc-app", "oidc-admin", "authorization", "audit", "registry",
-    "app", "admin", "activator", "storage", "ca/app-client", "ca/admin-client")]
-# Where a client's certificate and key are installed together.
+    "app", "admin", "activator", "storage", "ca/app-client", "ca/admin-client",
+    "ca/gateway-services")]
+# Where a certificate and its key are installed together.
 CLIENTS = {
     root / "ca" / "app-client": root / "app" / "client.pem",
     root / "ca" / "admin-client": root / "admin" / "settings-client.pem",
     root / "activator": root / "activator" / "client.pem",
+    root / "ca" / "gateway-services": root / "app" / "services.pem",
 }
 PEM = re.compile(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
 

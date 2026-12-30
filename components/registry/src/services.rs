@@ -97,6 +97,18 @@ fn stored_operations(contract: &str) -> Result<Vec<Value>, ()> {
     Ok(found)
 }
 
+/// Whether an application calls or is called through the platform, so that its workloads get the way to the Gateway. A
+/// capability of its own counts if its contract marks operations. A file that cannot be read opens nothing.
+pub(crate) fn takes_part(manifest: &Value) -> bool {
+    part_of(manifest, |contract| stored_operations(contract).unwrap_or_default())
+}
+
+fn part_of(manifest: &Value, operations: impl Fn(&str) -> Vec<Value>) -> bool {
+    items(&manifest["capabilities"]["consumed"]).any(|used| !used["providers"].is_null())
+        || items(&manifest["capabilities"]["provided"]).any(|offer| !offer["interface"].is_null()
+            || offer["contract"]["digest"].as_str().is_some_and(|contract| operations(contract).iter().any(|item| item["kind"] != "browser")))
+}
+
 /// Whether RANGE accepts any release of MAJOR. A range is a conjunction of comparators, so if it does, it accepts the
 /// first release of MAJOR, a version that it names, or the one after that.
 fn holds(range: &str, major: u32) -> bool {
@@ -181,6 +193,18 @@ pub(crate) async fn inspect(db: &PgPool, org: &str, consumer: &str, interface: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_application_takes_part_when_its_manifest_says_so() {
+        let part = |provided: Value, consumed: Value| part_of(&json!({"capabilities":{"provided":provided,"consumed":consumed}}),
+            |contract| if contract == "marked" { vec![json!({"kind":"browser"}), json!({"kind":"member"})] } else { vec![json!({"kind":"browser"})] });
+        assert!(part(json!([{"id":"a.b","interface":"fp.mail.receiver","contract":{"digest":"plain"}}]), json!([])));
+        assert!(part(json!([]), json!([{"id":"fp.mail.receiver","providers":"many"}])));
+        assert!(part(json!([{"id":"a.b","contract":{"digest":"marked"}}]), json!([])));
+        // What every application did before means nothing new.
+        assert!(!part(json!([{"id":"a.b","contract":{"digest":"plain"}}]), json!([{"id":"c.d","optional":true}])));
+        assert!(!part_of(&json!({}), |_| vec![]));
+    }
 
     #[test]
     fn a_contract_allows_what_it_marks_and_a_doubtful_one_nothing() {

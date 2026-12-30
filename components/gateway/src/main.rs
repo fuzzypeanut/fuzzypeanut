@@ -118,6 +118,8 @@ struct Config {
     identity_key: KeyConfig,
     /// Signs only questions about calls between applications. With it, the private listener for them opens (PRD 0100).
     service_key: Option<KeyConfig>,
+    /// Certificate and key of that listener in one PEM file, if it has a name of its own.
+    services_identity_file: Option<String>,
     /// Statically configured workloads, written by the installer for applications it enrolled itself.
     #[serde(default)]
     workloads: BTreeMap<String, WorkloadConfig>,
@@ -306,6 +308,7 @@ struct App {
     registry_key: Signer,
     identity_key: Signer,
     service_key: Option<Signer>,
+    services_identity_file: Option<String>,
     calls: Arc<services::Budget>,
     workloads: BTreeMap<String, Arc<Workload>>,
     dynamic: Option<DynamicWorkloads>,
@@ -365,7 +368,9 @@ impl App {
         let registry_key = Signer::load(config.registry_key)?;
         let identity_key = Signer::load(config.identity_key)?;
         // The Gateway of the administrators carries no calls of applications.
-        if config.administration_only && config.service_key.is_some() { return Err(INVALID); }
+        if config.administration_only && config.service_key.is_some()
+            || config.service_key.is_none() && config.services_identity_file.is_some() { return Err(INVALID); }
+        let services_identity_file = config.services_identity_file;
         let service_key = config.service_key.map(Signer::load).transpose()?;
         let mut workloads = BTreeMap::new();
         for (name, config) in config.workloads {
@@ -435,7 +440,7 @@ impl App {
             return Err(INVALID);
         }
         if config.authentication_policy_administration && account_administration_key.is_none() { return Err(INVALID); }
-        Ok(Self { public_origin, application_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, service_key, calls: Arc::default(), local_auth, federation, audit, session_key, session_revocation_key, membership_key,
+        Ok(Self { public_origin, application_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, service_key, services_identity_file, calls: Arc::default(), local_auth, federation, audit, session_key, session_revocation_key, membership_key,
             local_provider_id:config.local_provider_id,
             account_administration_key, local_enrollment:config.local_enrollment,
             account_role_administration:config.account_role_administration,
@@ -1317,7 +1322,15 @@ async fn serve() -> Result<()> {
             eprintln!("FP_GATEWAY_SERVICES_LISTEN {reason}");
             INVALID
         })?;
-        let mut server = axum_server::bind(private).acceptor(RustlsAcceptor::new(tls.clone()).acceptor(connection::Connections::workloads()));
+        // Applications know this listener by a name of its own, so an installation gives it its own certificate.
+        let tls = match &app.services_identity_file {
+            Some(file) => RustlsConfig::from_pem_file(file, file).await.map_err(|_| {
+                eprintln!("servicesIdentityFile holds no usable certificate and key");
+                INVALID
+            })?,
+            None => tls.clone(),
+        };
+        let mut server = axum_server::bind(private).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections::workloads()));
         connection::limit(server.http_builder(), connection::KEPT_TIME);
         server.http_builder().http1().max_buf_size(16 * 1024);
         let calls = Router::new().fallback(services::handle).layer(axum::middleware::from_fn(connection::bounded)).with_state(app.clone());

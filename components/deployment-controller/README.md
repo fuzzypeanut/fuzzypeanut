@@ -116,6 +116,14 @@ of an operator-owned internal Docker bridge in `FP_CONNECTED_DOCKER_NETWORK`.
 Only use a bridge whose members are explicitly approved peers of the security
 boundary. The adapter publishes no host port.
 
+An application that takes part in calls between applications (the snapshot's
+`workloadServices`, PRD 0100) also gets the address of the Gateway's private
+listener in `application.json`. Set it in `FP_WORKLOAD_SERVICES_ORIGIN`. On
+Compose the workload joins the internal bridge whose ID is in
+`FP_SERVICES_DOCKER_NETWORK`; on Kubernetes its egress policy gets the rule for
+port 8445. No other workload gets either. Without these settings such an
+application is refused; all others run as before.
+
 On Kubernetes use `kubernetes/connected-admission.yaml` with Restricted Pod
 Security Admission. Label the workload namespace
 `fuzzypeanut.io/connected-workloads=true`. Allow the agent get, list, create

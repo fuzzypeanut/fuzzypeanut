@@ -91,7 +91,12 @@ admission on the administration origin follow the same rules, and so do
 CardDAV and CalDAV requests, with at most 256 KiB, once the device's password has
 been checked. Contacts takes 200 KB for one contact with its photo.
 
-These uploads are held in memory, so do not lower the container's memory limit of
+Calls between applications (PRD 0100) have a listener and a memory budget of their own: at most 64 MiB for their
+requests and answers. The listener opens on `FP_GATEWAY_SERVICES_LISTEN` (default `0.0.0.0:8445`) if `gateway.json`
+has a `serviceKey`. `servicesIdentityFile` names a PEM file with its certificate and key; without it the listener uses
+those of the Gateway. The installer sets both. Never publish this port.
+
+All of this is held in memory, so do not lower the container's memory limit of
 512 MiB. You can raise it. On Compose, set `mem_limit` of the services `app` and
 `admin` in a file that `FP_COMPOSE_OVERRIDE` names. In the Helm chart, set the value
 `gateway.memoryLimit`. `suite.sh` does not pass that value on yet.
