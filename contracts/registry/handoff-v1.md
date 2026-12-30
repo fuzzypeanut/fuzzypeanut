@@ -233,10 +233,11 @@ The Registry reports to Authorization what happens to the permissions of a plugi
 | --- | --- | --- |
 | `uninstalled` | An uninstallation is complete | The access to the `withdrawn` permissions is set aside until an administrator answers. Refusals stay in force. |
 | `purged` | The data owner's receipt is verified | The access, the refusals and what was set aside are deleted. Audit keeps its records. |
-| `released` | Another release is active and defines fewer permissions | The access to the `withdrawn` permissions is set aside for a rollback. |
-| `rolledBack` | An earlier release is active again, by the precedence of Semantic Versioning | As `released`. What was set aside for a rollback returns, as far as the release has it in `defined`. |
+| `released` | Another release is active. `withdrawn` can be empty | The access to the `withdrawn` permissions is set aside for a rollback. What was set aside for the permissions in `defined` is deleted. |
+| `rolledBack` | An earlier release is active again, by the precedence of Semantic Versioning | The access to the `withdrawn` permissions is deleted. What was set aside for a rollback returns, as far as the release has it in `defined`. A refusal of a `withdrawn` permission becomes one of the permission that it replaced. |
 
 - `installation` counts the installations of the plugin in the organization from 1. An upgrade, a rollback, disabling and a replacement by a platform update do not start a new one.
+- If a release has both a permission and the one that replaces it, a rollback to it leaves the new permission with the people who got it as a replacement.
 - The event is recorded in the transaction of the change. It is sent until Authorization confirms it, in order for each plugin. The same `eventId` applies once.
 - Until Authorization has confirmed `uninstalled` or `purged`, the Registry refuses every new approval and installation of the plugin (`PERMISSIONS_PENDING`, or `OPERATION_CONFLICT` in the Shell). Its routes are closed anyway.
 - An uninstallation with `--replacing` is a step of a platform update and reports nothing. If the update never installs the plugin again, its access stays in the policy and has effect again at the next installation.

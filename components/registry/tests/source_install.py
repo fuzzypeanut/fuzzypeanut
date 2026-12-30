@@ -683,11 +683,12 @@ try:
             "ON CONFLICT (organization,request_id,target) DO UPDATE SET state='cleaned'", (ORG, plugin))
 
     def reported(plugin):
-        """What Authorization learned about the plugin, once nothing is waiting."""
+        """What Authorization learned about the plugin, once nothing is waiting, without releases that withdraw nothing."""
         until(lambda: not sql("SELECT 1 FROM registry_permission_event WHERE plugin=%s AND delivered_at IS NULL", (plugin,)),
               f"the delivery of the permission events of {plugin}", timeout=20)
         return [(event["kind"], event["installation"], event["withdrawn"], event["defined"])
-                for event in Authorization.events if event["pluginId"] == plugin]
+                for event in Authorization.events if event["pluginId"] == plugin
+                and (event["kind"] != "released" or event["withdrawn"])]
 
     def uninstall(plugin, request, *options):
         cleaned(plugin)
@@ -761,7 +762,7 @@ try:
         return next((item for item in answer["plugins"] if item["pluginId"] == plugin), None)
     described = {"pluginId": "org.example.notes", "name": notes2.manifest["name"], "version": "1.1.0", "state": "active",
                  "permissions": [{"id": "org.example.notes.read", "name": "Read notes", "description": "Read calendars",
-                                  "routes": [route["id"] for route in notes2.manifest["registrations"]["routes"]]}]}
+                                  "replaces": ["org.example.notes.use"], "routes": [route["id"] for route in notes2.manifest["registrations"]["routes"]]}]}
     assert permissions("org.example.notes") == described, permissions("org.example.notes")
     assert post("catalog/permissions", {}, "catalog-admin", ORG)[0] == 403
     assert post("catalog/permissions", {}, "permission-catalog", "another-org")[0] == 403
@@ -1340,7 +1341,10 @@ try:
     running = run_change("upgrade", declaring, running)
     running = run_change("rollback", legacy, running)
     read, share = "org.example.legacy.read", "org.example.legacy.share"
-    assert reported("org.example.legacy") == [("released", 1, [share], []), ("rolledBack", 1, [], [read, share])]
+    assert reported("org.example.legacy") == [("released", 1, [share], [read]), ("rolledBack", 1, [], [read, share])]
+    # An upgrade that withdraws nothing says what the new release defines.
+    assert any(event["kind"] == "released" and event["withdrawn"] == [] and event["defined"] == ["org.example.notes.read"]
+               for event in Authorization.events if event["pluginId"] == "org.example.notes"), Authorization.events
     # Upgrade or rollback is told by the precedence of the versions, not by their text.
     ascending = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",
                  "1.0.0-dev.9", "1.0.0-dev.10", "1.0.0-rc.1", "1.0.0-rc-1", "1.0.0", "1.8.0", "1.9.0", "1.10.0", "2.0.0-1", "2.0.0"]

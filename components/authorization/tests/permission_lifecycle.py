@@ -188,7 +188,8 @@ def main():
             (folder / "policy.json").write_text(json.dumps(policy(ORG)))
             subprocess.run([executable, "install-policy", "fixture", ORG, str(current), str(folder / "policy.json")],
                            env=operator, check=True)
-            stored("DELETE FROM permission_set_aside WHERE organization_id=%s RETURNING 1", ORG)
+            for table in ("permission_set_aside", "permission_replacement"):
+                stored(f"DELETE FROM {table} WHERE organization_id=%s RETURNING 1", ORG)
             assert held() == before
 
         configuration = dict(environment, FP_WORKLOAD_TRUST_FILE=trust(
@@ -321,6 +322,57 @@ def main():
                         assert change(split)[0] == 200
                     assert held() == (people if answer else set()), (answer, held())
                 print("PASS after an uninstallation a split gives access only once the administrator said yes")
+
+                # After the last answer (no) nobody has the old permission. Its refusal still becomes one of the new ones.
+                assert {READ, WRITE} <= set(snapshot()["members"][clara]["scopes"]["deny"]), snapshot()["members"][clara]
+                replaced = "SELECT 1 FROM permission_replacement WHERE organization_id=%s AND from_action=%s"
+                assert stored(replaced, ORG, USE)
+                assert report("released", [], [READ, WRITE, USE])[0] == 200
+                assert not stored(replaced, ORG, USE)
+                print("PASS a split copies a refusal although nobody has access, and ends when a release defines the old permission again")
+
+                # A rollback returns only what the upgrade that it undoes set aside.
+                shares = {("anna", SHARE), ("ben", SHARE)}
+                for withdrawn in (True, False):
+                    reset()
+                    assert change(split)[0] == 200
+                    assert report("released", [USE], [READ, WRITE, SHARE])[0] == 200
+                    assert held() == people | shares
+                    assert report("rolledBack", [READ, WRITE], [USE, SHARE])[0] == 200 and held() == before
+                    if withdrawn:
+                        assert access({"groupId": "members", "action": USE, "assigned": False})[0] == 200
+                    # Again to the second release, now without giving the new permissions, to a third and back.
+                    assert report("released", [USE], [READ, WRITE, SHARE])[0] == 200 and held() == shares
+                    assert report("released", [USE, READ, WRITE], [SHARE])[0] == 200
+                    assert report("rolledBack", [], [READ, WRITE, SHARE])[0] == 200
+                    assert held() == shares, (withdrawn, held())
+                reset()
+                assert report("released", [SHARE], [USE])[0] == 200
+                assert report("released", [], [USE, SHARE])[0] == 200
+                assert report("rolledBack", [], [USE, SHARE])[0] == 200
+                assert held() == before - shares, "the third release defined it again, and nobody gave it"
+                print("PASS a rollback returns nothing from before an earlier rollback or an earlier upgrade")
+
+                # The rules of a role and exact grants know what is set aside and what was replaced, too.
+                renamed = {"kind": "replaceActions", "plugin": PLUGIN, "replacements": [
+                    {"from": SHARE, "action": READ, "routeId": "read"}]}
+                def manage(command):
+                    return change(command, path=ACCESS, action=MANAGE)
+                for command, lost in (
+                        ({"kind": "rule", "groupId": "editors", "action": READ, "effect": "allow", "assigned": False}, "anna"),
+                        ({"kind": "grant", "memberId": ben, "action": READ, "resource": route(PLUGIN, "read"), "assigned": False}, "ben"),
+                        ({"kind": "rule", "groupId": "editors", "action": READ, "effect": "deny", "assigned": True}, "anna")):
+                    for order in ("before", "after"):
+                        reset()
+                        assert change(renamed)[0] == 200
+                        if order == "after":
+                            assert report("released", [SHARE], [USE, READ])[0] == 200
+                        assert manage(command)[0] == 200, (command, order)
+                        if order == "before":
+                            assert report("released", [SHARE], [USE, READ])[0] == 200
+                        assert report("rolledBack", [READ], [USE, SHARE])[0] == 200
+                        assert held() == before - {(lost, SHARE)}, (command, order, held())
+                print("PASS an allow rule or grant that was removed, and a refusal that was added, also hold after a rollback")
 
                 # A withdrawal holds against a rollback, also one of a permission that replaced another.
                 reset()

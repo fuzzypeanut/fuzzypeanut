@@ -82,6 +82,7 @@ These two fields of `permissions.definitions[]` are optional and were [added lat
 
 - `name` has at most 60 characters. The administration shows it in lists, with the description below. Without a name it shows the description. The ID is under technical details.
 - `replaces` lists earlier permissions of the same plugin. Use it when a release splits or renames one. The review proposes to give the new permissions to exactly the people who have the earlier one, and the administrator decides. A new permission without `replaces` belongs to nobody until an administrator gives it.
+- Whoever has the earlier permission on one of its routes gets the new one on all routes that the new one opens. A rule for a single record stays limited to that record.
 - A replaced permission lies below the plugin's own ID (`NAMESPACE_VIOLATION`), and the package does not define it any more (`DUPLICATE_ID`).
 - Each replaced permission counts once for each route that the new permission opens. A package can have at most 64 of these in total (`REPLACEMENT_LIMIT`).
 
@@ -93,6 +94,7 @@ What happens to access that people already have:
 | It is uninstalled and its data kept | It is set aside. When the plugin is installed again, the review asks once whether to restore it. |
 | Its data is purged | It is deleted. |
 | An upgrade does not define the permission any more | It is set aside and returns only with a rollback. |
+| A rollback to a release that does not define the permission | It is deleted. A refusal of it becomes one of the permission that it replaced. |
 
 ## Signed settings declarations
 

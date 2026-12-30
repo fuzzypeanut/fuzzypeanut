@@ -15,7 +15,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
     SELECT coalesce(jsonb_agg(jsonb_build_object('pluginId',i.plugin,'name',c.manifest->'name',
         'version',c.manifest->'version','state',i.state,'permissions',coalesce((
             SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',definition->'id','name',definition->'name',
-                'description',definition->'description','routes',coalesce((
+                'description',definition->'description','replaces',coalesce(definition->'replaces','[]'::jsonb),'routes',coalesce((
                     SELECT jsonb_agg(route->'id' ORDER BY route->>'id')
                     FROM jsonb_array_elements(c.manifest#>'{registrations,routes}') route
                     WHERE route->>'permission'=definition->>'id'),'[]'::jsonb))) ORDER BY position)

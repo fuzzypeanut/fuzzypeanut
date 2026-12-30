@@ -27,7 +27,7 @@ struct Event {
     installation: i64,
     /// The permissions that end with this event.
     withdrawn: Vec<String>,
-    /// The permissions of the release that runs now. Only a rollback uses them.
+    /// The permissions of the release that runs now. Only for another release and a rollback.
     #[serde(default)]
     defined: Vec<String>,
 }
@@ -41,7 +41,7 @@ impl Event {
             && matches!(self.kind.as_str(), "uninstalled" | "purged" | "released" | "rolledBack")
             && self.withdrawn.len() <= MAX_PERMISSIONS && self.defined.len() <= MAX_PERMISSIONS
             && self.withdrawn.iter().chain(&self.defined).all(own)
-            && (self.defined.is_empty() || self.kind == "rolledBack")
+            && (self.defined.is_empty() || matches!(self.kind.as_str(), "released" | "rolledBack"))
     }
 }
 

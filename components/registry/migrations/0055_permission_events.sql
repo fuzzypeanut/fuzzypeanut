@@ -145,9 +145,10 @@ BEGIN
     IF registry_version_newer(before.version_precedence,active.version_precedence) THEN
         PERFORM registry_report_permissions(NEW.organization,NEW.plugin,'rolledBack',
             registry_installation(NEW.organization,NEW.plugin),gone,held);
-    ELSIF cardinality(gone)>0 AND before.digest IS DISTINCT FROM active.digest THEN
+    -- Also when nothing is withdrawn: Authorization then forgets what it kept for a rollback of what the release has.
+    ELSIF before.digest IS DISTINCT FROM active.digest AND (cardinality(gone)>0 OR before.digest IS NOT NULL) THEN
         PERFORM registry_report_permissions(NEW.organization,NEW.plugin,'released',
-            registry_installation(NEW.organization,NEW.plugin),gone,'{}');
+            registry_installation(NEW.organization,NEW.plugin),gone,held);
     END IF;
     RETURN NULL;
 END;

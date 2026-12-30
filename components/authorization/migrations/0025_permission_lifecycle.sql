@@ -167,6 +167,24 @@ REVOKE ALL ON FUNCTION forget_set_aside_holders() FROM PUBLIC;
 CREATE TRIGGER forget_set_aside_holders AFTER UPDATE OF snapshot ON organization_policy
     FOR EACH ROW EXECUTE FUNCTION forget_set_aside_holders();
 
+-- Whoever may not use the one permission may not use the other either: the organization, members and groups.
+CREATE FUNCTION policy_copy_refusals(policy jsonb, from_action text, to_action text)
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+    IF policy#>'{organization,deny}' ? from_action AND NOT policy#>'{organization,deny}' ? to_action THEN
+        policy := jsonb_set(policy,'{organization,deny}',(policy#>'{organization,deny}')||to_jsonb(to_action));
+    END IF;
+    policy := jsonb_set(policy,'{members}',(SELECT coalesce(jsonb_object_agg(m.key,
+        CASE WHEN m.value#>'{scopes,deny}' ? from_action AND NOT m.value#>'{scopes,deny}' ? to_action
+            THEN jsonb_set(m.value,'{scopes,deny}',(m.value#>'{scopes,deny}')||to_jsonb(to_action))
+            ELSE m.value END),'{}') FROM jsonb_each(policy->'members') m));
+    RETURN jsonb_set(policy,'{groups}',(SELECT coalesce(jsonb_object_agg(g.key,
+        CASE WHEN g.value->'deny' ? from_action AND NOT g.value->'deny' ? to_action
+            THEN jsonb_set(g.value,'{deny}',(g.value->'deny')||to_jsonb(to_action))
+            ELSE g.value END),'{}') FROM jsonb_each(policy->'groups') g));
+END;
+$$;
+
 -- One event of the Registry. withdrawn: the actions that end with it. defined: those of the release that now runs.
 CREATE FUNCTION apply_permission_event(event uuid, org text, plugin text, event_kind text, installation_number bigint,
     withdrawn text[], defined text[], signer text)
@@ -178,6 +196,8 @@ DECLARE
     updated jsonb;
     restored text[];
     items jsonb[];
+    replaced record;
+    refused jsonb;
 BEGIN
     IF event_kind NOT IN ('uninstalled','purged','released','rolledBack') OR plugin LIKE 'platform.%'
         OR EXISTS (SELECT FROM unnest(withdrawn||defined) a WHERE a IS NULL OR a LIKE 'platform.%'
@@ -202,13 +222,34 @@ BEGIN
                 -- What an earlier release left behind is decided together with the rest.
                 UPDATE permission_set_aside SET reason='uninstalled' WHERE organization_id=org AND plugin_id=plugin;
             END IF;
-            INSERT INTO permission_set_aside(organization_id,plugin_id,action,item,reason)
-                SELECT org,plugin,i.action,i.item,CASE event_kind WHEN 'uninstalled' THEN 'uninstalled' ELSE 'release' END
-                FROM policy_permission_items(updated,plugin,withdrawn) i ON CONFLICT DO NOTHING;
+            -- A rollback sets nothing aside: what only the newer release gave would come back at an unrelated rollback.
+            IF event_kind<>'rolledBack' THEN
+                INSERT INTO permission_set_aside(organization_id,plugin_id,action,item,reason)
+                    SELECT org,plugin,i.action,i.item,CASE event_kind WHEN 'uninstalled' THEN 'uninstalled' ELSE 'release' END
+                    FROM policy_permission_items(updated,plugin,withdrawn) i ON CONFLICT DO NOTHING;
+            END IF;
             updated := policy_without_permissions(updated,plugin,withdrawn,false);
         END IF;
+        IF event_kind='released' THEN
+            -- A later rollback undoes only the upgrades since a release that has the permission.
+            DELETE FROM permission_set_aside s WHERE s.organization_id=org AND s.plugin_id=plugin
+                AND s.reason='release' AND s.action=ANY(defined);
+        END IF;
         IF event_kind='rolledBack' THEN
-            DELETE FROM permission_replacement WHERE organization_id=org AND plugin_id=plugin AND from_action=ANY(defined);
+            -- Who was refused a permission that the older release does not have is refused the one that it replaced.
+            refused := updated;
+            FOR replaced IN
+                WITH RECURSIVE later(earlier,name) AS (
+                    SELECT r.from_action::text,r.to_action::text FROM permission_replacement r
+                        WHERE r.organization_id=org AND r.plugin_id=plugin AND r.from_action=ANY(defined)
+                    UNION SELECT l.earlier,r.to_action::text FROM permission_replacement r JOIN later l ON r.from_action=l.name
+                        WHERE r.organization_id=org AND r.plugin_id=plugin)
+                SELECT earlier,name FROM later WHERE name<>ALL(defined) ORDER BY earlier,name
+            LOOP
+                refused := policy_copy_refusals(refused,replaced.name,replaced.earlier);
+            END LOOP;
+            -- Without room for the refusals nothing returns.
+            IF policy_within_limits(refused,plugin) THEN updated := refused; ELSE defined := '{}'; END IF;
             SELECT array_agg(s.action),array_agg(s.item) INTO restored,items FROM permission_set_aside s
                 WHERE s.organization_id=org AND s.plugin_id=plugin AND s.reason='release' AND s.action=ANY(defined);
             IF items IS NOT NULL AND policy_within_limits(policy_with_permissions(updated,plugin,restored,items),plugin) THEN
@@ -217,6 +258,8 @@ BEGIN
                     AND s.reason='release' AND s.action=ANY(defined);
             END IF;
         END IF;
+        -- A release that defines the earlier permission again ends its replacement.
+        DELETE FROM permission_replacement WHERE organization_id=org AND plugin_id=plugin AND from_action=ANY(defined);
         IF updated<>current_policy THEN
             UPDATE organization_policy SET snapshot=updated,revision=revision+1
                 WHERE organization_id=org RETURNING revision INTO current_revision;
@@ -334,21 +377,13 @@ BEGIN
                 UNION SELECT s.item FROM permission_set_aside s
                     -- Access that waits for an administrator's answer after an uninstallation gives nothing yet.
                     WHERE s.organization_id=org AND s.plugin_id=plugin AND s.action=old_action AND s.reason='release') held;
-        CONTINUE WHEN items IS NULL;
-        -- One name for each item.
-        names := array_fill(new_action,ARRAY[cardinality(items)]);
-        updated := policy_with_permissions(updated,plugin,names,items);
-        IF updated#>'{organization,deny}' ? old_action AND NOT updated#>'{organization,deny}' ? new_action THEN
-            updated := jsonb_set(updated,'{organization,deny}',(updated#>'{organization,deny}')||to_jsonb(new_action));
+        -- Refusals below are copied also when nobody has the old permission: a group may get the new one later.
+        IF items IS NOT NULL THEN
+            -- One name for each item.
+            names := array_fill(new_action,ARRAY[cardinality(items)]);
+            updated := policy_with_permissions(updated,plugin,names,items);
         END IF;
-        updated := jsonb_set(updated,'{members}',(SELECT coalesce(jsonb_object_agg(m.key,
-            CASE WHEN m.value#>'{scopes,deny}' ? old_action AND NOT m.value#>'{scopes,deny}' ? new_action
-                THEN jsonb_set(m.value,'{scopes,deny}',(m.value#>'{scopes,deny}')||to_jsonb(new_action))
-                ELSE m.value END),'{}') FROM jsonb_each(updated->'members') m));
-        updated := jsonb_set(updated,'{groups}',(SELECT coalesce(jsonb_object_agg(g.key,
-            CASE WHEN g.value->'deny' ? old_action AND NOT g.value->'deny' ? new_action
-                THEN jsonb_set(g.value,'{deny}',(g.value->'deny')||to_jsonb(new_action))
-                ELSE g.value END),'{}') FROM jsonb_each(updated->'groups') g));
+        updated := policy_copy_refusals(updated,old_action,new_action);
         updated := jsonb_set(updated,'{entitlements}',(updated->'entitlements')||coalesce((
             SELECT jsonb_agg(rule) FROM (
                 SELECT rule||jsonb_build_object('action',new_action)||CASE WHEN rule#>>'{resource,type}'='platform.route'
@@ -373,6 +408,7 @@ $$;
 
 REVOKE ALL ON FUNCTION policy_within_limits(jsonb,text),policy_sole_actions(jsonb,text,text[]),policy_permission_items(jsonb,text,text[]),
     policy_without_permissions(jsonb,text,text[],boolean),policy_with_permissions(jsonb,text,text[],jsonb[]),
+    policy_copy_refusals(jsonb,text,text),
     apply_permission_event(uuid,text,text,text,bigint,text[],text[],text),
     decide_set_aside(text,uuid,uuid,jsonb,bigint,bigint,bigint),
     replace_permissions(text,uuid,uuid,jsonb,bigint,bigint,bigint) FROM PUBLIC,fp_authorization_runtime;

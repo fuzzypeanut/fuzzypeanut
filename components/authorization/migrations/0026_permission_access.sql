@@ -1,5 +1,26 @@
--- PRD 0102 PP-01 and PP-02: give one permission of a plugin to a member or a group, or take it away. The service has
--- checked the administrator's own access and every reserved name before it calls.
+-- PRD 0102 PP-01 and PP-02: how an administrator gives a permission of a plugin and takes it away.
+
+-- The permission and every earlier one that it replaced. Without a plugin, of any plugin.
+CREATE FUNCTION replaced_permissions(org text, plugin text, permission text) RETURNS text[]
+LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
+    WITH RECURSIVE earlier(name) AS (
+        SELECT permission UNION SELECT r.from_action::text FROM permission_replacement r JOIN earlier e ON r.to_action=e.name
+            WHERE r.organization_id=org AND (plugin IS NULL OR r.plugin_id=plugin))
+    SELECT array_agg(name) FROM earlier
+$$;
+
+-- Whether an exact allow rule of this holder goes with the withdrawal of a permission, for one resource or (NULL) for all.
+-- A replaced permission was for another route of the same plugin.
+CREATE FUNCTION policy_rule_withdrawn(rule jsonb, holder_key text, holder text, permission text, names text[], resource jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,public,pg_temp AS $$
+    SELECT coalesce(rule->>holder_key=holder AND rule->>'effect'='allow' AND rule->>'action'=ANY(names)
+        AND (resource IS NULL OR rule->'resource'=resource OR (rule->>'action'<>permission
+            AND resource->>'type'='platform.route' AND rule#>>'{resource,type}'='platform.route'
+            AND rule#>>'{resource,owner}'=resource->>'owner')),false)
+$$;
+
+-- Gives one permission of a plugin to a member or a group, or takes it away. The service has checked the administrator's
+-- own access and every reserved name before it calls.
 -- Taking it away removes every allow rule through which this member or group holds the permission, and what is set aside
 -- for them, so that no rollback returns it. The permissions that it replaced go with it.
 CREATE FUNCTION change_permission_access(org text, who uuid, request uuid, command jsonb,
@@ -51,10 +72,7 @@ BEGIN
         END LOOP;
         IF NOT policy_within_limits(updated,plugin) THEN RETURN NULL; END IF;
     ELSE
-        WITH RECURSIVE earlier(name) AS (
-            SELECT permission UNION SELECT r.from_action::text FROM permission_replacement r JOIN earlier e ON r.to_action=e.name
-                WHERE r.organization_id=org AND r.plugin_id=plugin)
-            SELECT array_agg(name) INTO names FROM earlier;
+        names := replaced_permissions(org,plugin,permission);
         IF updated#>rules ?| names THEN
             updated := jsonb_set(updated,rules,(updated#>rules)-names);
         END IF;
@@ -78,3 +96,97 @@ END;
 $$;
 REVOKE ALL ON FUNCTION change_permission_access(text,uuid,uuid,jsonb,bigint,bigint,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION change_permission_access(text,uuid,uuid,jsonb,bigint,bigint,bigint) TO fp_authorization_runtime;
+
+-- As in 0013. Removing an allow rule of a role, or an exact grant of a member, also covers the permissions that the
+-- withdrawn one replaced and what is set aside for a rollback, as above.
+CREATE OR REPLACE FUNCTION change_application_access(org text, who uuid, request uuid, command jsonb,
+    expected bigint, deadline bigint, checked bigint)
+RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+    current_revision bigint;
+    current_policy jsonb;
+    recorded access_change_receipt%ROWTYPE;
+    member text := command->>'memberId';
+    role_id text := command->>'groupId';
+    assigned boolean := (command->>'assigned')::boolean;
+    current_rules jsonb;
+    rule jsonb;
+    effect text := command->>'effect';
+    permission text := command->>'action';
+    names text[] := replaced_permissions(org,NULL,command->>'action');
+BEGIN
+    SELECT revision,snapshot INTO current_revision,current_policy FROM organization_policy
+        WHERE organization_id=org FOR UPDATE;
+    IF NOT FOUND OR current_revision<>checked OR clock_timestamp()>=to_timestamp(deadline) THEN RETURN NULL; END IF;
+    SELECT * INTO recorded FROM access_change_receipt
+        WHERE organization_id=org AND actor=who AND request_id=request;
+    IF FOUND THEN
+        IF recorded.command=command AND recorded.expected_revision=expected THEN RETURN recorded.revision; END IF;
+        RETURN NULL;
+    END IF;
+    IF current_revision<>expected OR assigned IS NULL THEN RETURN NULL; END IF;
+    IF command->>'kind'<>'rule' AND (member IS NULL OR member=who::text OR NOT (current_policy->'members' ? member))
+        THEN RETURN NULL; END IF;
+
+    IF command->>'kind' IN ('role','rule') THEN
+        IF NOT (current_policy->'groups' ? role_id) THEN RETURN NULL; END IF;
+        IF EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(
+                coalesce(current_policy#>ARRAY['groups',role_id,'allow'],'[]'::jsonb) ||
+                coalesce(current_policy#>ARRAY['groups',role_id,'deny'],'[]'::jsonb)
+            ) AS rules(action) WHERE action LIKE 'platform.%'
+        ) THEN RETURN NULL; END IF;
+    END IF;
+
+    IF command->>'kind'='rule' THEN
+        -- Assigned roles are editable. The authority checks the actor's own grants and entitlement exposure
+        -- before calling; the function keeps the structural rule that nobody edits a role they hold.
+        IF effect NOT IN ('allow','deny') OR effect IS NULL OR permission IS NULL OR permission LIKE 'platform.%'
+            OR coalesce(current_policy#>ARRAY['members',who::text,'groupIds'],'[]'::jsonb) ? role_id
+            THEN RETURN NULL; END IF;
+        current_rules := coalesce(current_policy#>ARRAY['groups',role_id,effect],'[]'::jsonb);
+        IF (current_rules ? permission)=assigned THEN RETURN NULL; END IF;
+        IF assigned THEN current_rules := current_rules || to_jsonb(permission);
+        ELSIF effect='deny' THEN current_rules := current_rules - permission;
+        ELSE
+            current_rules := current_rules - names;
+            DELETE FROM permission_set_aside s WHERE s.organization_id=org AND s.action=ANY(names)
+                AND s.item=jsonb_build_object('kind','group','id',role_id);
+        END IF;
+        current_policy := jsonb_set(current_policy,ARRAY['groups',role_id,effect],current_rules);
+    ELSIF command->>'kind'='role' THEN
+        current_rules := coalesce(current_policy#>ARRAY['members',member,'groupIds'],'[]'::jsonb);
+        IF (current_rules ? role_id)=assigned THEN RETURN NULL; END IF;
+        IF assigned THEN current_rules := current_rules || to_jsonb(role_id);
+        ELSE current_rules := current_rules - role_id; END IF;
+        current_policy := jsonb_set(current_policy,ARRAY['members',member,'groupIds'],current_rules);
+    ELSIF command->>'kind'='grant' THEN
+        IF command->>'action' LIKE 'platform.%' OR command#>>'{resource,organizationId}'<>org
+            THEN RETURN NULL; END IF;
+        rule := jsonb_build_object('actorId',member,'effect','allow','action',command->>'action',
+                                  'resource',command->'resource');
+        current_rules := current_policy->'entitlements';
+        IF (current_rules @> jsonb_build_array(rule))=assigned THEN RETURN NULL; END IF;
+        IF assigned THEN current_rules := current_rules || jsonb_build_array(rule);
+        ELSE
+            SELECT coalesce(jsonb_agg(item ORDER BY position),'[]'::jsonb) INTO current_rules
+                FROM jsonb_array_elements(current_rules) WITH ORDINALITY AS items(item,position)
+                WHERE item<>rule AND NOT policy_rule_withdrawn(item,'actorId',member,permission,names,command->'resource');
+            DELETE FROM permission_set_aside s WHERE s.organization_id=org AND s.action=ANY(names)
+                AND s.item->>'kind'='entitlement'
+                AND policy_rule_withdrawn(s.item->'rule','actorId',member,permission,names,command->'resource');
+        END IF;
+        current_policy := jsonb_set(current_policy,ARRAY['entitlements'],current_rules);
+    ELSE RETURN NULL;
+    END IF;
+    UPDATE organization_policy SET snapshot=current_policy,revision=revision+1
+        WHERE organization_id=org RETURNING revision INTO current_revision;
+    INSERT INTO policy_operator_journal(organization_id,revision,actor) VALUES(org,current_revision,who::text);
+    INSERT INTO access_change_receipt VALUES(org,who,request,command,expected,current_revision);
+    RETURN current_revision;
+END;
+$$;
+REVOKE ALL ON FUNCTION change_application_access(text,uuid,uuid,jsonb,bigint,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION change_application_access(text,uuid,uuid,jsonb,bigint,bigint,bigint) TO fp_authorization_runtime;
+REVOKE ALL ON FUNCTION replaced_permissions(text,text,text),policy_rule_withdrawn(jsonb,text,text,text,text[],jsonb)
+    FROM PUBLIC,fp_authorization_runtime;
