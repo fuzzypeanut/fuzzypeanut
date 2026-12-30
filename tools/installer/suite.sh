@@ -2906,7 +2906,8 @@ case "${1:-}" in
     [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
         fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG. Nothing was changed."
     # AI comes from the Administrative Shell, before or after its servers are listed.
-    [[ "$app" == ai || -f "$state/workload-$app" ]] || fail "${app^} is not installed. Nothing was changed."
+    title=${app^}; [[ "$app" != ai ]] || title=AI
+    [[ "$app" == ai || -f "$state/workload-$app" ]] || fail "$title is not installed. Nothing was changed."
     hold_repairs
     installs=$(installed_workloads) || fail 'The platform did not answer. Nothing was changed.'
     if [[ "$app" == ai ]] && workload=$(grep ' org\.fuzzypeanut\.ai$' <<<"$installs" | tail -1); then
@@ -2961,9 +2962,9 @@ case "${1:-}" in
         echo 'The installation of AI goes on by itself. It may then reach:'
     elif grep -q " org.fuzzypeanut.$app\$" <<<"$installs"; then
         start_application "$app"
-        echo "${app^} restarted. It may now reach:"
+        echo "$title restarted. It may now reach:"
     else
-        echo "${app^} is not running here (not installed, or disabled), so nothing was started. Once it runs, it may reach:"
+        echo "$title is not running here (not installed, or disabled), so nothing was started. Once it runs, it may reach:"
     fi
     show_outside_access | grep "^$2 "
     ;;
