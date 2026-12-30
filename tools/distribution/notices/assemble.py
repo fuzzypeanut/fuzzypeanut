@@ -225,10 +225,8 @@ def golang(inputs, policy, errors):
         if "MPL-2.0" in terms:
             escaped = re.sub("[A-Z]", lambda letter: "!" + letter[0].lower(), name)
             mpl.append(f"  {key}: https://proxy.golang.org/{escaped}/@v/{release}.zip")
-        # As the SBOM scanner writes it: what follows the repository is a subpath.
-        repository, subpath = "/".join(name.split("/")[:3]), "/".join(name.split("/")[3:])
         components.append({"type": "library", "name": name, "version": release,
-                           "purl": purl("golang", repository, release) + (f"#{subpath}" if subpath else ""),
+                           "purl": purl("golang", name, release),
                            "licenses": [{"expression": " AND ".join(terms)}]})
     texts = [section(title, sorted(set(users)), text) for text, (title, users) in grouped.items()]
     toolchain = f"The Go standard library {version} (BSD-3-Clause) is statically linked; it is listed below as stdlib.\n"

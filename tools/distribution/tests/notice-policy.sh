@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as directory:
     (module / "LICENSE").write_bytes(Path("/LICENSE").read_bytes())
     (components, texts, mpl, _), errors = result()
     assert not errors and not mpl, errors
-    assert components[0]["purl"] == "pkg:golang/example.org/a/b@v1.0.0#c", components
+    assert components[0]["purl"] == "pkg:golang/example.org/a/b/c@v1.0.0", components
     (module / "inner/LICENSE").write_text("Terms nobody has reviewed")
     _, errors = result()
     assert errors == ["Go module example.org/a/b/c v1.0.0: inner/LICENSE is not a reviewed license file (go.toml)"], errors
