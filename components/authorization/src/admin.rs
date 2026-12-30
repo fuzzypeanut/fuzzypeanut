@@ -199,7 +199,7 @@ pub(super) fn organization_check(org: &str, action: &str) -> Check {
     }}
 }
 
-async fn authorized(app: &App, headers: &HeaderMap, action: &str)
+pub(super) async fn authorized(app: &App, headers: &HeaderMap, action: &str)
     -> std::result::Result<(trust::Claims, i64, Policy), Response>
 {
     let denied = || failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");

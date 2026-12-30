@@ -6,6 +6,8 @@ mod policy;
 mod pool;
 mod settings;
 mod application_access;
+mod service_calls;
+mod service_grants;
 mod sharing;
 mod trust;
 mod workload_keys;
@@ -38,6 +40,9 @@ struct App {
     capacity: tokio::sync::Semaphore,
     application_access: tokio::sync::Semaphore,
     application_access_workloads: application_access::Workloads,
+    service_gateway: tokio::sync::Semaphore,
+    service_questions: tokio::sync::Semaphore,
+    service_workloads: application_access::Workloads,
     sharing_broker: Option<sharing::Broker>,
 }
 
@@ -250,8 +255,17 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/invited-members", post(admin::admit_invited_member))
                 .route("/internal/v1/authorization/organizations", get(organizations))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
+                .route("/api/v1/authorization/service-calls/verify", post(service_calls::verify))
+                .route("/internal/v1/authorization/service-calls/admit", post(service_calls::admit))
+                .route("/internal/v1/authorization/service-calls/issue", post(service_calls::issue))
+                .route("/internal/v1/authorization/service-calls/check", post(service_calls::check))
+                .route("/internal/v1/authorization/service-calls/finish", post(service_calls::finish))
+                .route("/internal/v1/authorization/service-calls/grants", post(service_calls::states))
+                .route("/internal/v1/authorization/service-grants", get(service_grants::list).post(service_grants::request))
+                .route("/internal/v1/authorization/service-grants/confirm", post(service_grants::confirm))
+                .route("/internal/v1/authorization/service-grants/withdraw", post(service_grants::withdraw))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), sharing_broker: sharing::Broker::configured()? }));
+                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), service_gateway: tokio::sync::Semaphore::new(service_calls::GATEWAY), service_questions: tokio::sync::Semaphore::new(service_calls::QUESTIONS), service_workloads: Default::default(), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
