@@ -1430,6 +1430,10 @@ struct AuthenticationPolicyInput {
     confirmation: Option<String>,
 }
 
+/// The permissions of the installed plugins, for each page that shows them (PRD 0102).
+const ACCESS_PERMISSIONS: &str = "/api/v1/admin/application-access/permissions";
+const GROUP_PERMISSION_CATALOG: &str = "/api/v1/admin/group-permissions/catalog";
+const PERMISSION_CATALOG: &str = "/internal/v1/registry/catalog/permissions";
 const SERVER_SIGN_IN: &str = "/api/v1/admin/server-authentication-policy";
 const PROVIDERS: &str = "/api/v1/admin/authentication-providers";
 const PROVIDER: &str = "/api/v1/admin/authentication-providers/{provider}";
@@ -1476,6 +1480,53 @@ pub(crate) async fn member_body(app: &App, handle: &str, organization: &str, bod
     }
 }
 
+/// A request to the Registry in the administrator's name, signed for exactly this command.
+fn registry_admin(app: &App, organization: &str, path: &str, kind: &str, command: &serde_json::Value)
+    -> Result<reqwest::RequestBuilder> {
+    let signer = app.registry_catalog_key.as_ref().ok_or(UNAVAILABLE)?;
+    let body = serde_json::to_vec(command).map_err(|_| UNAVAILABLE)?;
+    let hash: String = ring::digest::digest(&ring::digest::SHA256,&body).as_ref().iter()
+        .map(|byte| format!("{byte:02x}")).collect();
+    let scoped = signer.proof("fp.registry","registry:catalog-admin",
+        json!({"org":organization,"request":kind,"fence":hash}))?;
+    Ok(app.registry.client.post(app.registry.url(path,None)).bearer_auth(scoped)
+        .header(header::CONTENT_TYPE,"application/json").body(body))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
+enum ReleasePermissions {
+    DecideSetAside { plugin: String, restore: bool },
+    ReplaceActions { plugin: String },
+}
+
+/// Completes the command with the permissions of the release that the organization confirmed. They come from its signed
+/// package through the Registry, never from the browser: Authorization cannot tell which permission replaces which.
+async fn release_permissions(app: &App, handle: &str, organization: &str, change: serde_json::Value) -> Result<serde_json::Value> {
+    let change: ReleasePermissions = serde_json::from_value(change).map_err(|_| INVALID)?;
+    let (ReleasePermissions::DecideSetAside {plugin, ..} | ReleasePermissions::ReplaceActions {plugin}) = &change;
+    if !super::identifier(plugin) { return Err(INVALID); }
+    let current = lookup(app, handle, Some(organization)).await?.ok_or(DENIED)?;
+    let actor = current["actorId"].as_str().filter(|id| Uuid::parse_str(id).is_ok()).ok_or(UNAVAILABLE)?;
+    let release = registry_admin(app, organization, PERMISSION_CATALOG, "permission-catalog",
+        &json!({"organization":organization,"actor":actor,"release":plugin}))?
+        .send().await.map_err(|_| UNAVAILABLE)?;
+    if release.status() == StatusCode::NOT_FOUND { return Err(StatusCode::CONFLICT); }
+    if release.status() != StatusCode::OK || release.content_length().is_none_or(|length| length > 64 * 1024) {
+        return Err(UNAVAILABLE);
+    }
+    let release: serde_json::Value = serde_json::from_slice(&release.bytes().await.map_err(|_| UNAVAILABLE)?)
+        .map_err(|_| UNAVAILABLE)?;
+    Ok(match change {
+        ReleasePermissions::DecideSetAside {plugin, restore} =>
+            json!({"kind":"decideSetAside","plugin":plugin,"actions":release["defined"],"restore":restore}),
+        // A release without replacements has nothing to change.
+        ReleasePermissions::ReplaceActions {..} if release["replacements"] == json!([]) => return Err(StatusCode::CONFLICT),
+        ReleasePermissions::ReplaceActions {plugin} =>
+            json!({"kind":"replaceActions","plugin":plugin,"replacements":release["replacements"]}),
+    })
+}
+
 pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
     let (parts, body) = request.into_parts();
@@ -1496,6 +1547,11 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
     let (path, action) = match (route, parts.method.as_str()) {
         ("/api/v1/admin/group-permissions", "GET") =>
             ("/internal/v1/authorization/group-permissions", "platform.groups.permissions.read"),
+        (ACCESS_PERMISSIONS, "GET") if app.registry_catalog_key.is_some() =>
+            (PERMISSION_CATALOG, "platform.application-access.manage"),
+        (GROUP_PERMISSION_CATALOG, "GET") if app.registry_catalog_key.is_some() =>
+            (PERMISSION_CATALOG, "platform.groups.permissions.read"),
+        (ACCESS_PERMISSIONS | GROUP_PERMISSION_CATALOG, _) => return Err(StatusCode::NOT_FOUND),
         ("/api/v1/admin/application-access", "GET" | "PUT") =>
             ("/internal/v1/authorization/application-access", "platform.application-access.manage"),
         (PROVIDERS, "GET") | (PROVIDER, "PUT") if app.provider_administration =>
@@ -1578,10 +1634,12 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
     let available = matches!(route, AVAILABLE | AVAILABLE_UPGRADE);
+    let permission_catalog = path == PERMISSION_CATALOG;
+    let access = route == APPLICATION_ACTIONS || action == "platform.application-access.manage";
     let release = if available || route == APPLICATION_ACTIONS { None } else { release_operation(action) };
     let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() || available { std::time::Duration::from_secs(30) }
         else if discovery || test_sign_in || matches!(route, PROVIDERS | CAPABILITY_PROVIDERS) { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
-    let limit = if discovery || test_sign_in { 0 } else if action==ADMIT_PLUGIN { 256*1024 } else if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
+    let limit = if discovery || test_sign_in { 0 } else if action==ADMIT_PLUGIN { 256*1024 } else if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else if access { 7*1024 } else { 1024 };
     let (input, _slots) = if writing { member_body(&app, &handle, organization, body, limit).await? } else { Default::default() };
     timeout(peer_timeout, async {
         let mutation = if discovery || test_sign_in {
@@ -1657,7 +1715,10 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 Some(json!({"plugin":plugin.plugin_id,"generation":revision,"requestId":request_id.to_string()}))
             } else {
             let mut command = if action == "platform.application-access.manage" || route == APPLICATION_ACTIONS {
-                let change: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                let mut change: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                if route == APPLICATION_ACTIONS && change["kind"] != "admitActions" {
+                    change = release_permissions(&app, &handle, organization, change).await?;
+                }
                 json!({"change":change})
             } else if action == MANAGE_SERVER_SETTINGS || path.ends_with("/organization-appearance") {
                 let policy: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
@@ -1704,7 +1765,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             .bearer_auth(proof).json(&delegation)).await?;
         let token = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
         let peer = &app.authorization;
-        let upstream = if server_policy || matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES | MANAGE_PROVIDERS) || release.is_some() || available {
+        let upstream = if server_policy || matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES | MANAGE_PROVIDERS) || release.is_some() || available || permission_catalog {
             let decision = if server_policy {
                 // An ordinary organization permission check does not establish server authority.
                 super::json_reply(peer.client.post(peer.url("/internal/v1/authorization/server-sign-in-access",None))
@@ -1750,7 +1811,6 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 app.identity.client.post(app.identity.url(path,None)).bearer_auth(scoped)
                     .header(header::CONTENT_TYPE,"application/json").body(body)
             } else {
-                let signer = app.registry_catalog_key.as_ref().ok_or(UNAVAILABLE)?;
                 let current = lookup(&app,&handle,Some(organization)).await?.ok_or(DENIED)?;
                 let actor = current["actorId"].as_str().filter(|id| Uuid::parse_str(id).is_ok()).ok_or(UNAVAILABLE)?;
                 let mutation = match mutation {
@@ -1764,19 +1824,17 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     json!({"organization":organization,"actor":actor,"operation":operation,"change":mutation})
                 } else if matches!(action,PURGE_PLUGIN | MANAGE_SOURCES | MANAGE_PROVIDERS) || available {
                     json!({"organization":organization,"actor":actor,"change":mutation})
+                } else if permission_catalog {
+                    json!({"organization":organization,"actor":actor})
                 } else if action==UNINSTALL_PLUGIN {
                     json!({"organization":organization,"actor":actor,"uninstall":{
                         "target":app.registry_uninstall_target.as_deref().ok_or(UNAVAILABLE)?,"change":mutation}})
                 } else {
                     json!({"organization":organization,"actor":actor,"disable":mutation})
                 };
-                let body = serde_json::to_vec(&command)
-                    .map_err(|_| UNAVAILABLE)?;
-                let hash: String = ring::digest::digest(&ring::digest::SHA256,&body).as_ref().iter()
-                    .map(|byte| format!("{byte:02x}")).collect();
-                let scoped = signer.proof("fp.registry","registry:catalog-admin",
-                    json!({"org":organization,"request":match action {
+                registry_admin(&app, organization, path, match action {
                         _ if available => "source-install",
+                        _ if permission_catalog => "permission-catalog",
                         ADMIT_PLUGIN => "catalog-admission",
                         PURGE_PLUGIN => "catalog-purge",
                         MANAGE_SOURCES if route==SOURCES => "source-admin",
@@ -1784,9 +1842,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                         MANAGE_PROVIDERS => "provider-admin",
                         INSTALL_PLUGIN | UPGRADE_PLUGIN | ROLLBACK_PLUGIN | ENABLE_PLUGIN => "catalog-install",
                         _ => "catalog-admin"
-                    },"fence":hash}))?;
-                app.registry.client.post(app.registry.url(path,None)).bearer_auth(scoped)
-                    .header(header::CONTENT_TYPE,"application/json").body(body)
+                    }, &command)?
             }
         } else {
             let url = peer.url(path, query);
@@ -1815,7 +1871,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         }
         if !matches!(status.as_u16(), 200 | 400 | 403 | 404 | 409 | 503) { return Err(UNAVAILABLE); }
         // The Available view lists every plugin of every enabled source.
-        let response_limit = if group_permissions { 280 * 1024 } else if available { 1024 * 1024 } else { 200 * 1024 };
+        let response_limit = if group_permissions { 280 * 1024 } else if available || access || permission_catalog { 1024 * 1024 } else { 200 * 1024 };
         let mut bytes = Vec::new();
         while let Some(chunk) = result.chunk().await.map_err(|_| UNAVAILABLE)? {
             if bytes.len() + chunk.len() > response_limit { return Err(UNAVAILABLE); }
@@ -2034,6 +2090,23 @@ mod provider_tests {
         assert_eq!(single_cookie(&headers, "__Host-fp_oidc"), Some("state"));
         headers.append(header::COOKIE, "__Host-fp_oidc_provider=corporate".parse().unwrap());
         assert_eq!(single_cookie(&headers, PROVIDER_COOKIE), None);
+    }
+}
+
+#[cfg(test)]
+mod release_permission_tests {
+    use super::*;
+
+    #[test]
+    fn a_browser_names_only_the_plugin_and_the_answer() {
+        let read = |body| serde_json::from_value::<ReleasePermissions>(body).is_ok();
+        assert!(read(json!({"kind":"decideSetAside","plugin":"org.example.notes","restore":true})));
+        assert!(read(json!({"kind":"replaceActions","plugin":"org.example.notes"})));
+        assert!(!read(json!({"kind":"decideSetAside","plugin":"org.example.notes","restore":true,"actions":["org.example.notes.read"]})));
+        assert!(!read(json!({"kind":"replaceActions","plugin":"org.example.notes",
+            "replacements":[{"from":"org.example.notes.use","action":"org.example.notes.read","routeId":"notes"}]})));
+        assert!(!read(json!({"kind":"decideSetAside","plugin":"org.example.notes"})));
+        assert!(!read(json!({"kind":"other","plugin":"org.example.notes"})));
     }
 }
 

@@ -1204,6 +1204,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/v1/admin/organization-profile", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/groups", axum::routing::get(browser::admin_policy).post(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))
         .route("/api/v1/admin/group-permissions", axum::routing::get(browser::admin_policy))
+        .route("/api/v1/admin/group-permissions/catalog", axum::routing::get(browser::admin_policy))
+        .route("/api/v1/admin/application-access/permissions", axum::routing::get(browser::admin_policy))
         .route("/api/v1/admin/application-access", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/server-authentication-policy", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/authentication-policy", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
