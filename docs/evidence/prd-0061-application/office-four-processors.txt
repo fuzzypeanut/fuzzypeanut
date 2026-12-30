@@ -6,9 +6,10 @@ Shell and Gateway before: 095de323. Changed: ef083a5c, with one deadline of 4.5 
 taken out of pull request #315 again (eed06de3) because of this result. All other images are the same, from ef083a5c.
 A changed copy of the test script recorded each question of the Shell and its answer time.
 
-"Reloads" is the count of the test from the start of the editing. "Opened" is when all six members had the file open.
-The reason was recorded for 13 of the 19 and all 5 reloads before the change, and for 322 of 326 and 269 of 307 with it: always no
-answer in time, never a refusal. No edit was lost in any run.
+"Reloads" is the count of the test. It begins when all six members have the file open. The editing begins some seconds later,
+when every editor is ready: 13 of the 19 reloads, all 5, 322 of the 326 and 269 of the 307 came after that. "Opened" is when all
+six members had the file open. The recorded reason of all these reloads was no answer in time, never a refusal. No edit was
+lost in any run.
 
 Run             Result  Application    Opened   Edits  Edit to peer p50 / p95 / max   Reloads
 before          passed  Documents       6.4 s    349    3.3 /  7.7 /  15.5 s             12
@@ -27,4 +28,13 @@ before, 2nd     failed  Documents       7.4 s    364    3.0 /  7.4 /  23.5 s    
 Why the second run before the change failed: one edit made while disconnected arrived after 56 s, and the test allows 45 s.
 Why the changed runs failed: edits made while disconnected were not delivered within 45 s but later, some editors did not
 come to their edit while disconnected, and in the first run three edits were not taken by the page.
-A run with only the servers limited has not been made with either version.
+
+Only the servers limited to processors 0-3, and the browsers on the other 12 (one run, the version before the change):
+
+Run             Result  Application    Opened   Edits  Edit to peer p50 / p95 / max   Reloads
+before          passed  Documents       3.8 s    853    1.3 /  3.9 /  13.1 s              0
+                        Spreadsheets    1.5 s    704    2.0 /  3.6 /   7.0 s              1
+                        Presentations   6.5 s    843    2.8 /  7.5 /  13.4 s              0   together   1
+
+All questions of the Shell were answered within 1.2 s. The one reload came during the restart of the workloads, when the Gateway
+left Spreadsheets out of the catalog because it could not be reached. Its two unsaved edits were continued from the draft.
