@@ -101,11 +101,13 @@ images are those that GitHub built, Shell and Gateway for #314 (run 52614193395)
 - **Compose** ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52691731431/job/163080915161)): 40 page reloads, 29, 8 and 3. Documents and Spreadsheets passed. In Presentations two edits made while
   disconnected were delivered after 49 and 58 s, with a limit of 45 s.
 
-**The cause is too few processors**, reproduced on the development host ([figures](evidence/prd-0061-application/office-processors.txt)). The runner has about four, for the
-servers and the 18 browsers. When the servers are fully busy, the Shell gets no answer to its question about the applications
-within 1.8 s and loads the page again, and loading pages is more work. K3s suffers more than Compose in this test only because
-Docker gives the whole K3s node the same share of the processors as one container of browsers. With a share like that of the
-Compose services, the same run passed on K3s with 4 reloads instead of about 400 in each application.
+**The most likely cause is too few processors.** Nothing was measured on the runner itself; this is concluded from a reproduction on the
+development host ([figures](evidence/prd-0061-application/office-processors.txt)). The runner has about four, for the servers and the 18 browsers. When the servers are fully busy, the Shell gets no answer to its question about the applications
+within 1.8 s and loads the page again, and loading pages is more work. K3s suffers more than Compose in this test. The main
+reason seems to be that Docker gives the whole K3s node the same share of the processors as the one container of browsers. On four
+processors the step failed twice on K3s, with about 400 reloads in each application that gave a figure. One run in which the node had
+a share like that of the Compose services passed with 4 reloads, but narrowly: one editor was back only 42.6 s after the
+disconnection, with a limit of 45 s.
 `kubectl port-forward`, through which the test reaches K3s, is not the cause. GitHub therefore runs this step at reduced load, and
 the full load runs [outside GitHub](releases/README.md#the-office-test-at-full-load-g-5).
 
@@ -113,12 +115,14 @@ the full load runs [outside GitHub](releases/README.md#the-office-test-at-full-l
 their own computers:
 
 - **4 processors, 18 people at once** (17 editing, one watching): passed in three runs on Compose, with 1, 2 and 1 reloads, all
-  during the restart of the applications. On Restricted K3s it passed in three runs without a reload. No edit was lost. The servers used 3.6 to 3.7 of the 4
-  processors, so there is no reserve.
+  during the restart of the applications. On Restricted K3s it passed in three runs without a reload; there the browsers
+  reached the Shells through a port of the node, with a change of the test script that is not in the repository. No edit was lost. The servers used 3.6 to 3.7 of the 4
+  processors, so there is no reserve. Documents
+  also worked close to its own limit of 0.25 processor, which more processors do not raise.
 - **2 processors, 7 people at once** (6 editing, one watching): passed in one run on Compose without a reload; 1.1 of 2 processors used.
 - **2 processors, 18 people: failed** in one run on Compose: 1,585 reloads, and Presentations opened after 78 s. **At the end six
   edits were not on the server.** None had been confirmed to the member as saved. Five were in the local draft in the browser. One was in
-  the draft file that the member had downloaded before discarding the draft in the browser. So they were safe, but a person would still have
+  the draft file that the member had downloaded before discarding the draft in the browser. So they could still be recovered, but a person would have
   had to restore them or enter them again.
 
 An earlier run of GitHub, 52640985545, tested #315 with a change of the Shell that was then taken out, and failed on both targets
