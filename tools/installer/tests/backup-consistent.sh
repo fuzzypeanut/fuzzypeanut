@@ -430,6 +430,11 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
     else wake='node_ctr tasks resume "$(writers | awk "NR == 1 { print \$1 }")"'; fi
     hook=$wake refused 'a service that wakes during the pause'
     grep -q 'started or continued during the pause' "$work/out" || broken 'the reason is not given'
+    # Whether what it deletes makes the second copy fail depends on the moment, so here the copy always fails.
+    hook="$wake; in_objects() { return 1; }" refused 'a service that wakes and makes the second copy fail'
+    grep -q 'started or continued during the pause' "$work/out" || broken 'the reason is not given'
+    hook='in_objects() { return 1; }' refused 'a second copy that fails alone'
+    grep -q 'last changes in the object storage could not be copied' "$work/out" || broken 'the reason is not given'
     interrupted() {
         rm -f "$work/copying"
         hook='sleep 6' drive backup "$work/refused" >"$work/out" 2>&1 &

@@ -1405,10 +1405,11 @@ copy_objects() {
         { grep "^d " archived || [[ $? == 1 ]]; } | sorted - files' >"$1/.copied"
 }
 # The second copy, while nothing writes.
+# Its commands return their failure themselves, because the caller tells the reason.
 copy_changes() {
-    in_objects "$list_objects" all </dev/null >"$1/.now"
+    in_objects "$list_objects" all </dev/null >"$1/.now" || return
     in_backup "$1" 'now | plain | keys | comm -23 - /backup/.copied | cut -f 1 | cut -d " " -f 2- | tr "\n" "\0"
-        now | unusual | sed -zE "s/^([^ ]+ ){5}//"' >"$1/.needed"
+        now | unusual | sed -zE "s/^([^ ]+ ){5}//"' >"$1/.needed" || return
     in_objects 'cd /data; tar czf - --hard-dereference --no-recursion --null -T - || exit 1' <"$1/.needed" >"$1/storage-changes.tar.gz"
 }
 # Proves that the second archive holds every file that the first one was not proved to hold, and writes storage-files.gz:
@@ -1761,6 +1762,16 @@ EOF
     exit "$status"
 }
 
+# still_paused STATES ends the backup unless the pause lasts and every service is as STATES says. From the limit on
+# services may have written, also before their states were noted; abandon_backup names the limit.
+still_paused() {
+    local now
+    [[ -z "$paused_at" ]] || ((SECONDS - paused_at < pause_limit)) || exit 1
+    now=$(writer_states) || fail 'The state of the services could not be read, so the copies may not belong together. Run backup again.'
+    [[ "$now" == "$1" ]] ||
+        fail 'A service started or continued during the pause, so the copies may not belong together. Run backup again.'
+}
+
 backup() {
     local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)} partial paused_for states owner limit=0
     [[ "$pause_limit" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'FP_BACKUP_PAUSE_LIMIT must be a number of seconds from 1 to 9999.'
@@ -1796,17 +1807,18 @@ backup() {
     states=$(writer_states)
     # Only their state is kept now; they are written after the pause, which therefore does not depend on their size.
     start_dump "$partial/postgres.sql" "$limit" || exit 1
-    copy_changes "$partial"
+    # Files that vanish make it fail: then a service may have continued, which is the reason to name.
+    if ! copy_changes "$partial"; then
+        still_paused "$states"
+        fail 'The last changes in the object storage could not be copied. Run backup again.'
+    fi
     archive_cluster "$partial"
     # Some private files belong to the service accounts, so the archive is written as root in a container. A release
     # installation's verified plan, which names its application versions, belongs to the backup too.
     docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; set -- settings tag state runtime; [ ! -d /home/verified-plan ] || set -- "$@" verified-plan
          tar cf /backup/installation.tar --anchored --exclude=runtime/packages --exclude=runtime/sources -C /home "$@"'
-    # From the limit on services may have written, also before their states were noted. abandon_backup names the limit.
-    [[ -z "$paused_at" ]] || ((SECONDS - paused_at < pause_limit)) || exit 1
-    [[ "$(writer_states)" == "$states" ]] ||
-        fail 'A service started or continued during the pause, so the copies may not belong together. Run backup again.'
+    still_paused "$states"
     if [[ -n "$paused_at" ]]; then
         unpause_writers || fail 'Not every service continued after the pause.'
         paused_for=$((SECONDS - paused_at)) paused_at=
