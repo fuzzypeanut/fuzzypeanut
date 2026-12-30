@@ -16,7 +16,7 @@ This page names the protection that was missing or still is. It does not say how
 | Documents, Spreadsheets, Presentations | `c65a108`, `5a5f7a7`, `989a276` | Running services, load, a browser, dependencies, images, signing, backups. The web code was read in part, the converters for Office files only at their outer limits |
 | Mail | `bf9b90c` | The parts for hosting mail, which is switched off in 1.0.0. A running installation, load, a real browser, a hostile mail server, known vulnerabilities in dependencies. Most web pages, the API description and the tests |
 
-The platform services were read only where an application depends on them. Known vulnerabilities in the images are checked separately, by the scan of every release.
+The platform services were read only where an application depends on them. Known vulnerabilities in the images are checked separately: in the project's own images by the scan of every release, and in the [images of other projects](infrastructure-findings.md) weekly and when a pin changes.
 
 ## State of the findings
 
@@ -62,6 +62,7 @@ None of these is planned for 1.0.0. The reviews rated them small, which means th
 | Contacts, Calendar, Presentations, Mail | The service's database role can change the list of applied migrations. It cannot change the schema |
 | Contacts | On Compose, only the application itself limits the destinations of imports. On Kubernetes the network does too |
 | Contacts | A sign-in dialog of the Shell for new device passwords. Today the application's own page asks for the password |
+| Contacts | A choice of read-only access for a connected device. A device always has the member's own role in each address book that the member selects for it |
 | Contacts, Calendar, Files | Device passwords do not expire, and the list does not show when one was last used. They can be revoked |
 | Contacts | Contacts reads a request before it asks for the permission. The Gateway asks first |
 | Calendar | Addresses of subscriptions, which can contain a secret, are stored as entered and are in backups. They are not shown again and not logged |

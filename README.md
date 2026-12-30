@@ -184,12 +184,12 @@ Start with the [developer guide](docs/developer-guide.md).
 ## Current limitations
 
 - **Private networks only.** Public exposure, public DNS and certificates of a public authority are not supported yet.
-- **Security review.** AI agents [reviewed the seven applications](docs/security-review-1.0.md). No person has done a security review. The images of other projects, such as PostgreSQL, have [open findings](docs/infrastructure-findings.md).
+- **Security review.** AI agents [reviewed the seven applications](docs/security-review-1.0.md). The platform services, such as sign-in and permissions, were read only where an application depends on them. No person has done a security review. The images of other projects, such as PostgreSQL, have [open findings](docs/infrastructure-findings.md).
 - **Signing.** The packages of a published release are signed with the project's release key. An installation from source signs them with a key of its own.
 - **Office compatibility** is limited to tested subsets of DOCX, ODT, XLSX, CSV, PPTX and ODP, through each editor's own import and export. Copies sent through Files and Mail use FuzzyPeanut's native formats only ([details](#how-the-applications-work-together)).
 - **Mail** is currently a client for existing providers. OAuth sign-in for public providers is not implemented yet, and testing used a synthetic mail server. Integrated domain mail hosting is planned and will remain optional.
 - **Not tested:** ARM64 hardware, a power failure of the machine, and more members at once than in the tests (six in each of three editors).
-- **Accessibility:** automated checks pass, but manual screen-reader review is open.
+- **Accessibility:** automated checks pass, with 6 known findings about the small handles of the ruler in Documents. A manual screen-reader review is open.
 
 ## Roadmap
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-1.0.0 is the first stable release. It is made for private networks: do not expose an installation to untrusted networks. AI agents [reviewed the seven applications](docs/security-review-1.0.md); no person has done a security review. Images of other projects have [open findings](docs/infrastructure-findings.md).
+1.0.0 is the first stable release. It is made for private networks: do not expose an installation to untrusted networks. AI agents [reviewed the seven applications](docs/security-review-1.0.md). The platform services, such as sign-in and permissions, were read only where an application depends on them. No person has done a security review. Images of other projects have [open findings](docs/infrastructure-findings.md).
 
 ## Supported versions
 
