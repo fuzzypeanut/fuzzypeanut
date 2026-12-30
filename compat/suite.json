@@ -46,8 +46,8 @@
     {
       "id": "org.fuzzypeanut.presentations",
       "repository": "https://github.com/fuzzypeanut/presentations",
-      "version": "1.0.0-dev.18",
-      "commit": "d9400056ca56749cf538c3ec6c65aafbe0d31b83"
+      "version": "1.0.0-dev.19",
+      "commit": "b7f2fcc3f7957fe0538526fb50311f2a6a243593"
     }
   ]
 }
