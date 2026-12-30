@@ -96,7 +96,7 @@ What happens to access that people already have:
 | An upgrade does not define the permission any more | It is set aside and returns only with a rollback. |
 | A rollback to a release that does not define the permission | It is deleted. A refusal of it becomes one of the permission that it replaced. |
 
-Between the confirmation of an upgrade and its activation, people have both the earlier permission and the one that replaces it. If an administrator takes the earlier one away in that time, or refuses it for a group, this covers the new one too. Lifting a refusal lifts only the one that is named.
+Between the confirmation of an upgrade and its activation, people have both the earlier permission and the one that replaces it. If an administrator takes the earlier one away in that time, or refuses it for a group, this covers the new one too. This also applies if the new permission replaces a second one that people still have: give the new one again if they should keep it. Lifting a refusal lifts only the one that is named.
 
 ## Signed settings declarations
 

@@ -283,6 +283,7 @@
     <div class="fp-form">
       <AccessReview plugin={answered.plugin} name={answered.name} permissions={answered.permissions}
         waiting={actions?.setAside} disabled={busy} bind:restore bind:replace />
+      {#if !asked}<p>This gives the new permissions to everyone who had the earlier one when the release changed, also to people from whom you took a new one away since. Close this window to change nothing.</p>{/if}
       {#if error}<Status kind="error">{error}</Status>{/if}
       <div class="fp-actions"><Button primary onclick={saveAnswer} disabled={busy || (asked ? restore === null : !replace)}>Save</Button></div>
     </div>

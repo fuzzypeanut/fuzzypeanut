@@ -113,7 +113,8 @@ async fn set_aside(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
 /// The permissions that a release withdrew from people who had them, and that no replacement was confirmed for.
 async fn replaceable(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
     let rows = sqlx::query_as::<_, (String, String)>("SELECT DISTINCT s.plugin_id,s.action FROM permission_set_aside s
-        WHERE s.organization_id=$1 AND s.reason='release' AND NOT pg_is_in_recovery() AND NOT EXISTS (
+        WHERE s.organization_id=$1 AND s.reason='release' AND s.item->>'kind' IN ('member','group','entitlement')
+            AND NOT pg_is_in_recovery() AND NOT EXISTS (
             SELECT FROM permission_replacement r WHERE r.organization_id=s.organization_id AND r.plugin_id=s.plugin_id
                 AND r.from_action=s.action)
         ORDER BY s.plugin_id,s.action LIMIT 512")

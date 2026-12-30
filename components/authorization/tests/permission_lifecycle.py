@@ -409,6 +409,18 @@ def main():
                 def store(policy_):
                     stored("UPDATE organization_policy SET snapshot=%s::jsonb,revision=revision+1 WHERE organization_id=%s RETURNING 1",
                            json.dumps(policy_), ORG)
+                # A permission that was admitted, but that nobody had, was taken from nobody.
+                reset()
+                assert manage({"kind": "rule", "groupId": "editors", "action": SHARE, "effect": "allow", "assigned": False})[0] == 200
+                assert access({"memberId": ben, "action": SHARE, "assigned": False})[0] == 200
+                current = snapshot()
+                current["entitlements"] = [rule for rule in current["entitlements"] if rule["action"] != SHARE]
+                for holder in current["members"].values():
+                    if SHARE in holder["scopes"].get("allow", []):
+                        holder["scopes"]["allow"].remove(SHARE)
+                store(current)
+                assert SHARE in current["organization"]["allow"]
+                assert report("released", [SHARE], [USE, READ])[0] == 200 and review()["replaceable"] == []
                 # The operator refuses one member the new route.
                 reset()
                 assert change(renamed)[0] == 200 and report("released", [SHARE], [USE, READ])[0] == 200
