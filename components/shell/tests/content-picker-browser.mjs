@@ -59,6 +59,7 @@ async function open(state = {}) {
     const url = new URL(route.request().url()), path = url.pathname
     const json = (value, status = 200) => route.fulfill({status, contentType: 'application/json', body: JSON.stringify(value)})
     const loaded = /^\/api\/v1\/ui\/household\/[^/]+\/([a-f0-9]{64})$/.exec(path)
+    if (loaded && server.silentModule === loaded[1]) return
     if (loaded) return route.fulfill({contentType: 'text/javascript', body: server.modules[loaded[1]]})
     if (path === '/api/v1/session') return json({actorId: 'member', expiresAt: '2099-01-01T00:00:00Z'})
     if (path === '/api/v1/auth/methods') return json({local: true, federated: false, administration: false})
@@ -269,6 +270,7 @@ try {
         root.innerHTML = '<h1>Provider</h1><button>Ask</button><p></p>'
         root.querySelector('button').onclick = () => context.request('/hangs').catch((error) => { window.request = error.name })
         root.querySelector('p').textContent = 'ready'
+        if (window.never) await new Promise(() => {})
         return {unmount() {}}
       }`}
     const {page, server, problems, output, dialog, close} = await open({modules: hanging, calls: () => {}})
@@ -281,6 +283,17 @@ try {
     await button(dialog, 'Close').click()
     await until(async () => await output.textContent() === 'null', 'closed without a provider')
     server.silent = false
+    // Its page never finishes starting.
+    const leave = async (page, dialog, output) => {
+      await page.evaluate(() => { document.querySelector('output').textContent = '' })
+      await button(dialog, 'Close').click()
+      await until(async () => await output.textContent() === 'null' && await dialog.count() === 0, 'closed while the provider starts')
+    }
+    await page.evaluate(() => { window.never = true })
+    await button(page, 'Start').click()
+    await dialog.getByText('ready').waitFor()
+    await leave(page, dialog, output)
+    await page.evaluate(() => { window.never = false })
     // It hangs while its page is open: the member can leave, and the request ends.
     await button(page, 'Start').click()
     await button(dialog, 'Ask').click()
@@ -298,9 +311,17 @@ try {
     assert.equal(await dialog.count(), 0)
     assert.equal(await note.inputValue(), 'typed text')
     await page.waitForTimeout(4000)
-    assert.equal(server.loads, 2)
+    assert.deepEqual([server.loads, problems], [2, []])
     await close()
-    console.log(`PASS a provider that hangs holds neither the ${kind} open nor the text of its host back`)
+    // The module never arrives. The browser remembers the open request, so this has a page of its own.
+    const second = await open({modules: hanging})
+    second.server.silentModule = providerDigest
+    await button(second.page, 'Start').click()
+    await second.page.getByRole('dialog', {name: /Sheets of the house/}).waitFor()
+    await leave(second.page, second.dialog, second.output)
+    assert.deepEqual([second.server.loads, second.problems], [1, []])
+    await second.close()
+    console.log(`PASS a provider that hangs does not hold the ${kind} open, and its host can store its text before the page is loaded again`)
   }
 } finally {
   await browser.close()
