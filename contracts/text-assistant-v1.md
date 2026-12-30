@@ -54,7 +54,7 @@ textRequest?: {
 3. It takes the plugin ID and the name of the application that opened the dialog from its own data, never from the host. It shows the name in the dialog, outside the provider's area.
 4. It hands over the text once, in memory. It writes neither the text nor the result into a log, an address or a storage.
 5. It accepts `finish` only while the browser delivers a trusted click on a `button` in the provider's area. Enter and Space on a button make such a click too. Any other call is ignored, with a warning in the console. So a result needs a click of its own, also with a faulty provider: during the click on Send there is no answer yet. The Shell cannot tell which button it was, so a provider that shows the answer already can still give it with a click on another button. The result is an object with exactly one field `text`, which follows the rules below. Anything else counts as a failure of the provider: the dialog says so, and the host gets null when it is closed.
-6. It ends the provider's signal and unmounts it after the result, after closing, when the host is unmounted, at sign-out and when the member changes the organization. Only the first result counts. Ending the signal ends a running request.
+6. It ends the provider's signal and unmounts it after the result, after closing, when the host is unmounted, at sign-out, when the member changes the organization and when the catalog no longer has the provider, also while the provider only does not answer. Only the first result counts. Ending the signal ends a running request.
 
 ### Both texts
 

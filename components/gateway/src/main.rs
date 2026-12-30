@@ -619,7 +619,8 @@ impl Access {
     async fn authorize(&self, binding: &Value) -> Result<(String, Instant)> { self.delegated(binding, true, None).await }
 
     /// Like `authorize`. With UNTIL, for a page's catalog, the workload's readiness is waited for only until then
-    /// ([`readiness::Checks::ready_by`]). Session, permission and route are asked anew in any case.
+    /// ([`readiness::Checks::ready_by`]), and SILENT says that it hangs. Session, permission and route are asked anew in any
+    /// case, but after SILENT the caller must ask for the route once more.
     async fn authorize_by(&self, binding: &Value, until: Option<Instant>) -> Result<(String, Instant)> {
         self.delegated(binding, true, until).await
     }
@@ -683,7 +684,7 @@ impl Access {
         let (workload, principal) = self.peer(binding)?;
         let app = self.app.clone();
         let subject = readiness::Subject::new(&principal, &workload);
-        let check = move || async move { proven(&app, &workload, &principal).await };
+        let check = move |heard| async move { proven(&app, &workload, &principal, &heard).await };
         match until {
             Some(until) => self.app.readiness.ready_by(until, subject, check).await,
             None => self.app.readiness.ready(subject, check).await,
@@ -693,7 +694,7 @@ impl Access {
     /// Whether the bound workload answers a new challenge with its own identity. This never uses a shared check.
     async fn ready(&self, binding: &Value) -> Result<()> {
         let (workload,principal) = self.peer(binding)?;
-        proven(&self.app, &workload, &principal).await.map_err(plain)
+        proven(&self.app, &workload, &principal, &readiness::Heard::default()).await.map_err(plain)
     }
 
     async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
@@ -714,12 +715,15 @@ impl Access {
     }
 }
 
-/// Whether WORKLOAD answers a new challenge with a proof of its own identity that Identity accepts.
-async fn proven(app: &App, workload: &Workload, principal: &str) -> Result<()> {
+/// Whether WORKLOAD answers a new challenge with a proof of its own identity that Identity accepts. HEARD tells when the
+/// workload itself has answered or could not be reached.
+async fn proven(app: &App, workload: &Workload, principal: &str, heard: &readiness::Heard) -> Result<()> {
     let identity = &app.identity;
     let challenge = Uuid::new_v4().to_string();
     let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
-        .json(&json!({"challenge":challenge}))).await?;
+        .json(&json!({"challenge":challenge}))).await;
+    heard.set();
+    let readiness = readiness?;
     let proof = readiness["proof"].as_str().ok_or(UNAVAILABLE)?;
     let ready = identity_reply(identity.client.post(identity.url("/internal/v1/identity/workloads/readiness-proof", None))
         .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;

@@ -241,6 +241,8 @@ The first version replaces text within one paragraph. If formatting was removed,
 
 **The window** is the AI plugin's page in a dialog of the Shell, as with the content picker. It needs one small addition to the mount context: the host hands over a text and gets a text or nothing back ([contract](../../contracts/text-assistant-v1.md)). So every application shows the same notice, and none of them builds it again. The Shell names the application that opened it. For the server of the AI plugin this name is a statement of the browser, not a proof, and Audit calls it that.
 
+**If the AI plugin hangs,** its window ends, and the page of the application stays as it is. The Gateway names an application that only does not answer apart from one that was withdrawn (`waiting` in the [catalog](../../contracts/shell/v1.openapi.yaml)). After a withdrawal the Shell loads the page again, so that no withdrawn code stays in it.
+
 **Limit of this design:** the window is no barrier against a hostile application that was admitted, for a company model as little as for [an own one](#members-own-models-ac-03). The same is true for passwords in Mail today. Calls by grant are different: there the platform proves which application calls.
 
 ## Hardware [AC-10]

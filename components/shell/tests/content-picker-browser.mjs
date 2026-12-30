@@ -64,7 +64,7 @@ async function open(state = {}) {
     if (path === '/api/v1/session') return json({actorId: 'member', expiresAt: '2099-01-01T00:00:00Z'})
     if (path === '/api/v1/auth/methods') return json({local: true, federated: false, administration: false})
     if (path === '/api/v1/session/organizations') return json({organizations: ['household']})
-    if (path === '/api/v1/registry/contributions') return json({applications: server.applications})
+    if (path === '/api/v1/registry/contributions') return json({applications: server.applications, waiting: server.waiting})
     if (path === '/api/v1/services/providers') {
       server.asked.push([url.searchParams.get('consumer'), url.searchParams.get('interface'), url.searchParams.get('major'), route.request().headers()['x-fp-organization']])
       if (server.silent) return
@@ -302,6 +302,28 @@ try {
     await button(dialog, 'Close').click()
     await until(() => page.evaluate(() => window.request === 'AbortError'), 'the request to the provider ended')
     assert.deepEqual([server.loads, await note.inputValue(), problems], [1, 'typed text', []])
+    // The Gateway names it as waiting while its page is open: only the dialog ends, also if the member opened one before.
+    const all = server.applications, sheets = all.find(one => one.pluginId === provider), documents = all.find(one => one.pluginId === host)
+    const waits = one => ({pluginId: one.pluginId, entryDigest: one.entryDigest})
+    await button(page, 'Start').click()
+    await dialog.getByText('ready').waitFor()
+    await page.evaluate(() => { document.querySelector('output').textContent = '' })
+    Object.assign(server, {applications: [documents], waiting: [waits(sheets)]})
+    await until(async () => await dialog.count() === 0 && await output.textContent() === 'null', 'the dialog ends')
+    await page.waitForTimeout(4000)
+    assert.deepEqual([server.loads, await note.inputValue(), await page.getByRole('link', {name: 'Sheets'}).count()], [1, 'typed text', 0])
+    // It must be found in the catalog to open again.
+    await button(page, 'Start').click()
+    await dialog.getByText('This application is no longer available.').waitFor()
+    await page.waitForTimeout(2500)
+    assert.equal(await dialog.count(), 1)
+    await button(dialog, 'Close').click()
+    // The host itself hangs: it is closed, and comes back with what it stored, in the same page.
+    Object.assign(server, {applications: [sheets], waiting: [waits(documents)]})
+    await page.getByText('This application is unavailable.').waitFor()
+    Object.assign(server, {applications: all, waiting: []})
+    await page.getByRole('heading', {name: 'Document'}).waitFor()
+    assert.deepEqual([server.loads, await note.inputValue()], [1, 'typed text'])
     // The Gateway leaves it out while its page is open: the dialog ends, and the host can store before the page is loaded again.
     await button(page, 'Start').click()
     await dialog.getByText('ready').waitFor()
@@ -321,7 +343,7 @@ try {
     await leave(second.page, second.dialog, second.output)
     assert.deepEqual([second.server.loads, second.problems], [1, []])
     await second.close()
-    console.log(`PASS a provider that hangs does not hold the ${kind} open, and its host can store its text before the page is loaded again`)
+    console.log(`PASS a provider that hangs does not hold the ${kind} open, and a hang that the Gateway names does not load the page again, and before any other reload the host can store its text`)
   }
 } finally {
   await browser.close()

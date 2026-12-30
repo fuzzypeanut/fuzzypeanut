@@ -5,6 +5,9 @@
 //! workload, for at most [`KEPT`] after that check began. Sessions, permissions and routes are never shared.
 use super::*;
 
+/// The application took the question and has not answered. Only `Checks::ready_by` says this, and only a page's catalog
+/// tells it from UNAVAILABLE.
+pub(crate) const SILENT: StatusCode = StatusCode::GATEWAY_TIMEOUT;
 /// How old, from its beginning, a shared check may be when a request starts to use it.
 const KEPT: Duration = Duration::from_secs(1);
 /// How old, from its beginning, the last answer may be with which a page's catalog bridges a check that still runs.
@@ -28,10 +31,27 @@ impl Subject {
     }
 }
 
+/// Whether the workload itself has answered the check, whatever it said. Until then a check without an end tells nothing
+/// against the workload's identity: it hangs.
+#[derive(Clone, Default)]
+pub(crate) struct Heard(Arc<std::sync::atomic::AtomicBool>);
+
+impl Heard {
+    pub(crate) fn set(&self) { self.0.store(true, std::sync::atomic::Ordering::Release); }
+
+    /// What a check without an end means for those who wait for it.
+    fn unfinished(&self) -> StatusCode {
+        if self.0.load(std::sync::atomic::Ordering::Acquire) { UNAVAILABLE } else { SILENT }
+    }
+}
+
 struct Check {
     started: Instant,
-    outcome: watch::Receiver<Option<Result<()>>>,
+    heard: Heard,
+    outcome: Outcome,
 }
+
+type Outcome = watch::Receiver<Option<Result<()>>>;
 
 impl Check {
     /// A failure is for those who already wait for it, never for a later request.
@@ -64,43 +84,53 @@ fn note(answered: &Answered, subject: Subject, started: Instant, result: Result<
 impl Checks {
     /// Like `ready`, but waits only until UNTIL. If the check still runs then, the last answer of the same SUBJECT
     /// counts, if it is recent. Only for a page's catalog: one application that hangs must not hold up the others, and a
-    /// busy one stays in the list. An answer that refuses or fails is never bridged.
-    pub(crate) async fn ready_by<F>(&self, until: Instant, subject: Subject, check: impl FnOnce() -> F) -> Result<Instant>
+    /// busy one stays in the list. An answer that refuses or fails is never bridged. SILENT if there is no such answer and
+    /// the workload has not answered this check at all.
+    pub(crate) async fn ready_by<F>(&self, until: Instant, subject: Subject, check: impl FnOnce(Heard) -> F) -> Result<Instant>
     where F: Future<Output = Result<()>> + Send + 'static
     {
-        if let Ok(answer) = tokio::time::timeout_at(until, self.ready(subject.clone(), check)).await { return answer; }
+        let (started, outcome, heard) = self.join(subject.clone(), check)?;
+        if let Ok(answer) = tokio::time::timeout_at(until, ended(started, outcome)).await { return answer; }
         let answered = self.answered.lock().map_err(|_| UNAVAILABLE)?;
         answered.get(&subject).filter(|(began, succeeded)| *succeeded && began.elapsed() <= RECENT)
-            .map(|(began, _)| *began).ok_or(UNAVAILABLE)
+            .map(|(began, _)| *began).ok_or_else(|| heard.unfinished())
     }
 
     /// Waits for a check of SUBJECT that began at most KEPT ago, or for a new one, and returns when it began. CHECK runs
     /// as a task of its own with its own limit, so a request that ends does not take the answer from the others.
-    pub(crate) async fn ready<F>(&self, subject: Subject, check: impl FnOnce() -> F) -> Result<Instant>
+    pub(crate) async fn ready<F>(&self, subject: Subject, check: impl FnOnce(Heard) -> F) -> Result<Instant>
     where F: Future<Output = Result<()>> + Send + 'static
     {
-        let (started, mut outcome) = {
-            let mut checks = self.running.lock().map_err(|_| UNAVAILABLE)?;
-            let now = Instant::now();
-            checks.retain(|_, check| check.usable(now));
-            if let Some(check) = checks.get(&subject) {
-                (check.started, check.outcome.clone())
-            } else {
-                let (sender, outcome) = watch::channel(None);
-                let check = check();
-                let (answered, checked) = (self.answered.clone(), subject.clone());
-                tokio::spawn(async move {
-                    let result = timeout(CHECK_TIMEOUT, check).await.unwrap_or(Err(UNAVAILABLE));
-                    note(&answered, checked, now, result);
-                    sender.send_replace(Some(result));
-                });
-                if checks.len() < WORKLOADS { checks.insert(subject, Check { started: now, outcome: outcome.clone() }); }
-                (now, outcome)
-            }
-        };
-        let result = *outcome.wait_for(Option::is_some).await.map_err(|_| UNAVAILABLE)?;
-        result.unwrap_or(Err(UNAVAILABLE)).map(|()| started)
+        let (started, outcome, _) = self.join(subject, check)?;
+        ended(started, outcome).await.map_err(|error| if error == SILENT { UNAVAILABLE } else { error })
     }
+
+    fn join<F>(&self, subject: Subject, check: impl FnOnce(Heard) -> F) -> Result<(Instant, Outcome, Heard)>
+    where F: Future<Output = Result<()>> + Send + 'static
+    {
+        let mut checks = self.running.lock().map_err(|_| UNAVAILABLE)?;
+        let now = Instant::now();
+        checks.retain(|_, check| check.usable(now));
+        if let Some(check) = checks.get(&subject) { return Ok((check.started, check.outcome.clone(), check.heard.clone())); }
+        let (sender, outcome) = watch::channel(None);
+        let heard = Heard::default();
+        let check = check(heard.clone());
+        let (answered, checked, asked) = (self.answered.clone(), subject.clone(), heard.clone());
+        tokio::spawn(async move {
+            let result = timeout(CHECK_TIMEOUT, check).await.unwrap_or_else(|_| Err(asked.unfinished()));
+            note(&answered, checked, now, result);
+            sender.send_replace(Some(result));
+        });
+        if checks.len() < WORKLOADS {
+            checks.insert(subject, Check { started: now, heard: heard.clone(), outcome: outcome.clone() });
+        }
+        Ok((now, outcome, heard))
+    }
+}
+
+async fn ended(started: Instant, mut outcome: Outcome) -> Result<Instant> {
+    let result = *outcome.wait_for(Option::is_some).await.map_err(|_| UNAVAILABLE)?;
+    result.unwrap_or(Err(UNAVAILABLE)).map(|()| started)
 }
 
 #[cfg(test)]
@@ -112,11 +142,12 @@ mod tests {
         Subject { identity: "one".into(), origin: "https://one:8443/".into(), candidate: name.into(), image: "one".into() }
     }
 
-    /// A check that takes TIME and counts itself in MADE.
-    fn check(made: &Arc<AtomicUsize>, time: u64, result: Result<()>) -> impl FnOnce() -> std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send>> + use<> {
+    /// A check that takes TIME and counts itself in MADE. The workload has answered at once, and the rest takes that long.
+    fn check(made: &Arc<AtomicUsize>, time: u64, result: Result<()>) -> impl FnOnce(Heard) -> std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send>> + use<> {
         let made = made.clone();
-        move || Box::pin(async move {
+        move |heard: Heard| Box::pin(async move {
             made.fetch_add(1, SeqCst);
+            heard.set();
             tokio::time::sleep(Duration::from_millis(time)).await;
             result
         })
@@ -161,7 +192,7 @@ mod tests {
             tokio::time::sleep(KEPT * 2).await;
         }
         // A check that ends without an answer, here by a panic, is a failure too.
-        let broken = checks.ready(subject("a"), || async { panic!("no answer") }).await;
+        let broken = checks.ready(subject("a"), |_| async { panic!("no answer") }).await;
         assert_eq!(broken, Err(UNAVAILABLE));
         assert!(checks.ready(subject("a"), check(&made, 0, Ok(()))).await.is_ok());
     }
@@ -262,5 +293,29 @@ mod tests {
         assert_eq!(soon(&checks, "a", 0, Err(UNAVAILABLE)).await, Err(UNAVAILABLE));
         note(&checks.answered, subject("a"), old, Ok(()));
         assert_eq!(soon(&checks, "a", 9000, Ok(())).await, Err(UNAVAILABLE));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_check_that_the_workload_has_not_answered_is_silent_and_only_for_a_catalog() {
+        let silent = |heard_after: Option<u64>| move |heard: Heard| async move {
+            if let Some(after) = heard_after { tokio::time::sleep(Duration::from_millis(after)).await; heard.set(); }
+            std::future::pending::<Result<()>>().await
+        };
+        let soon = |checks: Arc<Checks>, after| async move {
+            checks.ready_by(Instant::now() + Duration::from_millis(800), subject("a"), silent(after)).await
+        };
+        assert_eq!(soon(Arc::default(), None).await, Err(SILENT));
+        // It answered, and then somebody else did not, such as Identity.
+        assert_eq!(soon(Arc::default(), Some(100)).await, Err(UNAVAILABLE));
+        // Everybody else learns only that there is no answer, also from a check that a catalog began.
+        let checks = Arc::<Checks>::default();
+        assert_eq!(soon(checks.clone(), None).await, Err(SILENT));
+        assert_eq!(checks.ready(subject("a"), silent(None)).await, Err(UNAVAILABLE));
+        // A catalog that waits until such a check ends hears the same as one whose time is up before.
+        let long = |checks: Arc<Checks>, after| async move {
+            checks.ready_by(Instant::now() + CHECK_TIMEOUT * 2, subject("a"), silent(after)).await
+        };
+        assert_eq!(long(Arc::default(), None).await, Err(SILENT));
+        assert_eq!(long(Arc::default(), Some(100)).await, Err(UNAVAILABLE));
     }
 }

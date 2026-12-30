@@ -223,6 +223,22 @@ test('a page that is closed during a standstill asks nothing more', async () => 
   assert.equal(asked.length, 1)
 })
 
+test('an application that hangs does not reload the page, at exactly its digest and only while the answer names it', async () => {
+  const id = 'org.fuzzypeanut.contacts', other = 'org.fuzzypeanut.mail'
+  const refresh = catalog => refreshCatalog(async () => catalog, lasting(), mounted)
+  const waiting = {applications: [], waiting: [{pluginId: id, entryDigest: digest}]}
+  assert.deepEqual(await refresh(waiting), {status: 'ready', catalog: waiting})
+  for (const [text, value] of Object.entries({
+    'withdrawn': [], 'no field': undefined, 'another digest': [{pluginId: id, entryDigest: 'sha256:' + 'b'.repeat(64)}],
+    'another application': [{pluginId: other, entryDigest: digest}], 'no digest': [{pluginId: id}], 'only an ID': [id],
+    'nothing': [null], 'no list': {pluginId: id, entryDigest: digest}, 'a text': id, 'null': null,
+  })) assert.deepEqual(await refresh({applications: [], waiting: value}), {status: 'reload'}, text)
+  // One that hangs does not cover another one that was withdrawn.
+  assert.deepEqual(await refreshCatalog(async () => waiting, lasting(), new Map([...mounted, [other, digest]])), {status: 'reload'})
+  // The last answer counts for nothing.
+  assert.deepEqual(await refresh({applications: []}), {status: 'reload'})
+})
+
 test('dependency refusals distinguish missing providers from circular requirements', async () => {
   const {dependencyError} = await import('../src/dependency-error.ts')
   assert.match(dependencyError('DEPENDENCY_MISSING'), /missing or incompatible.*DEPENDENCY_MISSING/)

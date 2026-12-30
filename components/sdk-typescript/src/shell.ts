@@ -1220,6 +1220,10 @@ export type ListApplicationsResponse = {
       format?: 'uuid' | 'email'
     }>
   }>
+  waiting?: {
+    pluginId: string
+    entryDigest: string
+  }[]
 }
 
 export const OPERATIONS = [

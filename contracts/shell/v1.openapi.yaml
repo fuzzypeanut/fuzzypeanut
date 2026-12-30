@@ -2897,6 +2897,23 @@ paths:
                             properties:
                               maxLength: {type: integer, minimum: 1, maximum: 1024}
                               format: {type: string, enum: [uuid, email]}
+                  waiting:
+                    description: >-
+                      Applications that are left out of this catalog only because they do not answer now. In this same check
+                      the member's session, permission and route were confirmed. An application that refuses, answers with
+                      another identity or was withdrawn is never here, and neither is any while another service does not
+                      answer. The Shell uses this for one decision: a module that it loaded with exactly this digest is no
+                      reason to load the page again. It neither shows nor mounts such an application, and ends an open
+                      dialog of it. Omission or an empty array means none. If no application at all answers, there is no catalog but
+                      503, as before.
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      required: [pluginId, entryDigest]
+                      properties:
+                        pluginId: {type: string}
+                        entryDigest: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
         '401': {description: Authentication required}
         '503': {description: Catalog authority unavailable}
   /api/v1/ui/{organization}/{plugin}/{digest}:

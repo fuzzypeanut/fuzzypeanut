@@ -400,7 +400,13 @@ async fn authorized_actions(app: Arc<App>, handle: &str, organization: &str, vis
 /// The outcome of one catalog route check. Only a completed allow is visible. A denial excludes the
 /// route; a timeout or any other failure makes its application unavailable, never visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RouteCheck { Visible, Denied, Unavailable }
+enum RouteCheck {
+    Visible,
+    Denied,
+    Unavailable,
+    /// Session, permission and route are confirmed, and only the application itself has not answered.
+    Silent,
+}
 
 impl RouteCheck {
     /// `None` is a check that did not finish within its timeout.
@@ -421,7 +427,7 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
     -> Result<(Applications, std::collections::BTreeSet<String>)>
 {
     let degraded: std::collections::BTreeSet<String> = checked.iter()
-        .filter(|(_, check)| *check == RouteCheck::Unavailable)
+        .filter(|(_, check)| matches!(check, RouteCheck::Unavailable | RouteCheck::Silent))
         .map(|(route, _)| route.plugin_id.clone()).collect();
     let visible_applications: Applications = checked.into_iter()
         .filter(|(route, check)| *check == RouteCheck::Visible && !degraded.contains(&route.plugin_id))
@@ -430,6 +436,16 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
         return Err(UNAVAILABLE);
     }
     Ok((visible_applications, degraded))
+}
+
+/// The applications that are left out only because they hang, with the digest of their module. This member may still use
+/// them, so the Shell need not load the page again to be rid of their code. A failure of anything else, also for another
+/// route of the application, is no such case.
+fn waiting_applications(checked: &[(CandidateRoute, RouteCheck)]) -> std::collections::BTreeMap<String, String> {
+    let failed: std::collections::BTreeSet<&str> = checked.iter().filter(|(_, check)| *check == RouteCheck::Unavailable)
+        .map(|(route, _)| route.plugin_id.as_str()).collect();
+    checked.iter().filter(|(route, check)| *check == RouteCheck::Silent && !failed.contains(route.plugin_id.as_str()))
+        .filter_map(|(route, _)| Some((route.plugin_id.clone(), route.entry_digest.clone()?))).collect()
 }
 
 /// Until when after its start a catalog check without an answer is asked again, and how long it waits for the
@@ -486,16 +502,26 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                     return Err(DENIED);
                 }
                 // Only the list of a page bridges a slow answer, never a request for one application.
-                access.authorize_by(&binding, only_plugin.is_none().then_some(until)).await?;
-                Ok(())
+                match access.authorize_by(&binding, only_plugin.is_none().then_some(until)).await {
+                    // The route is confirmed after the wait, as it is after an answer.
+                    Err(super::readiness::SILENT) if access.route().await? == binding => Ok(RouteCheck::Silent),
+                    Err(super::readiness::SILENT) => Err(DENIED),
+                    answer => answer.map(|_| RouteCheck::Visible),
+                }
             }})).await.ok();
-            (place, route, RouteCheck::of(checked))
+            let check = match checked {
+                Some(Ok(check)) => check,
+                refused => RouteCheck::of(refused.map(|answer| answer.map(|_| ()))),
+            };
+            (place, route, check)
         }
     }));
     let mut checked: Vec<_> = checks.buffer_unordered(8).collect().await;
     // The Registry's order decides which of two routes beside each other leads to an application, not their speed.
     checked.sort_by_key(|(place, ..)| *place);
-    let (visible, degraded) = assemble_catalog(checked.into_iter().map(|(_, route, check)| (route, check)).collect(), only_plugin)?;
+    let checked: Vec<_> = checked.into_iter().map(|(_, route, check)| (route, check)).collect();
+    let waiting = waiting_applications(&checked);
+    let (visible, degraded) = assemble_catalog(checked, only_plugin)?;
     if !degraded.is_empty() {
         // One unavailable application is left out instead of hiding every other one (architecture gap D-4).
         eprintln!("Gateway catalog for {organization} omits unavailable applications: {}",
@@ -503,7 +529,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
     }
     if only_plugin.is_some() {
         return Ok(Catalog { visible, optional: OptionalCapabilities::new(), actions: Vec::new(),
-            points: serde_json::Map::new() });
+            points: serde_json::Map::new(), waiting });
     }
     let claims = serde_json::from_value::<Vec<OptionalRoute>>(catalog["optional"].clone()).unwrap_or_default();
     // A malformed action list from the Registry leaves out the actions, never the catalog.
@@ -516,7 +542,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                 authorized_optional(app.clone(), handle, organization, &visible, claims)).await.unwrap_or_default()
         },
         authorized_actions(app.clone(), handle, organization, &visible, offers));
-    Ok(Catalog { visible, optional, actions, points })
+    Ok(Catalog { visible, optional, actions, points, waiting })
 }
 
 struct Catalog {
@@ -524,6 +550,7 @@ struct Catalog {
     optional: OptionalCapabilities,
     actions: Vec<ActionOffer>,
     points: serde_json::Map<String, serde_json::Value>,
+    waiting: std::collections::BTreeMap<String, String>,
 }
 
 /// The browser projection of the member's actions: both host and provider launchable, and each point's field
@@ -547,11 +574,13 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
-    let Catalog { visible: applications, mut optional, actions, points } =
+    let Catalog { visible: applications, mut optional, actions, points, waiting } =
         authorized_catalog(app, &handle, organization, None).await?;
     let available = std::env::var_os("FP_FRONTEND_BLOBS").is_some();
-    let launchable = |route: &CandidateRoute| available && route.entry_digest.as_deref()
-        .and_then(|digest| digest.strip_prefix("sha256:")).is_some_and(super::hex_digest);
+    let module = |digest: &str| available && digest.strip_prefix("sha256:").is_some_and(super::hex_digest);
+    let launchable = |route: &CandidateRoute| route.entry_digest.as_deref().is_some_and(module);
+    let waiting: Vec<_> = waiting.into_iter().filter(|(_, digest)| module(digest))
+        .map(|(plugin, digest)| json!({"pluginId":plugin,"entryDigest":digest})).collect();
     let launchable_ids: std::collections::BTreeSet<&str> = applications.values().filter(|route| launchable(route))
         .map(|route| route.plugin_id.as_str()).collect();
     let (actions, points) = browser_actions(actions, &launchable_ids, &points);
@@ -568,7 +597,7 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
         item
     }).collect();
     Ok(([(header::CACHE_CONTROL, "no-store")],
-        axum::Json(json!({"applications":summary,"actions":actions,"points":points}))).into_response())
+        axum::Json(json!({"applications":summary,"actions":actions,"points":points,"waiting":waiting}))).into_response())
 }
 
 async fn declarations(app: &App, organization: &str, route: &CandidateRoute) -> Result<Vec<serde_json::Value>> {
@@ -2254,8 +2283,14 @@ mod hanging_tests {
         denied: Mutex<BTreeSet<String>>,
         /// Applications that the Registry still lists but no longer routes.
         withdrawn: Mutex<BTreeSet<String>>,
+        /// Applications whose route already leads to their next version, which hangs too.
+        upgraded: Mutex<BTreeSet<String>>,
         /// Applications at the image of their next version.
         replaced: Mutex<BTreeSet<String>>,
+        /// Applications for which Identity takes the readiness proof and never answers.
+        unproven: Mutex<BTreeSet<String>>,
+        /// Applications for which the Registry takes the question for the route and never answers.
+        unrouted: Mutex<BTreeSet<String>>,
         /// Applications whose first route is answered later than the second.
         first_is_slow: Mutex<BTreeSet<String>>,
     }
@@ -2279,14 +2314,14 @@ mod hanging_tests {
     async fn gateway(names: &'static [&'static str]) -> (Arc<World>, Arc<App>) {
         type Input = Json<serde_json::Value>;
         let world = Arc::new(World::default());
-        let (listing, routing, checking) = (world.clone(), world.clone(), world.clone());
+        let (listing, routing, checking, proving) = (world.clone(), world.clone(), world.clone(), world.clone());
         let path = |name: &str| format!("/api/v1/plugins/{name}");
         let services = axum::Router::new()
             .route("/internal/v1/identity/sessions/lookup", post(|| async { Json(json!({"actorId":uuid::Uuid::nil().to_string()})) }))
             .route("/internal/v1/registry/applications", post(move || async move {
                 let last = names[names.len() - 1];
                 let mut routes: Vec<_> = names.iter().map(|name| json!({"pluginId":name,"label":name,"path":path(name),
-                    "candidate":"one"})).collect();
+                    "candidate":"one","entryDigest":digest(name)})).collect();
                 for name in listing.first_is_slow.lock().unwrap().iter() {
                     routes.push(json!({"pluginId":name,"label":name,"path":format!("{}/second", path(name)),"candidate":"one"}));
                 }
@@ -2297,17 +2332,24 @@ mod hanging_tests {
                 let route = input["path"].as_str().unwrap();
                 let name = route.split('/').nth(4).unwrap();
                 if has(&routing.first_is_slow, name) && !route.ends_with("/second") { tokio::time::sleep(Duration::from_millis(200)).await; }
+                if has(&routing.unrouted, name) { std::future::pending::<()>().await; }
                 if has(&routing.withdrawn, name) { return Err(StatusCode::NOT_FOUND); }
                 let image = if has(&routing.replaced, name) { "two" } else { "one" };
+                let candidate = if has(&routing.upgraded, name) { "two" } else { "one" };
                 Ok(Json(json!({"route":{"pluginId":name,"routeId":"main","permission":"open","prefix":input["path"]},
-                    "destination":{"workloadIdentity":workload(&format!("{name}{image}")),"candidate":"one","image":image}})))
+                    "destination":{"workloadIdentity":workload(&format!("{name}{image}")),"candidate":candidate,"image":image}})))
             }))
             .route("/internal/v1/identity/delegations", post(|| async { Json(json!({"proof":"member"})) }))
             .route("/api/v1/authorization/check", post(move |Json(input): Input| async move {
                 let denied = has(&checking.denied, input["resource"]["owner"].as_str().unwrap());
                 Json(json!({"decision":if denied { "deny" } else { "allow" }}))
             }))
-            .route("/internal/v1/identity/workloads/readiness-proof", post(|input: Input| async move { input }));
+            .route("/internal/v1/identity/workloads/readiness-proof", post(move |input: Input| async move {
+                if names.iter().any(|name| has(&proving.unproven, name) && input["workload"] == workload(&format!("{name}one")).as_str()) {
+                    std::future::pending::<()>().await;
+                }
+                input
+            }));
         let mut app = crate::upload::tests::with_provider(axum::Router::new()).await;
         app.registry = serve(services).await;
         let same = |peer: &crate::Peer| crate::Peer { origin: peer.origin.clone(), client: peer.client.clone() };
@@ -2325,6 +2367,18 @@ mod hanging_tests {
             }
         }
         (world, Arc::new(app))
+    }
+
+    fn digest(name: &str) -> String { workload(name).replace("fp.workload.", "sha256:") }
+
+    /// The applications that the answer names as waiting.
+    async fn waiting(app: &Arc<App>) -> Vec<String> {
+        let catalog = authorized_catalog(app.clone(), "member", "one", None).await.unwrap();
+        for (name, module) in &catalog.waiting {
+            assert_eq!(module, &digest(name));
+            assert!(!catalog.visible.contains_key(name));
+        }
+        catalog.waiting.into_keys().collect()
     }
 
     /// The applications in the list, whether the optional capability is there, and how long the answer took.
@@ -2393,6 +2447,44 @@ mod hanging_tests {
         tokio::time::sleep(Duration::from_millis(1100)).await;
         put(&world.failing, "a");
         assert_eq!(catalog(&app).await.0, ["b"]);
+    }
+
+    #[tokio::test]
+    async fn an_application_that_hangs_is_named_as_waiting_until_it_is_withdrawn() {
+        for (withdraw, name) in [((|world| put(&world.denied, "a")) as fn(&World), "permission"),
+            (|world| put(&world.withdrawn, "a"), "route"), (|world| put(&world.upgraded, "a"), "new version"),
+            (|world| put(&world.unrouted, "a"), "the Registry does not answer")]
+        {
+            let (world, app) = gateway(&["a", "b"]).await;
+            assert!(waiting(&app).await.is_empty());
+            put(&world.hanging, "a");
+            tokio::time::sleep(Duration::from_millis(5100)).await;
+            assert_eq!(waiting(&app).await, ["a"], "{name}");
+            withdraw(&world);
+            assert!(waiting(&app).await.is_empty(), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failure_of_anything_else_is_not_waiting() {
+        for (fail, name) in [((|world| put(&world.failing, "a")) as fn(&World), "the application refuses"),
+            (|world| put(&world.unproven, "a"), "Identity does not answer")]
+        {
+            let (world, app) = gateway(&["a", "b"]).await;
+            fail(&world);
+            let catalog = authorized_catalog(app.clone(), "member", "one", None).await.unwrap();
+            assert_eq!((catalog.visible.into_keys().collect::<Vec<_>>(), catalog.waiting.len()), (vec!["b".to_owned()], 0), "{name}");
+        }
+        // A route that is withdrawn during the wait.
+        let (world, app) = gateway(&["a", "b"]).await;
+        put(&world.hanging, "a");
+        let asked = tokio::spawn({ let app = app.clone(); async move { waiting(&app).await } });
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        put(&world.withdrawn, "a");
+        assert!(asked.await.unwrap().is_empty());
+        // A question for one application says only that it is unavailable.
+        world.withdrawn.lock().unwrap().clear();
+        assert_eq!(authorized_catalog(app, "member", "one", Some("a")).await.err(), Some(UNAVAILABLE));
     }
 
     #[tokio::test]
@@ -2552,6 +2644,25 @@ mod catalog_tests {
         ], None).unwrap();
         assert_eq!(plugins(&visible), ["calendar"]);
         assert_eq!(degraded.into_iter().collect::<Vec<_>>(), ["files", "ledger"]);
+    }
+
+    #[test]
+    fn only_an_application_that_is_silent_and_nothing_else_is_waiting() {
+        let with = |plugin: &str, second, check| {
+            let mut route = route(plugin, second);
+            route.entry_digest = Some(format!("sha256:{plugin}"));
+            (route, check)
+        };
+        let checked = || vec![with("calendar", false, RouteCheck::Visible), with("mail", false, RouteCheck::Silent),
+            with("files", false, RouteCheck::Silent), with("files", true, RouteCheck::Unavailable),
+            with("ledger", false, RouteCheck::Visible), with("ledger", true, RouteCheck::Silent),
+            with("contacts", false, RouteCheck::Denied), (route("plain", false), RouteCheck::Silent)];
+        assert_eq!(waiting_applications(&checked()).into_iter().collect::<Vec<_>>(),
+            [("ledger", "sha256:ledger"), ("mail", "sha256:mail")].map(|(a, b)| (a.to_owned(), b.to_owned())));
+        let (visible, degraded) = assemble_catalog(checked(), None).unwrap();
+        assert_eq!(plugins(&visible), ["calendar"]);
+        assert_eq!(degraded.into_iter().collect::<Vec<_>>(), ["files", "ledger", "mail", "plain"]);
+        assert_eq!(assemble_catalog(vec![with("mail", false, RouteCheck::Silent)], None).err(), Some(UNAVAILABLE));
     }
 
     #[test]

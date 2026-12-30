@@ -309,6 +309,8 @@
   // The source of content that the member opens (PRD 0101). It is for the next mount only and stands in no address.
   let pendingSource: {organization: string; plugin: string; actor: string; reference: string} | undefined
   let dialogOpen = false
+  // The provider whose module runs in the dialog. It ends when the catalog no longer has it, also while it only hangs.
+  let dialogProvider: {plugin: string; entry: string; end: AbortController} | undefined
 
   function catalogActions(result: {actions?: ContextualAction[]; points?: ActionCatalog['points']}): ActionCatalog {
     return Object.freeze({actions: Object.freeze([...result.actions ?? []]), points: Object.freeze({...result.points})})
@@ -524,6 +526,8 @@
         actionCatalog = catalogActions(refresh.catalog)
         catalogOrganization = selected
         catalogStatus = 'ready'
+        const asked = dialogProvider
+        if (asked && !catalog.some(app => app.pluginId === asked.plugin && app.entryDigest === asked.entry)) asked.end.abort()
       } else {
         catalog = []
         actionCatalog = noActions
@@ -701,7 +705,8 @@
         question: Question<Result>): Promise<Result | null> {
       if (dialogOpen || !currentMount() || !navigator.userActivation.isActive) return refused()
       dialogOpen = true
-      const signal = options?.signal instanceof AbortSignal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+      const end = new AbortController()
+      const signal = AbortSignal.any([controller.signal, end.signal, ...options?.signal instanceof AbortSignal ? [options.signal] : []])
       return new Promise(resolve => {
         const dialog = mountComponent(ApplicationDialog<Result>, {target: document.body, props: {
           ...question, signal,
@@ -713,6 +718,7 @@
               name: provider.name,
               load: () => {
                 loaded.set(provider.pluginId, entry)
+                dialogProvider = {plugin: provider.pluginId, entry, end}
                 return importApplication(`/api/v1/ui/${encodeURIComponent(org)}/${provider.pluginId}/${entry.slice(7)}`, scope) as Promise<ApplicationModule>
               },
               context: {route: `/api/v1/plugins/${provider.pluginId}`, organization: org,
@@ -722,6 +728,7 @@
           closing: ended => { closing = Promise.allSettled([closing, ended]) },
           done: result => {
             dialogOpen = false
+            dialogProvider = undefined
             // The focus is back in the host before it goes on.
             void tick().then(() => unmountComponent(dialog)).catch(() => {}).then(() => resolve(result))
           },

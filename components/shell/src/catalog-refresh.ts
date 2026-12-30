@@ -94,9 +94,10 @@ export async function askForConfirmation<T>(load: (signal: AbortSignal) => Promi
 /**
  * Refresh the application catalog for the mounted modules (`loaded`: plugin ID to entry digest). If the catalog
  * cannot be confirmed while a module is mounted, or no longer serves a mounted module at its digest, the caller
- * must reload.
+ * must reload. An application that this answer names as waiting, at exactly this digest, is no reason to reload: it hangs,
+ * and the member may still use it. It is not in the catalog, so it is neither shown nor mounted.
  */
-export async function refreshCatalog<T extends {applications: CatalogEntry[]}>(
+export async function refreshCatalog<T extends {applications: CatalogEntry[]; waiting?: unknown}>(
   load: (signal: AbortSignal) => Promise<T>, signal: AbortSignal, loaded: ReadonlyMap<string, string>, limit = confirmationLimit
 ): Promise<CatalogRefresh<T>> {
   let catalog: T
@@ -105,7 +106,8 @@ export async function refreshCatalog<T extends {applications: CatalogEntry[]}>(
   } catch (failure) {
     return loaded.size ? {status: 'reload'} : {status: 'failed', failure}
   }
-  if ([...loaded].some(([plugin, digest]) => !catalog.applications.some(app =>
-    app.pluginId === plugin && app.entryDigest === digest))) return {status: 'reload'}
+  const waiting: Partial<CatalogEntry>[] = Array.isArray(catalog.waiting) ? catalog.waiting : []
+  if ([...loaded].some(([plugin, digest]) => ![...catalog.applications, ...waiting].some(app =>
+    app?.pluginId === plugin && app.entryDigest === digest))) return {status: 'reload'}
   return {status: 'ready', catalog}
 }

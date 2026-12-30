@@ -42,7 +42,7 @@ contentSource?: {reference: string}
 2. It loads the module as it loads every application, with the same integrity check and policy.
 3. The dialog has the provider's name from the Registry in its title, outside the provider's area. A close button of the Shell and Escape always work. The page behind it is inert, and focus returns to where it was.
 4. It accepts `choose` only after a trusted click or key press inside the dialog since the dialog opened. The activation need not last until then, because storing a result can take longer. It checks the choice: exactly two texts and a boolean, the reference with 1 to 512 characters of `A-Z a-z 0-9 . _ : ~ -`, the name with 1 to 200 characters without control characters and characters that change the direction of text. Anything else counts as no choice.
-5. It ends the provider's signal and unmounts it after the choice, after closing, when the host is unmounted, at sign-out and when the member changes the organization. Only the first choice counts.
+5. It ends the provider's signal and unmounts it after the choice, after closing, when the host is unmounted, at sign-out, when the member changes the organization and when the catalog no longer has the provider, also while the provider only does not answer. Only the first choice counts.
 6. The host gets the reference, the name and `live`, and nothing else. The Shell writes none of them into a log.
 
 ## What this does not protect
