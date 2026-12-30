@@ -9,7 +9,7 @@ trap 'rm -rf -- "$work"' EXIT
 # Independent of Mail's tool: what the platform builds and publishes is exactly this, one line for each image. A new
 # image needs a change here, and an engine or its agent does not belong here (PRD 0093 E-26).
 images=$(awk '!/^#/ && NF { print $1 }' tools/distribution/images.tsv | sort | paste -sd' ')
-expected='audit authorization calendar contacts deployment-controller documents files fp-auth gateway identity mail presentations registry shell spreadsheets'
+expected='audit authorization calendar contacts deployment-controller documents files fp-auth gateway identity mail object-storage presentations registry shell spreadsheets'
 [[ "$images" == "$expected" ]] || { echo "images.tsv holds other images: $images" >&2; exit 1; }
 if grep -niE 'postfix|dovecot|rspamd|engine' tools/distribution/images.tsv; then
     echo 'images.tsv names a hosting engine.' >&2

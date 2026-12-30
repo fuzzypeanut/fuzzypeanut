@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/container-candidates.yml'
       - 'tools/distribution/**'
+      - 'components/object-storage/**'
       - 'components/shell/notices.mjs'
       - 'components/shell/licenses/**'
       - 'compat/suite.json'
@@ -30,7 +31,7 @@ jobs:
       max-parallel: 8
       matrix:
         runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
-        image: [identity, fp-auth, authorization, audit, registry, deployment-controller, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
+        image: [identity, fp-auth, authorization, audit, registry, deployment-controller, object-storage, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
@@ -50,6 +51,12 @@ jobs:
             bash tools/distribution/build-image.sh gateway "$ARCH" "$RUNNER_TEMP/oci"
           fi
           bash tools/distribution/build-image.sh "$COMPONENT" "$ARCH" "$RUNNER_TEMP/oci"
+      # On one volume with the upstream image that earlier installations ran.
+      - name: Test the object storage
+        if: matrix.image == 'object-storage'
+        run: |
+          docker build -q -t fp-object-storage:test components/object-storage
+          bash components/object-storage/tests/run.sh fp-object-storage:test
       # With the scanner that tools/distribution/scanner.sh names.
       - name: Scan candidate images
         run: |

@@ -1,22 +1,32 @@
 # VersityGW licence and security review
 
-Reviewed on 2026-12-27 for [PRD 0061](../../prds/Todo/0061-foundation-release-qualification.md). VersityGW is the object storage bundled for Files. The suite runs the upstream image unchanged, by digest. No exception has been granted.
+VersityGW is the object storage bundled for Files. Reviewed for [PRD 0061](../../prds/Todo/0061-foundation-release-qualification.md) on 2026-12-27, and again on 2026-12-30 for our own image. No exception for a security finding has been granted.
 
-## Upgrade
+The suite runs version 1.12.0 (upstream commit `830eaa9e09dc69ac2c9305d27bc1682d264f83c9`) in an image that we build from the unchanged source, [components/object-storage](../../components/object-storage/README.md). The owner approved this on 2026-12-30. The upstream image, `versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158`, now serves only the development storage of `owner-dev`.
 
-The suite moved from 1.11.0 to 1.12.0, `versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158` (upstream commit `830eaa9e09dc69ac2c9305d27bc1682d264f83c9`). Version 1.12.0 fixes three upstream advisories of medium severity that affect 1.11.0: GHSA-95v6-hw2v-cpjg, GHSA-xqp8-2x65-xm3c and GHSA-4g3w-3gjv-phv9.
-
-| Trivy result, AMD64 | 1.11.0 | 1.12.0 |
+| AMD64 | Upstream image | Our image |
 |---|---|---|
-| Critical | 0 | 0 |
-| High | 19 | 9 |
-| Medium | 20 | 8 |
-
-Stored data was checked on one POSIX volume on 2026-12-27. Version 1.12.0 completed a multipart upload that 1.11.0 had begun and returned both objects and their metadata unchanged. After a return to 1.11.0, the objects tested, including one written by 1.12.0, read back identically.
+| Critical findings (Trivy) | 0 | 0 |
+| High | 9, from 6 advisories | 1: CVE-2026-97044 in `golang.org/x/net` 0.63.0 |
+| Packages under GPL-2.0 | 9, from Alpine | None |
+| Contents | Alpine, the gateway built with Go 1.27.4 | Two static programs built with Go 1.27.5, and the licence texts |
 
 ## What is still open
 
-**Security.** Upstream has published no image with fixes for the nine high findings, which are six advisories:
+CVE-2026-97044 is fixed in `golang.org/x/net` 0.64.0. VersityGW 1.12.0 names 0.63.0, and upstream has no newer release. Upstream made the change on 2026-12-11 in commit `3adff5c588869b32c95fc0e64fb322e5c3e5b5b9`, which raises `x/net` to 0.64.0 and, because that needs it, `golang.org/x/crypto` from 0.59.0 to 0.60.0. It changes nothing else.
+
+The release refuses an image with a high finding, so it refuses this one until that is decided.
+
+## Decision for the owner
+
+- **Recommended: take the same two module versions as upstream.** VersityGW's own source stays unchanged. It is two lines in `components/object-storage/go.mod` and their checksums in `go.sum`.
+- **Otherwise a time-limited exception** for CVE-2026-97044 in this image, until upstream publishes a release with the fix. The release has no way to apply one yet.
+
+## Licences
+
+The program contains 81 Go modules, its own included, and the Go standard library, all under licences that the [policy](README.md) allows. Five modules of HashiCorp are under MPL-2.0 and are [recorded there](README.md#weak-copyleft-file-level-compatible-with-obligations). Go modules declare no licence, so each licence file was reviewed and is recognized by its checksum in [`go.toml`](../../tools/distribution/notices/go.toml). The program also embeds a web interface, which the suite does not switch on, with Tailwind CSS and CryptoJS (MIT) and the Roboto font (Apache-2.0).
+
+## The six advisories of the upstream image
 
 | Advisories | Where | Fixed in |
 |---|---|---|
@@ -34,14 +44,8 @@ How they apply to the suite, from the 1.12.0 source and our configuration:
 | CVE-2026-97053 | An HTTPS proxy can read later requests | No: the suite configures no proxy. |
 | CVE-2026-124747 | Code execution through `wget` from an FTP server | No: nothing in the container runs `wget`. |
 
-So two of the six could matter, and their effect would be a storage outage, not disclosure or code execution. The storage container is limited to 256 MiB on Compose.
+The suite's configuration limits all of them: only approved Files workloads reach the storage service, and it runs as user 999 with no capabilities and a read-only root.
 
-The suite's configuration limits them: only approved Files workloads reach the storage service, it runs as user 999 with no capabilities and a read-only root, and nothing in it calls `wget`. `govulncheck` finds call paths from the program to six Go advisories, mostly in its administration and separate IAM commands, which the suite does not run. This is a reason to judge the risk, not proof that they cannot be reached.
+## Upgrade from 1.11.0
 
-**Licence.** VersityGW itself is Apache-2.0. Its Alpine base image also carries nine packages under GPL-2.0 (among them busybox, apk-tools and musl-utils), which the [policy](README.md) does not allow without an approved exception. A release mirror redistributes them.
-
-## Decision for the owner
-
-- **Option A, recommended: build our own image.** Build the unchanged 1.12.0 source with Go 1.27.5 and `x/net` 0.64.0 into an image without Alpine. `govulncheck` reports no vulnerabilities for that build, and there are no GPL packages. It needs approval to publish one more image, and the storage start command, which uses a shell today, must change. The build was tried; the image was not made or tested.
-- **Option B: a time-limited exception** for the upstream digest above. It must name the six advisories and the nine GPL-2.0 packages, and end when upstream publishes a fixed image or on a date the owner sets. The licence part has no upstream fix, because the packages come with Alpine.
-- **Until the owner decides,** this gate stays open and no exception applies.
+Version 1.12.0 fixes three upstream advisories of medium severity that affect 1.11.0: GHSA-95v6-hw2v-cpjg, GHSA-xqp8-2x65-xm3c and GHSA-4g3w-3gjv-phv9. Stored data was checked on one POSIX volume on 2026-12-27. Version 1.12.0 completed a multipart upload that 1.11.0 had begun and returned both objects and their metadata unchanged. After a return to 1.11.0, the objects tested, including one written by 1.12.0, read back identically.

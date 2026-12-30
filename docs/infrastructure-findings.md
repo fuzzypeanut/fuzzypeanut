@@ -11,11 +11,10 @@ Third-party images that an installation runs, scanned on 2026-12-28, and again o
 | PostgreSQL 18.7 (Debian 13), `6ffe8a1f…` | The database, and helper containers of `suite.sh` | 2 / 128 | 2 / 115 | 58 |
 | Python 3.13.18 slim (Debian 13), `8ecf205d…` | Short-lived installer scripts; on Kubernetes also the readiness check | 0 / 69 | 0 / 59 | 22 |
 | ORAS 1.5.0, `c5ae490b…` | Fetching a published release | 0 / 18 | 0 / 3 | 1 |
-| VersityGW 1.11.0 to 1.12.0, `6c597c8e…` | Object storage for Files | 0 / 19 | 0 / 9 | 6 |
 
 Counts are packages with a finding, so one advisory can count several times. First-party images are scanned separately, by `container-candidates.yml` and `release.yml`.
 
-VersityGW has its own [review](licenses/versitygw.md): 1.12.0 leaves 9 high findings from 6 advisories.
+VersityGW, the object storage, is no longer an upstream image: the suite builds its own ([review](licenses/versitygw.md)).
 
 ## Upgrades made
 
@@ -64,7 +63,7 @@ CVE-2026-124747 is in Alpine's busybox, in the FTP resume of `wget`. The contain
 - **Until they are fixed, approve only trusted plugins,** because a plugin can run SQL on the shared server. The libxml2 findings are the only ones that our use is known or likely to reach.
 - **A new high or critical finding is not covered.** It goes back to the owner, also shortly before a release.
 - **No check enforces the end date yet.** It is a dated task on the [owner checklist](owner-checklist.md#owner-acceptances-and-approvals). An automatic check can follow after 1.0.
-- **VersityGW is not part of this.** The owner approved an image of our own instead ([review](licenses/versitygw.md)).
+- **VersityGW is not part of this.** Its upstream image is replaced by one of our own ([review](licenses/versitygw.md)).
 
 The other options were:
 
