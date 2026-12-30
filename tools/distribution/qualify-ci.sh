@@ -335,7 +335,9 @@ case "${1:-}" in
       --only-binary=:all: --require-hashes -r /tests/requirements.lock --dest /wheels
     k3s=0
     if [[ "$default_app" == k3s ]]; then k3s=1; fi
-    FP_TEST_K3S=$k3s FP_TEST_CONNECTED=1 FP_TEST_LIVE_READINESS=1 FP_TEST_LIVE_NATIVE_INSTALL=1 \
+    # The workload takes part in calls between applications (PRD 0100). FP_TEST_LIVE_SERVICES=0: one that does not.
+    FP_TEST_LIVE_SERVICES="${FP_TEST_LIVE_SERVICES:-1}" \
+      FP_TEST_K3S=$k3s FP_TEST_CONNECTED=1 FP_TEST_LIVE_READINESS=1 FP_TEST_LIVE_NATIVE_INSTALL=1 \
       FP_TEST_LIVE_NATIVE_WATCH=1 FP_TEST_LIVE_ENROLLMENT=1 FP_LIVE_IMAGE_TAG="$fixture_image" \
       FP_LIVE_BLOBS="$work/oci/blobs/sha256" FP_LIVE_IMAGE_FILE="$work/oci/image" FP_TEST_WHEELS="$work/wheels" \
       FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local FP_TEST_CONTROLLER_IMAGE=fp-ci-deployment-controller:local \

@@ -73,7 +73,10 @@ with tempfile.TemporaryDirectory() as work:
         manifest = json.loads(Path("/contracts/fixtures/connector.json").read_text())
         manifest["services"] = [manifest["services"][0]]
         manifest["services"][0]["image"] = {"repository": repo, "digest": digest}
-        manifest["capabilities"]["consumed"] = []
+        used = manifest["capabilities"]["consumed"]
+        # With this use the workload takes part in calls between applications (PRD 0100), although nothing offers it.
+        manifest["capabilities"]["consumed"] = ([dict(used[0], providers="one")]
+                                                if os.environ.get("FP_TEST_LIVE_SERVICES") == "1" else [])
         manifest["registrations"]["contributions"] = []
         manifest["services"][0].pop("migration", None)
         manifest["services"][0]["storage"] = {"database": False}

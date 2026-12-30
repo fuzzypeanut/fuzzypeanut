@@ -147,6 +147,7 @@ kube_enrollment_env() {
     - {name: FP_WORKLOAD_CA_KEY_FILE, value: /enrollment/workload.key}
     - {name: FP_WORKLOAD_TRUST_CA_FILE, value: /trust/ca.crt}
     - {name: FP_WORKLOAD_AUTHORIZATION_ORIGIN, value: "https://authorization:8445"}
+    - {name: FP_WORKLOAD_SERVICES_ORIGIN, value: "https://gateway-services.fuzzypeanut-system.svc.cluster.local:8445"}
     - {name: FP_IDENTITY_ORIGIN, value: "https://identity:8444"}
     - {name: FP_IDENTITY_CA_FILE, value: /trust/ca.crt}
 SETTINGS
@@ -173,7 +174,8 @@ verify_kube_enrollment() {
     test "$(kube -n fp-workloads get deployment "fp-$workload_hash" \
         -o jsonpath='{.metadata.annotations.fuzzypeanut\.io/workload-credentials}')" = controller
     kube -n fp-workloads get networkpolicy "fp-platform-$workload_hash" -o json |
-        jq -e '.spec.policyTypes == ["Egress"] and (.spec.egress | length) == 3' >/dev/null
+        jq -e --argjson rules "$((3 + ${FP_TEST_LIVE_SERVICES:-0}))" \
+            '.spec.policyTypes == ["Egress"] and (.spec.egress | length) == $rules' >/dev/null
     test "$(identity_sql -c "SELECT admitted_via||':'||array_to_string(scopes,',') FROM workload_key_state
         WHERE issuer='$principal' AND withdrawn_at IS NULL")" = 'controller:identity:workload-readiness'
     echo "PASS controller enrolled $secret on K3s: labelled Secret, strict chain to the installation CA, admitted readiness key and platform egress"
