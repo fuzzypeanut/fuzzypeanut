@@ -1,0 +1,26 @@
+Office step on Compose with all containers of the installation and the test browsers limited to logical processors 0-3
+(2 cores with 2 threads each) of a development host with 16. AMD64, 2026-12-30, one installation, one run after the other.
+Six members in each editor, 300 s of editing, a disconnection of every editor and a restart of the workloads at half time.
+
+Shell and Gateway before: 095de323. Changed: ef083a5c, with one deadline of 4.5 s for an open application. That change was
+taken out of pull request #315 again (eed06de3) because of this result. All other images are the same, from ef083a5c.
+A changed copy of the test script recorded each question of the Shell and its answer time.
+
+"Reloads" is the count of the test from the start of the editing. "Opened" is when all six members had the file open.
+The reason was recorded for 13 of the 19 reloads before the change, and for 322 of 326 and 269 of 307 with it: always no
+answer in time, never a refusal. No edit was lost in any run.
+
+Run             Result  Application    Opened   Edits  Edit to peer p50 / p95 / max   Reloads
+before          passed  Documents       6.4 s    349    3.3 /  7.7 /  15.5 s             12
+                        Spreadsheets    3.4 s    209    3.7 / 12.3 /  26.3 s              6
+                        Presentations  22.5 s    503    6.9 / 31.6 /  66.2 s              1   together  19
+changed, 1st    failed  Documents      10.0 s     73   11.3 / 57.6 /  72.0 s            113
+                        Spreadsheets    3.6 s     70    4.6 / 23.6 /  27.6 s            102
+                        Presentations  30.2 s     42   72.1 / 115.5 / 120.4 s           111   together 326
+changed, 2nd    failed  Documents      17.9 s    114    6.5 / 32.1 /  44.8 s            115
+                        Spreadsheets    3.4 s     67    3.8 / 26.9 /  28.7 s            111
+                        Presentations  76.8 s     70   30.2 / 96.4 / 111.6 s             81   together 307
+
+Why the changed runs failed: edits made while disconnected were not delivered within 45 s but later, some editors did not
+come to their edit while disconnected, and in the first run three edits were not taken by the page.
+The version before was run once. A second run of it, and one with only the servers limited, have not been made.
