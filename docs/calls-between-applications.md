@@ -222,7 +222,7 @@ If your application keeps something that a member entered for themselves, such a
 
 A release of your application that replaces the permission or changes the version of the route ends the holds too.
 
-Also call `readDataMark` at each start. If the mark differs from the one that you stored, somebody put an older backup back, so your data can hold a secret that a member has deleted since. Decide what must then be deleted or confirmed again, and store the new mark in the same transaction.
+Also call `readDataMark` at each start. If the mark differs from the one that you stored, somebody put an older backup back, so your data can hold a secret that a member has deleted since. Decide what must then be deleted or confirmed again, and store the new mark in the same transaction. Without an answer, do not start work that depends on this.
 
 ## Logs and records
 

@@ -70,7 +70,7 @@ An application asks `POST /api/v1/authorization/application-access/check` which 
 
 ## Holds on a member's access
 
-`access-holds` and `access-holds/check` tell an application whether a member's access lasted without a break ([PRD 0103](../../prds/Todo/0103-ai-capability.md)). A trigger copies each changed policy into `access_hold_policy` while somebody has an open hold in the organization. The service compares each copy with all open holds and deletes it, before it answers and once a minute. Ended holds stay in `access_hold`. Both operations need Identity and `FP_DATA_MARK`, and answer 503 without one of them or while copies are left.
+`access-holds` and `access-holds/check` tell an application whether a member's access lasted without a break ([PRD 0103](../../prds/Todo/0103-ai-capability.md)). A trigger copies each changed policy into `access_hold_policy` while somebody has an open hold in the organization. The service compares each copy with all open holds and deletes it, before it answers and once a minute. Ended holds stay in `access_hold`, one row for each time that a member's access ended, so the table grows slowly and nothing cleans it. Both operations need Identity and `FP_DATA_MARK`, and answer 503 without one of them or while copies are left.
 
 ## Records for Audit
 

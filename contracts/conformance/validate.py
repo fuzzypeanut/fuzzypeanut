@@ -97,6 +97,12 @@ def check_services(manifest, application):
             # An interface without a mark is only for browsers.
             if not marks <= {"member", "call", "return"} or ("return" in marks) != release["returnOperations"]:
                 raise ValueError(f'{interface["id"]}: marks of the operations')
+    for path in {release["contract"] for interface in listed for release in interface["versions"]}:
+        for item in read(f"services/{path}")["paths"].values():
+            for operation in item.values():
+                # As the Registry reads it: another value, or both marks, would close the whole contract.
+                if "x-fp-browser" in operation and (operation["x-fp-browser"] != "provider" or "x-fp-service-call" in operation):
+                    raise ValueError(f'{path}: x-fp-browser of {operation["operationId"]}')
     release = listed[0]["versions"][0]
     contract = {"path": "/mail-receiver.openapi.json", "digest": release["digest"]}
     use = {"id": listed[0]["id"], "range": ">=1.0.0 <2.0.0", "contract": contract, "optional": True, "providers": "many"}

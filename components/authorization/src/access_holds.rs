@@ -14,6 +14,8 @@ use crate::application_access::{Question, distinct, named, question};
 
 /// Kept policies that one question compares. Each is committed, so the next one goes on where this one stopped.
 const PARTS: usize = 32;
+/// As long as a statement waits for a lock.
+const PLACE_WAIT: Duration = Duration::from_millis(1500);
 
 /// The organizations whose holds were not yet compared with this service's ceiling, which is a file and leaves no
 /// trace in the policy. None: not even their list is known.
@@ -51,15 +53,23 @@ async fn compare(tx: &mut Transaction<'static, Postgres>, organization: &str, po
     end(&mut **tx, &ended).await
 }
 
+/// Always in the same order, so that two that end the same holds wait for each other and not in a circle.
 async fn end(db: impl sqlx::PgExecutor<'_>, holds: &[Uuid]) -> Result<()> {
     if holds.is_empty() { return Ok(()); }
-    sqlx::query("UPDATE access_hold SET ended_at=clock_timestamp() WHERE hold_id=ANY($1) AND ended_at IS NULL")
+    sqlx::query("WITH ending AS (SELECT hold_id FROM access_hold WHERE hold_id=ANY($1) AND ended_at IS NULL ORDER BY hold_id FOR UPDATE)
+        UPDATE access_hold h SET ended_at=clock_timestamp() FROM ending WHERE h.hold_id=ending.hold_id")
         .bind(holds).execute(db).await?;
     Ok(())
 }
 
-/// Compares what is kept. The returned transaction holds the lock on the policy, and nothing is left then.
-async fn settled(app: &App, organization: &str) -> Result<(Transaction<'static, Postgres>, Policy)> {
+/// The policy, locked by the transaction, with nothing kept left. Take `place` apart first, so that it is given back last.
+struct Settled<'a> { place: tokio::sync::SemaphorePermit<'a>, tx: Transaction<'static, Postgres>, policy: Policy }
+
+/// Compares what is kept. This waits for the lock on the policy with a connection in hand, so only one does it at a
+/// time and the others wait without one. Otherwise they could take all that members' ordinary requests need.
+/// None: more is left than one question works off. What was done stays done.
+async fn settled<'a>(app: &'a App, organization: &str) -> Result<Option<Settled<'a>>> {
+    let place = tokio::time::timeout(PLACE_WAIT, app.hold_work.acquire()).await.context("holds are busy")??;
     for _ in 0..PARTS {
         let mut tx = app.db.begin().await?;
         let policy: Option<DbJson<Value>> = sqlx::query_scalar("SELECT lock_policy_for_holds($1)")
@@ -70,16 +80,18 @@ async fn settled(app: &App, organization: &str) -> Result<(Transaction<'static, 
         let Some((id, DbJson(kept))) = kept else {
             let policy: Policy = serde_json::from_value(policy)?;
             ensure!(policy.valid(organization), "invalid policy");
-            return Ok((tx, policy));
+            return Ok(Some(Settled { place, tx, policy }));
         };
-        // While an invalid policy was in force, nobody was decided about.
-        if let Some(kept) = serde_json::from_value::<Policy>(kept).ok().filter(|kept| kept.valid(organization)) {
-            compare(&mut tx, organization, &kept, &app.ceiling).await?;
+        // While an invalid policy was in force, nobody was decided about. It must not go unnoticed, because one that
+        // only this release cannot read would look the same.
+        match serde_json::from_value::<Policy>(kept).ok().filter(|kept| kept.valid(organization)) {
+            Some(kept) => compare(&mut tx, organization, &kept, &app.ceiling).await?,
+            None => eprintln!("Holds on access: policy {id} of {organization} is invalid and was not compared."),
         }
         sqlx::query("DELETE FROM access_hold_policy WHERE id=$1").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
     }
-    bail!("policies are left")
+    Ok(None)
 }
 
 /// At the start and once a minute, so that kept policies do not pile up while an application is off.
@@ -116,7 +128,10 @@ async fn pass(app: &App) -> Result<()> {
 }
 
 async fn compared(app: &App, organization: &str) -> Result<()> {
-    let (mut tx, policy) = settled(app, organization).await?;
+    // Each round gives its place back, so that questions get their turn.
+    let Settled { place: _place, mut tx, policy } = loop {
+        if let Some(settled) = settled(app, organization).await? { break settled; }
+    };
     compare(&mut tx, organization, &policy, &app.ceiling).await?;
     tx.commit().await?;
     Ok(())
@@ -156,7 +171,7 @@ async fn opened(app: &App, check: &Check, members: &[Uuid], expires: i64) -> Res
     let organization = &check.organization_id;
     let mark = ready(app, organization).context("not ready")?;
     let accounts = app.sharing_broker.as_ref().context("no Identity")?.disabled_counts(members).await?;
-    let (mut tx, policy) = settled(app, organization).await?;
+    let Settled { place: _place, mut tx, policy } = settled(app, organization).await?.context("policies are left")?;
     let permitted: Vec<Uuid> = policy.permitted(members.iter().copied().filter(|member| accounts.contains_key(member)), check, &app.ceiling)
         .into_iter().collect();
     let existing: Vec<(Uuid, Uuid, String, i64)> = sqlx::query_as("SELECT member_id,hold_id,data_mark::text,disabled_count FROM access_hold
@@ -218,7 +233,7 @@ async fn states(app: &App, organization: &str, plugin: &str, ids: &[Uuid]) -> Re
         if !left { break rows; }
         attempts += 1;
         ensure!(attempts <= 3, "policies are left");
-        drop(settled(app, organization).await?);
+        drop(settled(app, organization).await?.context("policies are left")?);
     };
     let members: Vec<Uuid> = rows.iter().filter(|(.., open)| *open).map(|(_, member, ..)| *member)
         .collect::<HashSet<_>>().into_iter().collect();

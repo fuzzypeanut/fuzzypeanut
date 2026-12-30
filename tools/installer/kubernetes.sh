@@ -438,6 +438,7 @@ database_up() {
 
 start_platform() {
     say 'Starting the platform on Kubernetes'
+    keep_data_mark
     renew_due_certificates stop
     ensure_cluster
     upgrade_sign_in_policy

@@ -185,7 +185,11 @@ new_data_mark() {
     [[ "$(cat "$home/data-mark.partial")" =~ ^[0-9a-f]{64}$ ]] || fail 'The mark of the data could not be made.'
     mv "$home/data-mark.partial" "$home/data-mark"
     sync "$home/data-mark" "$home"
+    # On Helm, the Pod templates rendered before have the old one.
+    rm -f "$home"/.rendered-*
 }
+# Every start, on either target: an installation that has none yet gets one.
+keep_data_mark() { [[ -s "$home/data-mark" ]] || new_data_mark; }
 dc() (
     local pinned=() images=''
     # Whatever command recreates Authorization gives it the same mark.
@@ -681,7 +685,7 @@ upgrade_sign_in_policy() {
 }
 
 start_platform() {
-    [[ -s "$home/data-mark" ]] || new_data_mark
+    keep_data_mark
     renew_due_certificates stop
     upgrade_sign_in_policy
     # Installations created before Identity, fp_auth and the Registry wrote to Audit gain their writer keys here;

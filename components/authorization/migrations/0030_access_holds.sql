@@ -31,7 +31,9 @@ REVOKE ALL ON access_hold,access_hold_policy FROM PUBLIC,fp_authorization_runtim
 GRANT SELECT,INSERT,UPDATE(ended_at) ON access_hold TO fp_authorization_runtime;
 GRANT SELECT,DELETE ON access_hold_policy TO fp_authorization_runtime;
 
--- Every way to change a policy, also the operator's. In the transaction of the change.
+-- Every way to change a policy, also the operator's. In the transaction of the change. The search for open holds must
+-- see one that was opened while the change waited for the lock. It does with "read committed", which every transaction
+-- here uses, and would not with "repeatable read".
 CREATE FUNCTION keep_policy_for_holds() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
 BEGIN
@@ -46,7 +48,7 @@ CREATE TRIGGER keep_policy_for_holds AFTER UPDATE OF snapshot ON organization_po
 -- The policy now. No change to it can commit, and nobody else can compare holds, until the caller's transaction ends.
 CREATE FUNCTION lock_policy_for_holds(org text) RETURNS jsonb
 LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
-    SELECT snapshot FROM organization_policy WHERE organization_id=org FOR UPDATE
+    SELECT snapshot FROM organization_policy WHERE organization_id=org FOR NO KEY UPDATE
 $$;
 REVOKE ALL ON FUNCTION lock_policy_for_holds(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION lock_policy_for_holds(text) TO fp_authorization_runtime;

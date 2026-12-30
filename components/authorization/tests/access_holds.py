@@ -51,8 +51,8 @@ def route(plugin, name):
 
 def main():
     executable, tls = "/app/fp-authorization", ssl.create_default_context(cafile="/fixture/ca.crt")
-    keys = {name: Ed25519PrivateKey.generate() for name in ("mail", "again", "calendar", "foreign", "pinned")}
-    names = {name: identity_name() for name in keys}
+    keys = {name: Ed25519PrivateKey.generate() for name in ("mail", "again", "calendar", "foreign", "pinned", "delegate")}
+    names = {**{name: identity_name() for name in keys}, "delegate": "hold-delegate"}
     member, second, outsider = (str(uuid4()) for _ in range(3))
 
     def policy(groups=("members",), members=(member, second), organization=(ACTION, CALENDAR_ACTION), group_allow=(), group_deny=(),
@@ -73,14 +73,18 @@ def main():
         for role in ("migration", "runtime"):
             (folder / role).write_text(database(role))
         (folder / "pinned.pem").write_text(pem(keys["pinned"]))
-        (folder / "trust.json").write_text(json.dumps({names["pinned"]: {"public_key_file": str(folder / "pinned.pem"), "scopes": [SCOPE]}}))
+        (folder / "delegate.pem").write_text(pem(keys["delegate"]))
+        (folder / "trust.json").write_text(json.dumps({
+            names["pinned"]: {"public_key_file": str(folder / "pinned.pem"), "scopes": [SCOPE]},
+            names["delegate"]: {"public_key_file": str(folder / "delegate.pem"), "scopes": ["authorization:check"]}}))
         (folder / "sharing-admission.json").write_text(json.dumps([
             {"issuer": names["pinned"], "route": route(PLUGIN, ROUTE), "action": ACTION, "resourceType": "mailbox"}]))
         (folder / "identity.key").write_bytes(Ed25519PrivateKey.generate().private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
         (folder / "cursor.key").write_bytes(os.urandom(32))
         admin = dict(os.environ, FP_DATABASE_URL_FILE=str(folder / "migration"))
         subprocess.run([executable, "migrate"], env=admin, check=True)
-        subprocess.run([executable, "workload-key", "admit", "fixture", names["pinned"], str(folder / "pinned.pem")], env=admin, check=True)
+        for name in ("pinned", "delegate"):
+            subprocess.run([executable, "workload-key", "admit", "fixture", names[name], str(folder / f"{name}.pem")], env=admin, check=True)
         db = psycopg.connect(database("migration"), autocommit=True)
         revision = 0
 
@@ -273,6 +277,35 @@ def main():
                         lost += state == "ended"
             print(f"PASS a hold opened while the policy changes never outlives the change ({lost} ended)")
             before = hold(member, second)
+
+            def ordinary():
+                """How long a member's own request waits for its decision."""
+                now = int(time.time())
+                proof = token(keys["delegate"], {
+                    "iss": names["delegate"], "sub": second, "aud": "fp.authorization", "iat": now, "nbf": now, "exp": now + 5,
+                    "jti": str(uuid4()), "scope": "authorization:check", "organization_id": ORG, "action": ACTION,
+                    "resource_owner": PLUGIN, "resource_type": "platform.route", "resource_id": ROUTE, "capability_version": "1.0.0"})
+                request = Request(BASE + "/api/v1/authorization/check", method="POST",
+                                  data=json.dumps({"organizationId": ORG, "action": ACTION, "resource": route(PLUGIN, ROUTE)}).encode(),
+                                  headers={"Authorization": f"Bearer {proof}", "Content-Type": "application/json"})
+                started = time.monotonic()
+                with urlopen(request, context=tls, timeout=8) as response:
+                    assert json.load(response)["decision"] == "allow"
+                return time.monotonic() - started
+
+            theirs = hold(member, name="calendar")
+            with ThreadPoolExecutor(16) as pool, psycopg.connect(database("migration")) as change:
+                install(extra=1)
+                change.execute("SELECT FROM organization_policy WHERE organization_id=%s FOR UPDATE", (ORG,))
+                asked = [pool.submit(opening, [member], name) for name in ("mail", "calendar") for _ in range(8)]
+                time.sleep(.4)
+                assert not all(question.done() for question in asked)
+                longest = max(ordinary() for _ in range(5))
+                change.rollback()
+                assert {question.result()[0] for question in asked} <= {200, 503}
+            assert longest < .5, longest
+            assert states(before[member]) == ["standing"] == states(theirs[member], name="calendar")
+            print(f"PASS 16 questions that wait for a change of the policy do not hold up a member's request ({longest * 1000:.0f} ms)")
 
         with service():
             assert states(before[member]) == ["standing"] and hold(member) == {member: before[member]}

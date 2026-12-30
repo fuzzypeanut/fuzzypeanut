@@ -28,7 +28,7 @@ sql "CREATE TABLE registry_authority (singleton boolean, generation bigint, trus
     INSERT INTO registry_authority VALUES (true, 1, '{}')"
 
 extract() { sed -n "/^$2() {/,/^}\$/p" "$1" | sed "/^$2() {.*}\$/q"; }
-functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore data_mark new_data_mark finish sort_missing start_dump finish_dump'
+functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore data_mark new_data_mark keep_data_mark finish sort_missing start_dump finish_dump'
 # shellcheck disable=SC1090
 source <(for name in $functions; do
     extract tools/installer/suite.sh "$name"
@@ -127,6 +127,21 @@ eval "$(declare -f real_reset_data | sed '1s/real_//')"
 [[ $status == 0 && "$before$rolled$(data_mark)" =~ ^[0-9a-f]{192}$ && "$before" != "$rolled" && "$rolled" != "$(data_mark)" ]] ||
     { echo 'FAIL a rollback and an interrupted restore did not each make a new mark' >&2; cat "$work/out" >&2; exit 1; }
 pass 'a rollback and an interrupted restore each make a new mark before the old data is back'
+for script in suite.sh kubernetes.sh; do
+    # The start itself, up to its first step after the mark.
+    begin() (
+        renew_due_certificates() { exit 7; }
+        eval "$(extract "tools/installer/$script" start_platform)"
+        start_platform
+    )
+    rm "$home/data-mark"
+    status=0; begin || status=$?
+    first=$(data_mark)
+    begin || true
+    [[ $status == 7 && "$first" =~ ^[0-9a-f]{64}$ && "$(data_mark)" == "$first" ]] ||
+        { echo "FAIL the start in $script makes a missing mark once" >&2; exit 1; }
+    pass "the start in $script makes a missing mark and keeps an existing one"
+done
 
 # The rollback is done, so it is not repeated, but its end must not read as if everything ran.
 updated "$dropped" '' '[]'
