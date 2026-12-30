@@ -731,7 +731,7 @@
             "type": "string",
             "maxLength": 200,
             "pattern": "^[A-Za-z0-9._:-]+$",
-            "description": "Opaque reference of the mail application to an earlier message of the same route"
+            "description": "The messageId of the earliest delivery of the same conversation on the same route, if the mail application can tell. Only a hint, because it is derived from the message, and it gives no right to anything. A receiver that does not know the value makes a new record."
           }
         }
       },
