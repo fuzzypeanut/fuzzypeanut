@@ -93,6 +93,59 @@ pub struct ApplicationAccessDecision {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AccessHold {
+    pub member_id: String,
+    pub hold_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessHolds {
+    pub holds: Vec<AccessHold>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessHoldCheck {
+    pub organization_id: String,
+    pub hold_ids: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum HoldState {
+    Standing,
+    Ended,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckedAccessHold {
+    pub hold_id: String,
+    pub state: HoldState,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessHoldAnswer {
+    pub holds: Vec<CheckedAccessHold>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataMarkQuestion {
+    pub organization_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataMark {
+    pub data_mark: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GroupMembershipCheck {
     pub check: AuthorizationCheck,
     pub group_ids: Vec<String>,
@@ -131,6 +184,9 @@ pub struct DiagnosisGroupAccessCheck {
 }
 
 pub const OPERATIONS: &[&str] = &[
+    "openAccessHolds",
+    "checkAccessHolds",
+    "readDataMark",
     "checkApplicationAccess",
     "checkCurrentGroupMembership",
     "checkSettingsPermission",
@@ -142,6 +198,9 @@ pub const PATH_CHECK: &str = "/api/v1/authorization/check";
 pub const PATH_SETTINGS: &str = "/api/v1/authorization/settings/check";
 pub const PATH_DIAGNOSIS_GROUPS: &str = "/api/v1/authorization/settings/diagnosis/group-access";
 pub const PATH_APPLICATION_ACCESS: &str = "/api/v1/authorization/application-access/check";
+pub const PATH_ACCESS_HOLDS: &str = "/api/v1/authorization/access-holds";
+pub const PATH_ACCESS_HOLDS_CHECK: &str = "/api/v1/authorization/access-holds/check";
+pub const PATH_DATA_MARK: &str = "/api/v1/authorization/data-mark";
 pub const PATH_GROUPS: &str = "/api/v1/authorization/group-membership/check";
 
 impl Client {
@@ -189,6 +248,41 @@ impl Client {
         let allowed_member_ids = check.member_ids.iter()
             .filter(|asked| decision.allowed_member_ids.iter().any(|id| asked.eq_ignore_ascii_case(id))).cloned().collect();
         Ok(ApplicationAccessDecision { allowed_member_ids, ..decision })
+    }
+
+    /// The current holds of these members, for something that must end with their access. A member without access is absent.
+    pub async fn open_access_holds(&self, check: &ApplicationAccessCheck, proof: &str) -> Result<AccessHolds, Error> {
+        let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
+        let mut answer: AccessHolds = self.request(Method::POST, PATH_ACCESS_HOLDS, proof, Some(&payload), None).await?;
+        // The service answers in lowercase; the caller gets its own spelling back.
+        if answer.holds.len() > check.member_ids.len() { return Err(Error::InvalidDecision); }
+        for hold in &mut answer.holds {
+            hold.member_id = check.member_ids.iter().find(|asked| asked.eq_ignore_ascii_case(&hold.member_id))
+                .ok_or(Error::InvalidDecision)?.clone();
+        }
+        Ok(answer)
+    }
+
+    /// The state of every hold asked for, in that order. Only "ended" is a reason to delete, only "standing" one to go on.
+    pub async fn check_access_holds(&self, check: &AccessHoldCheck, proof: &str) -> Result<AccessHoldAnswer, Error> {
+        let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
+        let mut answer: AccessHoldAnswer = self.request(Method::POST, PATH_ACCESS_HOLDS_CHECK, proof, Some(&payload), None).await?;
+        if answer.holds.len() != check.hold_ids.len() { return Err(Error::InvalidDecision); }
+        for (hold, asked) in answer.holds.iter_mut().zip(&check.hold_ids) {
+            if !hold.hold_id.eq_ignore_ascii_case(asked) { return Err(Error::InvalidDecision); }
+            hold.hold_id.clone_from(asked);
+        }
+        Ok(answer)
+    }
+
+    /// The mark of the installation. Another one than before means that older data was put back.
+    pub async fn read_data_mark(&self, question: &DataMarkQuestion, proof: &str) -> Result<DataMark, Error> {
+        let payload = serde_json::to_value(question).map_err(|_| Error::InvalidDecision)?;
+        let answer: DataMark = self.request(Method::POST, PATH_DATA_MARK, proof, Some(&payload), None).await?;
+        if answer.data_mark.len() != 64 || !answer.data_mark.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(Error::InvalidDecision);
+        }
+        Ok(answer)
     }
 
     pub async fn check_current_group_membership(&self, check: &GroupMembershipCheck, proof: &str)

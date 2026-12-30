@@ -182,6 +182,131 @@ class ApplicationAccessDecision:
 
 
 @dataclass(frozen=True)
+class AccessHold:
+    memberId: str
+    holdId: str
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "AccessHold":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.string(_wire.field(value, 'memberId')),
+            _wire.string(_wire.field(value, 'holdId')),
+        )
+
+
+@dataclass(frozen=True)
+class AccessHolds:
+    holds: list[AccessHold]
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "AccessHolds":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.array(AccessHold.from_wire)(_wire.field(value, 'holds')),
+        )
+
+
+@dataclass(frozen=True)
+class AccessHoldCheck:
+    organizationId: str
+    holdIds: list[str]
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "AccessHoldCheck":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.string(_wire.field(value, 'organizationId')),
+            _wire.array(_wire.string)(_wire.field(value, 'holdIds')),
+        )
+
+
+@dataclass(frozen=True)
+class CheckedAccessHold:
+    holdId: str
+    state: Literal["standing", "ended", "unknown"]
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "CheckedAccessHold":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.string(_wire.field(value, 'holdId')),
+            _wire.literal(('standing', 'ended', 'unknown'))(_wire.field(value, 'state')),
+        )
+
+
+@dataclass(frozen=True)
+class AccessHoldAnswer:
+    holds: list[CheckedAccessHold]
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "AccessHoldAnswer":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.array(CheckedAccessHold.from_wire)(_wire.field(value, 'holds')),
+        )
+
+
+@dataclass(frozen=True)
+class DataMarkQuestion:
+    organizationId: str
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "DataMarkQuestion":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.string(_wire.field(value, 'organizationId')),
+        )
+
+
+@dataclass(frozen=True)
+class DataMark:
+    dataMark: str
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "DataMark":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.string(_wire.field(value, 'dataMark')),
+        )
+
+
+@dataclass(frozen=True)
 class GroupMembershipCheck:
     check: AuthorizationCheck
     groupIds: list[str]
@@ -262,6 +387,9 @@ class DiagnosisGroupAccessCheck:
 
 
 OPERATIONS = (
+    'openAccessHolds',
+    'checkAccessHolds',
+    'readDataMark',
     'checkApplicationAccess',
     'checkCurrentGroupMembership',
     'checkSettingsPermission',
@@ -274,6 +402,9 @@ PATH_CHECK = '/api/v1/authorization/check'
 PATH_SETTINGS = '/api/v1/authorization/settings/check'
 PATH_DIAGNOSIS_GROUPS = '/api/v1/authorization/settings/diagnosis/group-access'
 PATH_APPLICATION_ACCESS = '/api/v1/authorization/application-access/check'
+PATH_ACCESS_HOLDS = '/api/v1/authorization/access-holds'
+PATH_ACCESS_HOLDS_CHECK = '/api/v1/authorization/access-holds/check'
+PATH_DATA_MARK = '/api/v1/authorization/data-mark'
 PATH_GROUPS = '/api/v1/authorization/group-membership/check'
 
 
@@ -308,6 +439,39 @@ def check_application_access(send, check: ApplicationAccessCheck) -> Application
     if not allowed <= {item.lower() for item in check.memberIds}:
         raise ValueError("Invalid authorization decision")
     return ApplicationAccessDecision([item for item in check.memberIds if item.lower() in allowed], decision.policyRevision)
+
+
+def _answer(model, result):
+    try:
+        return model.from_wire(result)
+    except ValueError:
+        raise ValueError("Invalid authorization decision") from None
+
+
+def open_access_holds(send, check: ApplicationAccessCheck) -> AccessHolds:
+    """The current holds of these members, for something that must end with their access. A member without access is absent."""
+    answer = _answer(AccessHolds, send(PATH_ACCESS_HOLDS, method="POST", body=check.to_wire()))
+    # The service answers in lowercase; the caller gets its own spelling back.
+    asked = {item.lower(): item for item in check.memberIds}
+    if len(answer.holds) > len(check.memberIds) or any(hold.memberId.lower() not in asked for hold in answer.holds):
+        raise ValueError("Invalid authorization decision")
+    return AccessHolds([AccessHold(asked[hold.memberId.lower()], hold.holdId) for hold in answer.holds])
+
+
+def check_access_holds(send, check: AccessHoldCheck) -> AccessHoldAnswer:
+    """The state of every hold asked for, in that order. Only "ended" is a reason to delete, only "standing" one to go on."""
+    answer = _answer(AccessHoldAnswer, send(PATH_ACCESS_HOLDS_CHECK, method="POST", body=check.to_wire()))
+    if [hold.holdId.lower() for hold in answer.holds] != [item.lower() for item in check.holdIds]:
+        raise ValueError("Invalid authorization decision")
+    return AccessHoldAnswer([CheckedAccessHold(asked, hold.state) for asked, hold in zip(check.holdIds, answer.holds)])
+
+
+def read_data_mark(send, question: DataMarkQuestion) -> DataMark:
+    """The mark of the installation. Another one than before means that older data was put back."""
+    answer = _answer(DataMark, send(PATH_DATA_MARK, method="POST", body=question.to_wire()))
+    if len(answer.dataMark) != 64 or not set(answer.dataMark) <= set("0123456789abcdef"):
+        raise ValueError("Invalid authorization decision")
+    return answer
 
 
 def _decision(result) -> AuthorizationDecision:

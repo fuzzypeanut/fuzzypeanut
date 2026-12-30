@@ -11,7 +11,7 @@ pub mod recipient_discovery;
 pub mod services;
 pub mod settings;
 pub use application_access::{Access, ApplicationAccess};
-pub use authorization::{ApplicationAccessCheck, ApplicationAccessDecision, AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, Decision, DiagnosisGroupAccessCheck, EventEnvelope, GroupMembershipCheck, GroupMembershipDecision, ResourceReference, SettingsPermission, SettingsPermissionCheck};
+pub use authorization::{AccessHold, AccessHoldAnswer, AccessHoldCheck, AccessHolds, CheckedAccessHold, DataMark, DataMarkQuestion, HoldState, ApplicationAccessCheck, ApplicationAccessDecision, AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, Decision, DiagnosisGroupAccessCheck, EventEnvelope, GroupMembershipCheck, GroupMembershipDecision, ResourceReference, SettingsPermission, SettingsPermissionCheck};
 pub use office_resources::OfficeResources;
 
 /// Error code of a mutation whose outcome the client could not confirm.

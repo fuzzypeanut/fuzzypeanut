@@ -71,6 +71,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.emit(200, {"allowedMemberIds": [item.lower() for item in body["memberIds"] if item[-1] != "0"], "policyRevision": 3})
 
+    def access_holds(self, body):
+        """As in application_access. The hold of a member has the member's ID."""
+        assert self.headers["Authorization"] == "Bearer fixture-proof"
+        foreign = "00000000-0000-4000-8000-00000000ffff"
+        if self.path.endswith("/data-mark"):
+            self.emit(200, {"dataMark": "A" * 64 if body["organizationId"] == "foreign" else "0a" * 32})
+        elif self.path.endswith("/check"):
+            holds = [{"holdId": item.lower(), "state": "ended" if item[-1] == "0" else "standing"} for item in body["holdIds"]]
+            self.emit(200, {"holds": holds[1:] if body["organizationId"] == "foreign" else holds})
+        else:
+            members = [foreign] if body["organizationId"] == "foreign" else [item.lower() for item in body["memberIds"] if item[-1] != "0"]
+            self.emit(200, {"holds": [{"memberId": item, "holdId": item} for item in members]})
+
     def idempotent(self, path, body):
         """Exact retries replay the stored outcome; a reused key with another request conflicts."""
         status, result = IDEMPOTENT[path]
@@ -207,6 +220,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.emit(403, ERROR)
         elif self.path == "/api/v1/authorization/application-access/check":
             self.application_access(body)
+        elif self.path in ("/api/v1/authorization/access-holds", "/api/v1/authorization/access-holds/check",
+                           "/api/v1/authorization/data-mark"):
+            self.access_holds(body)
         elif self.path == "/api/v1/authorization/group-membership/check":
             if (self.headers.get("Authorization") == "Bearer fixture-proof"
                     and body == {"check": FIXTURE["request"], "groupIds": ["family", "guests"]}):

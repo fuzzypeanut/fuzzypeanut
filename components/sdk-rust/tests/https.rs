@@ -82,6 +82,24 @@ fn application_access_is_shared_bounded_and_never_guessed() {
             route_id: "main".into(), capability_version: "1.0.0".into(), member_ids: everyone[..10].to_vec() };
         let decision = client.check_application_access(&check, "fixture-proof").await.unwrap();
         assert_eq!((decision.allowed_member_ids, decision.policy_revision), (everyone[..9].to_vec(), 3));
+
+        // Holds on access and the installation's mark. "foreign" gets answers that do not fit the question.
+        use fuzzypeanut_sdk::{AccessHoldCheck, DataMarkQuestion, HoldState};
+        let people = vec![mixed[0].to_owned(), "00000000-0000-4000-8000-000000000010".to_owned()];
+        let question = |organization: &str| fuzzypeanut_sdk::ApplicationAccessCheck { organization_id: organization.into(),
+            member_ids: people.clone(), ..capitals.clone() };
+        let opened = client.open_access_holds(&question("plain"), "fixture-proof").await.unwrap().holds;
+        assert_eq!(opened.iter().map(|hold| (hold.member_id.as_str(), hold.hold_id.clone())).collect::<Vec<_>>(),
+            [(mixed[0], mixed[0].to_lowercase())]);
+        let holds = |organization: &str| AccessHoldCheck { organization_id: organization.into(), hold_ids: people.clone() };
+        let states = client.check_access_holds(&holds("plain"), "fixture-proof").await.unwrap().holds;
+        assert_eq!(states.into_iter().map(|hold| (hold.hold_id, hold.state)).collect::<Vec<_>>(),
+            [(people[0].clone(), HoldState::Standing), (people[1].clone(), HoldState::Ended)]);
+        let mark = |organization: &str| DataMarkQuestion { organization_id: organization.into() };
+        assert_eq!(client.read_data_mark(&mark("plain"), "fixture-proof").await.unwrap().data_mark, "0a".repeat(32));
+        assert!(client.open_access_holds(&question("foreign"), "fixture-proof").await.is_err());
+        assert!(client.check_access_holds(&holds("foreign"), "fixture-proof").await.is_err());
+        assert!(client.read_data_mark(&mark("foreign"), "fixture-proof").await.is_err());
     });
 }
 

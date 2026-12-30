@@ -58,7 +58,7 @@ else:
     raise AssertionError("Invalid scoped proof was accepted")
 print("PASS generated Python workload authorization, malformed decision and denied proof")
 
-from fuzzypeanut_sdk import ApplicationAccessCheck, GroupMembershipCheck, OfficeResources, office_resources, pages
+from fuzzypeanut_sdk import AccessHoldCheck, ApplicationAccessCheck, DataMarkQuestion, GroupMembershipCheck, OfficeResources, office_resources, pages
 
 for case in fixture["errorCases"]:
     try:
@@ -85,6 +85,22 @@ except ValueError:
     pass
 else:
     raise AssertionError("An answer about somebody else was accepted")
+people = [capitals[0], "00000000-0000-4000-8000-000000000010"]
+holds = client.open_access_holds(ApplicationAccessCheck("plain", "org.example.use", "main", "1.0.0", people)).holds
+assert [(hold.memberId, hold.holdId) for hold in holds] == [(people[0], people[0].lower())]
+states = client.check_access_holds(AccessHoldCheck("plain", people)).holds
+assert [(hold.holdId, hold.state) for hold in states] == [(people[0], "standing"), (people[1], "ended")]
+assert client.read_data_mark(DataMarkQuestion("plain")).dataMark == "0a" * 32
+for ask in (lambda: client.open_access_holds(ApplicationAccessCheck("foreign", "org.example.use", "main", "1.0.0", people)),
+            lambda: client.check_access_holds(AccessHoldCheck("foreign", people)),
+            lambda: client.read_data_mark(DataMarkQuestion("foreign"))):
+    try:
+        ask()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("An answer that does not fit the question was accepted")
+print("PASS Python holds on access and the installation's mark")
 office = OfficeResources(client, "/api/v1/plugins/org.fuzzypeanut.documents")
 paged = fixture["cursorCases"][0]
 ids = [item.reference.id for item in pages(lambda cursor: office.list_office_resources(after=cursor, limit=2))]

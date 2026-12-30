@@ -15,6 +15,8 @@ from .authorization import (
     check_current_group_membership, SettingsPermissionCheck, check_settings_permission,
     DiagnosisGroupAccessCheck, check_diagnosis_group_access,
     ApplicationAccessCheck, ApplicationAccessDecision, check_application_access,
+    AccessHold, AccessHoldAnswer, AccessHoldCheck, AccessHolds, CheckedAccessHold, DataMark, DataMarkQuestion,
+    check_access_holds, open_access_holds, read_data_mark,
 )
 from ._wire import page_limit, pages
 from . import office_resources, recipient_discovery, services, settings
@@ -118,6 +120,15 @@ class Client:
 
     def check_application_access(self, check: ApplicationAccessCheck) -> ApplicationAccessDecision:
         return check_application_access(self.request, check)
+
+    def open_access_holds(self, check: ApplicationAccessCheck) -> AccessHolds:
+        return open_access_holds(self.request, check)
+
+    def check_access_holds(self, check: AccessHoldCheck) -> AccessHoldAnswer:
+        return check_access_holds(self.request, check)
+
+    def read_data_mark(self, question: DataMarkQuestion) -> DataMark:
+        return read_data_mark(self.request, question)
 
     def check_current_group_membership(self, check: GroupMembershipCheck) -> GroupMembershipDecision:
         return check_current_group_membership(self.request, check)

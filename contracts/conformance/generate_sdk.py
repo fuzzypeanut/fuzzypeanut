@@ -22,7 +22,7 @@ FOUNDATION = json.loads((ROOT / "contracts/foundation/v1.schema.json").read_text
 # the application's discovered settings path and requires the active organization.
 CONTRACTS = {
     "authorization": {"spec": "contracts/authorization/v1.openapi.json", "sdks": ("rs", "py", "ts"),
-                      "base": "absolute", "operations": 5},
+                      "base": "absolute", "operations": 8},
     "office_resources": {"spec": "contracts/capabilities/office-resources.openapi.json", "sdks": ("rs", "py"),
                          "base": "servers", "operations": 11},
     "recipient_discovery": {"spec": "contracts/recipient-discovery/v1.openapi.json", "sdks": ("rs", "py"),
@@ -35,8 +35,9 @@ CONTRACTS = {
 }
 # TypeScript keeps only the established authorization client; Rust and Python cover every operation.
 TS_AUTHORIZATION_OPERATIONS = ("checkAuthorization",)
-# Background access is asked for with an application's own key, which a browser never holds.
-TS_AUTHORIZATION_OMITTED = ("ApplicationAccessCheck", "ApplicationAccessDecision")
+# These are asked for with an application's own key, which a browser never holds.
+TS_AUTHORIZATION_OMITTED = ("ApplicationAccessCheck", "ApplicationAccessDecision", "AccessHold", "AccessHolds",
+                            "AccessHoldCheck", "CheckedAccessHold", "AccessHoldAnswer", "DataMarkQuestion", "DataMark")
 PAGE_LIMIT = (1, 100)
 
 
@@ -142,7 +143,7 @@ class Models:
         if self.module == "authorization":
             if owner == "SettingsPermissionCheck" and field == "permission":
                 return "SettingsPermission"
-            return "CapabilityAvailability" if field == "availability" else field.title()
+            return {"availability": "CapabilityAvailability", "state": "HoldState"}.get(field, field.title())
         return owner + pascal(field)
 
 
@@ -441,6 +442,41 @@ impl Client {
         Ok(ApplicationAccessDecision { allowed_member_ids, ..decision })
     }
 
+    /// The current holds of these members, for something that must end with their access. A member without access is absent.
+    pub async fn open_access_holds(&self, check: &ApplicationAccessCheck, proof: &str) -> Result<AccessHolds, Error> {
+        let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
+        let mut answer: AccessHolds = self.request(Method::POST, PATH_ACCESS_HOLDS, proof, Some(&payload), None).await?;
+        // The service answers in lowercase; the caller gets its own spelling back.
+        if answer.holds.len() > check.member_ids.len() { return Err(Error::InvalidDecision); }
+        for hold in &mut answer.holds {
+            hold.member_id = check.member_ids.iter().find(|asked| asked.eq_ignore_ascii_case(&hold.member_id))
+                .ok_or(Error::InvalidDecision)?.clone();
+        }
+        Ok(answer)
+    }
+
+    /// The state of every hold asked for, in that order. Only "ended" is a reason to delete, only "standing" one to go on.
+    pub async fn check_access_holds(&self, check: &AccessHoldCheck, proof: &str) -> Result<AccessHoldAnswer, Error> {
+        let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
+        let mut answer: AccessHoldAnswer = self.request(Method::POST, PATH_ACCESS_HOLDS_CHECK, proof, Some(&payload), None).await?;
+        if answer.holds.len() != check.hold_ids.len() { return Err(Error::InvalidDecision); }
+        for (hold, asked) in answer.holds.iter_mut().zip(&check.hold_ids) {
+            if !hold.hold_id.eq_ignore_ascii_case(asked) { return Err(Error::InvalidDecision); }
+            hold.hold_id.clone_from(asked);
+        }
+        Ok(answer)
+    }
+
+    /// The mark of the installation. Another one than before means that older data was put back.
+    pub async fn read_data_mark(&self, question: &DataMarkQuestion, proof: &str) -> Result<DataMark, Error> {
+        let payload = serde_json::to_value(question).map_err(|_| Error::InvalidDecision)?;
+        let answer: DataMark = self.request(Method::POST, PATH_DATA_MARK, proof, Some(&payload), None).await?;
+        if answer.data_mark.len() != 64 || !answer.data_mark.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(Error::InvalidDecision);
+        }
+        Ok(answer)
+    }
+
     pub async fn check_current_group_membership(&self, check: &GroupMembershipCheck, proof: &str)
         -> Result<GroupMembershipDecision, Error>
     {
@@ -486,6 +522,39 @@ def check_application_access(send, check: ApplicationAccessCheck) -> Application
     if not allowed <= {item.lower() for item in check.memberIds}:
         raise ValueError("Invalid authorization decision")
     return ApplicationAccessDecision([item for item in check.memberIds if item.lower() in allowed], decision.policyRevision)
+
+
+def _answer(model, result):
+    try:
+        return model.from_wire(result)
+    except ValueError:
+        raise ValueError("Invalid authorization decision") from None
+
+
+def open_access_holds(send, check: ApplicationAccessCheck) -> AccessHolds:
+    \"\"\"The current holds of these members, for something that must end with their access. A member without access is absent.\"\"\"
+    answer = _answer(AccessHolds, send(PATH_ACCESS_HOLDS, method="POST", body=check.to_wire()))
+    # The service answers in lowercase; the caller gets its own spelling back.
+    asked = {item.lower(): item for item in check.memberIds}
+    if len(answer.holds) > len(check.memberIds) or any(hold.memberId.lower() not in asked for hold in answer.holds):
+        raise ValueError("Invalid authorization decision")
+    return AccessHolds([AccessHold(asked[hold.memberId.lower()], hold.holdId) for hold in answer.holds])
+
+
+def check_access_holds(send, check: AccessHoldCheck) -> AccessHoldAnswer:
+    \"\"\"The state of every hold asked for, in that order. Only "ended" is a reason to delete, only "standing" one to go on.\"\"\"
+    answer = _answer(AccessHoldAnswer, send(PATH_ACCESS_HOLDS_CHECK, method="POST", body=check.to_wire()))
+    if [hold.holdId.lower() for hold in answer.holds] != [item.lower() for item in check.holdIds]:
+        raise ValueError("Invalid authorization decision")
+    return AccessHoldAnswer([CheckedAccessHold(asked, hold.state) for asked, hold in zip(check.holdIds, answer.holds)])
+
+
+def read_data_mark(send, question: DataMarkQuestion) -> DataMark:
+    \"\"\"The mark of the installation. Another one than before means that older data was put back.\"\"\"
+    answer = _answer(DataMark, send(PATH_DATA_MARK, method="POST", body=question.to_wire()))
+    if len(answer.dataMark) != 64 or not set(answer.dataMark) <= set("0123456789abcdef"):
+        raise ValueError("Invalid authorization decision")
+    return answer
 
 
 def _decision(result) -> AuthorizationDecision:
@@ -545,12 +614,18 @@ def authorization_paths(found, language):
                 f'pub const PATH_SETTINGS: &str = {json.dumps(paths["checkSettingsPermission"])};\n'
                 f'pub const PATH_DIAGNOSIS_GROUPS: &str = {json.dumps(paths["checkDiagnosisGroupAccess"])};\n'
                 f'pub const PATH_APPLICATION_ACCESS: &str = {json.dumps(paths["checkApplicationAccess"])};\n'
+                f'pub const PATH_ACCESS_HOLDS: &str = {json.dumps(paths["openAccessHolds"])};\n'
+                f'pub const PATH_ACCESS_HOLDS_CHECK: &str = {json.dumps(paths["checkAccessHolds"])};\n'
+                f'pub const PATH_DATA_MARK: &str = {json.dumps(paths["readDataMark"])};\n'
                 f'pub const PATH_GROUPS: &str = {json.dumps(paths["checkCurrentGroupMembership"])};')
     if language == "py":
         return (f'PATH_CHECK = {paths["checkAuthorization"]!r}\n'
                 f'PATH_SETTINGS = {paths["checkSettingsPermission"]!r}\n'
                 f'PATH_DIAGNOSIS_GROUPS = {paths["checkDiagnosisGroupAccess"]!r}\n'
                 f'PATH_APPLICATION_ACCESS = {paths["checkApplicationAccess"]!r}\n'
+                f'PATH_ACCESS_HOLDS = {paths["openAccessHolds"]!r}\n'
+                f'PATH_ACCESS_HOLDS_CHECK = {paths["checkAccessHolds"]!r}\n'
+                f'PATH_DATA_MARK = {paths["readDataMark"]!r}\n'
                 f'PATH_GROUPS = {paths["checkCurrentGroupMembership"]!r}')
     return (f'const PATH_CHECK = {json.dumps(paths["checkAuthorization"])}\n'
             f'const PATH_SETTINGS = {json.dumps(paths["checkSettingsPermission"])}\n'
