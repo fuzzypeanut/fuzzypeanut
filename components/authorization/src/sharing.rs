@@ -74,6 +74,11 @@ impl Broker {
         Ok(self.accounts(ids, None, false, false).await?.into_iter().map(|entry| entry.id).collect())
     }
 
+    /// The display names of those that are enabled, and nothing else about them.
+    pub(crate) async fn display_names(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, String>> {
+        Ok(self.accounts(ids, None, false, false).await?.into_iter().map(|entry| (entry.id, entry.display_name)).collect())
+    }
+
     async fn accounts(&self, ids: &[Uuid], query: Option<&str>, email: bool, username: bool) -> Result<Vec<AccountName>> {
         if ids.is_empty() { return Ok(Vec::new()); }
         let body = json!({"accountIds":ids,"query":query,"email":email,"username":username});

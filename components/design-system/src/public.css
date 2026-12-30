@@ -86,7 +86,7 @@
   .fp-button[data-variant=primary] { background: var(--fp-color-accent); color: var(--fp-color-on-accent); border-color: var(--fp-color-accent); }
   .fp-button[data-variant=primary]:hover:not(:disabled) { filter: brightness(.94); }
   .fp-button[aria-pressed=true] { color: var(--fp-color-accent); background: var(--fp-color-selected); }
-  .fp-button:disabled { opacity: .65; cursor: default; }
+  .fp-button:is(:disabled, [aria-disabled=true]) { opacity: .65; cursor: default; }
   .fp-form, .fp-field { display: grid; min-inline-size: 0; gap: .3rem; }
   .fp-form { max-inline-size: 27rem; gap: .75rem; }
   .fp-menu > summary { cursor: pointer; }

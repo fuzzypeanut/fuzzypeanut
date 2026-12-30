@@ -32,7 +32,8 @@
     "FP_GATEWAY_KEY_FILE" "/run/fp/gateway.pub") $db }}
 {{- /* Account security events and credential changes go to the installation organization's Audit ledger, each
     service signing with its own writer key (configure.py audit-writers), as in the Compose installation. The
-    Registry's source and publisher-trust events go to the acting administrator's organization, so it takes no
+    Registry's source and publisher-trust events go to the acting administrator's organization, and Authorization's
+    records about grants between applications to the organization of the grant, so these two take no
     FP_AUDIT_ORGANIZATION. */}}
 {{- $audit := dict "FP_AUDIT_ORIGIN" "https://audit:8443" "FP_AUDIT_CA_FILE" "/run/fp/ca.crt"
     "FP_AUDIT_KEY_FILE" "/run/fp/audit.key" "FP_AUDIT_ORGANIZATION" .Values.organization }}
@@ -71,7 +72,8 @@
       "FP_INSTALLATION_CEILING_FILE" "/run/fp/ceiling.json" "FP_GROUP_CHECK_POLICY_FILE" "/run/fp/group-admission.json"
       "FP_SHARING_DIRECTORY_ADMISSION_FILE" "/run/fp/sharing-admission.json"
       "FP_SHARING_IDENTITY_ORIGIN" "https://identity:8443" "FP_SHARING_IDENTITY_CA_FILE" "/run/fp/ca.crt"
-      "FP_SHARING_IDENTITY_KEY_FILE" "/run/fp/sharing-identity.key" "FP_SHARING_CURSOR_KEY_FILE" "/run/fp/sharing-cursor.key") $db))
+      "FP_SHARING_IDENTITY_KEY_FILE" "/run/fp/sharing-identity.key" "FP_SHARING_CURSOR_KEY_FILE" "/run/fp/sharing-cursor.key"
+      "FP_AUDIT_ISSUER" "owner-authorization-audit") (omit $audit "FP_AUDIT_ORGANIZATION") $db))
   (dict "name" "audit" "memoryLimit" "256Mi" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json") $db))
   (dict "name" "registry" "memoryLimit" "128Mi" "args" (list "serve-handoff") "packages" true "env" (merge (dict
       "FP_REGISTRY_PACKAGE_BLOBS" "/packages" "FP_REGISTRY_PACKAGE_ARCH" .Values.architecture

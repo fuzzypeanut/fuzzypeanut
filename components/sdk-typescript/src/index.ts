@@ -173,7 +173,7 @@ export interface ServiceGrant {
 }
 export type ServiceGrantRequest = Pick<ServiceGrant, 'consumer' | 'provider' | 'interface' | 'major' | 'destinationId' | 'directions'>
 /** A grant with the names that the Administrative Shell shows. The label needs this administrator's own access. */
-export interface Connection { grant: ServiceGrant; consumerName: string; providerName: string; destinationLabel?: string }
+export interface Connection { grant: ServiceGrant; consumerName: string; providerName: string; destinationLabel?: string; requesterName?: string }
 
 function inOrganization(organization: string, options: RequestInit = {}): RequestInit {
   return {...options, headers: {'X-FP-Organization': organization}}
@@ -269,6 +269,10 @@ export interface AuditRecord {
   target: string
   outcome: 'success' | 'denied' | 'failure'
   requestId: string
+  /** The two applications of a grant, and why a call between applications was refused */
+  consumer?: string
+  provider?: string
+  code?: string
 }
 export interface AuditPage { items: AuditRecord[]; nextSequence: number | null }
 /** Application roles under the caller's application-access grant. Editing an assigned role affects its holders. */

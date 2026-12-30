@@ -17,7 +17,7 @@ if [ "${FP_TEST_CATALOG_ONLY:-0}" = 1 ]; then
  components=registry
  unset FP_TEST_HANDOFF FP_TEST_HANDOFF_CLIENT FP_TEST_READINESS FP_TEST_GATEWAY
  # Calls between applications (PRD 0100): the four services and signed packages, whose activation is a fixture.
- if [ "${FP_TEST_SERVICES:-0}" = 1 ]; then components="registry identity authorization gateway"
+ if [ "${FP_TEST_SERVICES:-0}" = 1 ]; then components="registry identity authorization gateway audit"
   # The Rust SDK's example services_peer: the applications use it instead of the Python SDK.
   if [ -n "${FP_TEST_SERVICES_PEER:-}" ]; then cp "$FP_TEST_SERVICES_PEER" "$root/bin/fp-services-peer"; fi
  fi
@@ -30,6 +30,7 @@ for component in $components; do
    deployment-controller) image=fuzzypeanut-deployment-controller:prd0003-activation-bound ;;
    gateway) image=${FP_TEST_GATEWAY_IMAGE:-fuzzypeanut-gateway:prd0003} ;;
    authorization) image=${FP_TEST_AUTHORIZATION_IMAGE:-fuzzypeanut-authorization:prd0003-readiness-fixture} ;;
+   audit) image=${FP_TEST_AUDIT_IMAGE:?Set FP_TEST_AUDIT_IMAGE to the Audit image under test} ;;
    identity) image=${FP_TEST_IDENTITY_IMAGE:-fuzzypeanut-identity:prd0003-readiness} ;;
  esac
  cid=$(docker create --pull never --network none "$image")
@@ -41,7 +42,8 @@ compose up -d --wait postgres
 compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)";
   sh /etc/fp/provision-db.sh registry /fixture/first-migration /fixture/first-runtime >/dev/null
   sh /etc/fp/provision-db.sh identity /fixture/second-migration /fixture/second-runtime >/dev/null
-  sh /etc/fp/provision-db.sh authorization /fixture/third-migration /fixture/third-runtime >/dev/null'
+  sh /etc/fp/provision-db.sh authorization /fixture/third-migration /fixture/third-runtime >/dev/null
+  sh /etc/fp/provision-db.sh audit /fixture/first-migration /fixture/first-runtime >/dev/null'
 docker run --rm --network "${project}_postgres" --user 999:999 \
  -e FP_GATEWAY_WITHDRAW -e FP_GATEWAY_REPLICAS -e FP_TEST_RELEASE_CHANGE -e FP_TEST_UNINSTALL -e FP_TEST_RELEASE_TRANSITION -e FP_TEST_CATALOG=1 -e FP_TEST_HANDOFF -e FP_TEST_HANDOFF_CLIENT -e FP_TEST_READINESS -e FP_TEST_GATEWAY -e FP_TEST_SERVICES \
  -v "$root/bin:/app:ro" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$FP_SECRETS_DIR/client:/run/fp:ro" \

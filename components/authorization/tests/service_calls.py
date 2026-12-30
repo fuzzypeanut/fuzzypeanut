@@ -4,6 +4,7 @@ The test plays the Gateway, both applications and the administrators. A grant wo
 it on the administrative Gateway, only for its two installations, and never again after a withdrawal. Every proof and
 every token works once.
 """
+from base64 import urlsafe_b64decode
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -11,16 +12,19 @@ from pathlib import Path
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 import psycopg
 
-from application_access import BASE, database, encode, identity_name, pem, token
+from application_access import BASE, Identity, database, encode, identity_name, pem, token
 
 ORG, MANAGE = "services", "platform.connections.manage"
 MAIL, DESK, OTHER = "org.example.mail", "org.example.desk", "org.example.other"
@@ -32,6 +36,39 @@ EMPTY = "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
 
 def digest(value):
     return encode(sha256(value).digest()).decode()
+
+
+def decode(value):
+    return urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+class Audit(BaseHTTPRequestHandler):
+    """The stand-in checks the proof as components/audit does, and answers 503 while it is away."""
+    away, key, records, refused, disliked = True, None, {}, 0, None
+
+    def do_POST(self):
+        event = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        head, claims, signature = self.headers["Authorization"].removeprefix("Bearer ").split(".")
+        self.key.public_key().verify(decode(signature), f"{head}.{claims}".encode())
+        claims = json.loads(decode(claims))
+        assert self.path == "/api/v1/audit/records" and json.loads(decode(head))["kid"] == "default"
+        assert (claims["iss"], claims["aud"], claims["scope"]) == ("services-audit", "fp.audit", "audit:write"), claims
+        assert 0 < claims["exp"] - claims["iat"] <= 5
+        assert [claims[name] for name in ("organization_id", "sub", "action", "target", "event_id")] == [
+            event[name] for name in ("organizationId", "actorId", "action", "target", "id")]
+        disliked = event["id"] == type(self).disliked
+        if type(self).away:
+            type(self).refused += 1
+        elif disliked:
+            pass
+        else:
+            type(self).records.setdefault(event["id"], event)
+        self.send_response(503 if type(self).away else 400 if disliked else 201)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
 
 
 def main():
@@ -75,6 +112,25 @@ def main():
         env = dict(os.environ, FP_DATABASE_URL_FILE=str(folder / "runtime"), FP_WORKLOAD_TRUST_FILE=str(folder / "trust.json"),
                    FP_INSTALLATION_CEILING_FILE=str(folder / "ceiling.json"), FP_DELEGATION_ISSUER="services-identity",
                    FP_SETTINGS_GATEWAY_ISSUER="admin-gateway")
+        Audit.key = Ed25519PrivateKey.generate()
+        (folder / "audit.key").write_bytes(Audit.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+        audit = ThreadingHTTPServer(("127.0.0.1", 9443), Audit)
+        served = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        served.load_cert_chain("/fixture/tls.crt", "/fixture/tls.key")
+        audit.socket = served.wrap_socket(audit.socket, server_side=True)
+        threading.Thread(target=audit.serve_forever, daemon=True).start()
+        assert subprocess.run([executable], env=dict(env, FP_AUDIT_ORIGIN="https://localhost:9443"),
+                              stderr=subprocess.DEVNULL, timeout=20).returncode != 0, "a part of the Audit configuration is refused"
+        identity = ThreadingHTTPServer(("127.0.0.1", 9444), Identity)
+        identity.socket = served.wrap_socket(identity.socket, server_side=True)
+        threading.Thread(target=identity.serve_forever, daemon=True).start()
+        (folder / "names.json").write_text("[]")
+        (folder / "cursor.key").write_bytes(os.urandom(32))
+        env.update(FP_SHARING_DIRECTORY_ADMISSION_FILE=str(folder / "names.json"), FP_SHARING_IDENTITY_ORIGIN="https://localhost:9444/",
+                   FP_SHARING_IDENTITY_CA_FILE="/fixture/ca.crt", FP_SHARING_IDENTITY_KEY_FILE=str(folder / "audit.key"),
+                   FP_SHARING_CURSOR_KEY_FILE=str(folder / "cursor.key"))
+        env.update(FP_AUDIT_ORIGIN="https://localhost:9443", FP_AUDIT_CA_FILE="/fixture/ca.crt", FP_AUDIT_ISSUER="services-audit",
+                   FP_AUDIT_KEY_FILE=str(folder / "audit.key"))
 
         for scopes, name in ((["authorization:service-gateway", "authorization:check"], "services-gateway"),
                              (["authorization:service-gateway"], pinned), (["authorization:service-call"], pinned)):
@@ -397,12 +453,25 @@ def main():
                 assert gateway("finish", {"callId": failed, "code": "PROVIDER_UNAVAILABLE"}) == (200, {})
                 for _ in range(3):
                     assert admit(MAIL, str(uuid4())) == (409, "GRANT_UNKNOWN")
-                url = Request(BASE + GRANTS + f"?consumer={MAIL}", headers={"Authorization": "Bearer " + token(keys["identity"], {
-                    "iss": "services-identity", "sub": administrator, "aud": "fp.authorization", "iat": int(time.time()),
-                    "nbf": int(time.time()), "exp": int(time.time()) + 5, "jti": str(uuid4()), "scope": "authorization:check",
-                    "organization_id": ORG, "action": MANAGE, "resource_owner": "fp.authorization",
-                    "resource_type": "platform.organization", "resource_id": ORG, "capability_version": "1.0.0"})})
-                status, listed = send(url)
+                def listing(query="&names=true", **claims):
+                    return send(Request(BASE + GRANTS + f"?consumer={MAIL}{query}", headers={"Authorization": "Bearer " + token(keys["identity"], {
+                        "iss": "services-identity", "sub": administrator, "aud": "fp.authorization", "iat": int(time.time()),
+                        "nbf": int(time.time()), "exp": int(time.time()) + 5, "jti": str(uuid4()), "scope": "authorization:check",
+                        "organization_id": ORG, "action": MANAGE, "resource_owner": "fp.authorization",
+                        "resource_type": "platform.organization", "resource_id": ORG, "capability_version": "1.0.0", **claims})}))
+                status, listed = listing(delegated_by="app-gateway")
+                assert "names" not in listed and "names" not in listing()[1] and not Identity.asked, "names are for the administrative Gateway"
+                status, listed = listing(delegated_by="admin-gateway")
+                creators = {item["createdBy"] for item in listed["grants"]}
+                assert listed["names"] == {item: "Member" for item in creators} and set(Identity.asked[0]) == creators, (listed["names"], creators)
+                assert "names" not in listing("", delegated_by="admin-gateway")[1]
+                assert listing(delegated_by="admin-gateway", sub=member)[0] == 403
+                Identity.disabled = {administrator}
+                assert administrator not in listing(delegated_by="admin-gateway")[1]["names"]
+                Identity.disabled, Identity.delay = set(), 3
+                assert listing(delegated_by="admin-gateway") == (200, {**listed, "names": {}})
+                Identity.delay = 0
+                print("PASS the administrative Gateway learns the names of those who asked, nobody else does, and the list does not wait for them")
                 mine = [item for item in listed["grants"] if item["grantId"] == grant]
                 assert status == 200 and mine[0]["lastFailureCode"] == "PROVIDER_UNAVAILABLE" and "lastSuccessAt" in mine[0], mine
                 assert all(item["state"] != "withdrawn" for item in listed["grants"])
@@ -412,6 +481,59 @@ def main():
                 assert db.execute("SELECT max(n) FROM (SELECT count(*) n FROM service_event WHERE action='fp.services.call' "
                                   "GROUP BY consumer,grant_id,code,minute) x").fetchone()[0] == 1
                 print("PASS successes and failures of a grant, one record a minute for the same refusal, every change recorded")
+
+                # Delivery to Audit. A caller cannot fill the ledger with IDs that it invents.
+                before = db.execute("SELECT count(*) FROM service_event").fetchone()[0]
+                for _ in range(4):
+                    assert admit(MAIL, str(uuid4()), parent=str(uuid4())) == (409, "CALL_DENIED")
+                # A minute can end between two of them.
+                assert db.execute("SELECT count(*) FROM service_event").fetchone()[0] - before <= 2
+                assert Audit.refused > 0 and db.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NOT NULL").fetchone() == (0,)
+                # A record that Audit refuses does not hold up the others.
+                Audit.disliked = db.execute("SELECT event_id::text FROM service_events_waiting() LIMIT 1").fetchone()[0]
+                waiting = lambda: db.execute("SELECT array_agg(event_id::text) FROM service_event WHERE delivered_at IS NULL").fetchone()[0]
+                Audit.away = False
+                for _ in range(200):
+                    if waiting() == [Audit.disliked]:
+                        break
+                    time.sleep(0.2)
+                assert waiting() == [Audit.disliked], waiting()
+                assert db.execute("SELECT refusal FROM service_event WHERE refused_at IS NOT NULL").fetchall() == [(400,)]
+                assert db.execute("SELECT count(*) FROM service_events_waiting()").fetchone() == (0,)
+                Audit.disliked = None
+                db.execute("UPDATE service_event SET refused_at=refused_at-interval '1 day' WHERE refused_at IS NOT NULL")
+                for _ in range(150):
+                    if db.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NULL").fetchone() == (0,):
+                        break
+                    time.sleep(0.2)
+                # Also the record of an application in another organization, which goes to the ledger of that one.
+                stored = db.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code,organization_id FROM service_event").fetchall()
+                assert {row[7] for row in stored} == {ORG, "elsewhere"}
+                assert {row[0] for row in stored} == set(Audit.records), (len(stored), len(Audit.records))
+                for event, action, target, consumer, provider, actor, code, organization in stored:
+                    call, record = action == "fp.services.call", Audit.records[event]
+                    wanted = {"id": event, "requestId": event, "organizationId": organization, "action": action, "target": target or consumer,
+                              "actorId": consumer if call else actor or "fp.authorization", "outcome": "denied" if call else "success",
+                              "occurredAt": record["occurredAt"], **({"code": code} if call else {"consumer": consumer, "provider": provider})}
+                    assert record == wanted, (record, wanted)
+                print("PASS Audit gets every record once it is back, with the actor, the grant, both applications and the code")
+
+                # Old records end, and what Audit does not have stays
+                old = granted("old")
+                assert manage("/withdraw", {"grantId": old, "revision": 2})[0] == 200
+                db.execute("UPDATE service_grant SET withdrawn_at=clock_timestamp()-interval '91 days' WHERE grant_id=%s", (old,))
+                Audit.away = True
+                db.execute("UPDATE service_event SET occurred_at=clock_timestamp()-interval '1 year'")
+                db.execute("UPDATE service_event SET delivered_at=clock_timestamp()-interval '8 days' WHERE delivered_at IS NOT NULL AND grant_id IS DISTINCT FROM %s", (old,))
+                db.execute("UPDATE service_event SET delivered_at=NULL WHERE grant_id=%s", (old,))
+                kept = db.execute("SELECT count(*) FROM service_grant WHERE grant_id<>%s", (old,)).fetchone()
+                with psycopg.connect(database("runtime"), autocommit=True) as runtime:
+                    assert runtime.execute("SELECT service_records_prune()").fetchone()[0] > 0
+                    assert runtime.execute("SELECT service_records_prune()").fetchone() == (0,)
+                assert db.execute("SELECT array_agg(DISTINCT grant_id::text) FROM service_event").fetchone() == ([old],)
+                assert db.execute("SELECT count(*) FROM service_grant").fetchone() == kept
+                Audit.away = False
+                print("PASS delivered records end after 7 days and withdrawn grants after 90, and an undelivered record stays")
 
                 # The runtime role reaches the tables only through the functions
                 with psycopg.connect(database("runtime"), autocommit=True) as runtime:

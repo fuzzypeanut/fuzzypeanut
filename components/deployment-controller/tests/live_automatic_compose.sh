@@ -57,10 +57,11 @@ owner=
 image_container=
 node=
 connected_network=
+services_network=
 cleanup() {
     docker rm -f "$project-interrupted" >/dev/null 2>&1 || true
     docker rm -f "$project-browser" >/dev/null 2>&1 || true
-    docker rm -f "$project-watcher" "$project-native-reconciler" "$project-native-activator" >/dev/null 2>&1 || true
+    docker rm -f "$project-services" "$project-outsider" "$project-watcher" "$project-native-reconciler" "$project-native-activator" >/dev/null 2>&1 || true
     if [[ -n "$owner" ]]; then
         docker ps -aq --filter "label=fuzzypeanut.io/execution=$owner" |
             xargs -r docker rm -f >/dev/null
@@ -77,6 +78,7 @@ cleanup() {
     docker unpause "$project-registry" >/dev/null 2>&1 || true
     docker rm -f "$project-registry" "$project-identity" "$project-authorization" "$project-gateway" "$project-workspace" >/dev/null 2>&1 || true
     if [[ -n "$connected_network" ]]; then docker network rm "$connected_network" >/dev/null || true; fi
+    if [[ -n "$services_network" ]]; then docker network rm "$services_network" >/dev/null || true; fi
     if [[ -n "$image_container" ]]; then docker rm "$image_container" >/dev/null || true; fi
     compose down --volumes >/dev/null 2>&1 || true
     docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres"         -ec 'find /fixture -mindepth 1 -delete'
@@ -107,7 +109,7 @@ image_container=$(docker create --network none "$registry")
 docker cp "$image_container:/usr/local/bin/fp-registry" "$root/bin/fp-registry"
 fixture_network_options=()
 fixture() {
-    docker run --rm "${fixture_network_options[@]}" --network "${project}_postgres" --user 999:999 -e "FP_FIXTURE_OPERATION=${operation:-live-operation}" -e FP_TEST_LIVE_RELEASE_CHANGE -e FP_TEST_LIVE_BROWSER -e FP_TEST_K3S -e FP_TEST_LIVE_NATIVE_UNINSTALL -e FP_TEST_LIVE_PURGE -e FP_TEST_LIVE_NATIVE_INSTALL -e FP_TEST_LIVE_NATIVE_WATCH -e FP_TEST_LIVE_NATIVE_RELEASES -e FP_TEST_LIVE_ENROLLMENT         -v "$root:/live" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$PWD/contracts:/contracts:ro"         -v "$PWD/components/deployment-controller/tests:/tests:ro" -v "$PWD/components/gateway/tests:/gateway-tests:ro"         -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro"         -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" "$python" sh -ec         'python -m pip install --no-index --find-links /wheels --require-hashes -r /tmp/requirements.lock --target /tmp/deps >/dev/null
+    docker run --rm "${fixture_network_options[@]}" --network "${project}_postgres" --user 999:999 -e "FP_FIXTURE_OPERATION=${operation:-live-operation}" -e FP_TEST_LIVE_RELEASE_CHANGE -e FP_TEST_LIVE_BROWSER -e FP_TEST_K3S -e FP_TEST_LIVE_NATIVE_UNINSTALL -e FP_TEST_LIVE_PURGE -e FP_TEST_LIVE_NATIVE_INSTALL -e FP_TEST_LIVE_NATIVE_WATCH -e FP_TEST_LIVE_NATIVE_RELEASES -e FP_TEST_LIVE_ENROLLMENT -e FP_TEST_LIVE_SERVICES         -v "$root:/live" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$PWD/contracts:/contracts:ro"         -v "$PWD/components/deployment-controller/tests:/tests:ro" -v "$PWD/components/gateway/tests:/gateway-tests:ro"         -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro"         -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" "$python" sh -ec         'python -m pip install --no-index --find-links /wheels --require-hashes -r /tmp/requirements.lock --target /tmp/deps >/dev/null
          PYTHONPATH=/tmp/deps:/gateway-tests python -Bu /tests/live_fixture.py "$@"' fixture "$@"
 }
 fixture prepare
@@ -150,11 +152,13 @@ start_native_watch() {
         source components/deployment-controller/tests/live_kube_readiness.sh
         if [[ "$enrollment" == 1 ]]; then
             source components/deployment-controller/tests/live_enrollment.sh
+            source components/deployment-controller/tests/live_services.sh
             prepare_workload_ca
         fi
         prepare_kubernetes
         if [[ "$enrollment" == 1 ]]; then prepare_kube_enrollment; fi
         prepare_kube_activation_authority
+        if [[ "$enrollment" == 1 ]]; then prepare_kube_services; fi
         start_kubernetes_reconcile native-reconciler watch-native-installs
         start_kube_activator native-activator "[watch-native-activation, kubernetes, org-live3]"
         kube -n fp-control wait --for=condition=Ready pod/native-reconciler --timeout=60s
@@ -165,8 +169,10 @@ start_native_watch() {
         local credentials=(-v "$root/workload-credentials:$root/workload-credentials:ro")
         if [[ "$enrollment" == 1 ]]; then
             source components/deployment-controller/tests/live_enrollment.sh
+            source components/deployment-controller/tests/live_services.sh
+            prepare_services_network
             prepare_enrollment
-            mapfile -t credentials < <(enrollment_options)
+            mapfile -t credentials < <(enrollment_options; services_options)
         fi
         local settings=(-v "$root/state:/state:ro" -e FP_REGISTRY_ORIGIN=https://client:8443
             -e FP_REGISTRY_CA_FILE=/state/ca.crt -e FP_CONTROLLER_ISSUER=controller -e FP_CONTROLLER_KEY_ID=key-1
@@ -298,6 +304,7 @@ if [[ "$native_watch" == 1 ]]; then
     if [[ "$enrollment" == 1 && "$native_target" == kubernetes ]]; then verify_kube_enrollment "$principal"
     elif [[ "$enrollment" == 1 ]]; then verify_enrollment "$principal"; verify_dynamic_route
     elif [[ "$native_target" == compose ]]; then verify_native_workspace; fi
+    if [[ "$enrollment" == 1 ]]; then verify_services; fi
     if [[ "$native_releases" == 1 ]]; then
         release_from_browser upgrade 2
         release_from_browser rollback 3

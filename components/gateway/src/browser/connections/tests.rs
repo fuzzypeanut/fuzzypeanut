@@ -27,6 +27,7 @@ fn destination() -> Value { json!({"destinationId":"queue-1","label":"Support","
 struct World {
     sides: Mutex<Value>,
     grants: Mutex<Value>,
+    names: Mutex<Value>,
     destination: Mutex<(u16, Value)>,
     /// Without the permission to connect applications, without access to applications, and a provider that is silent.
     stranger: AtomicBool,
@@ -46,6 +47,7 @@ impl World {
                 "providers":[{"pluginId":TRACKER,"name":"Tracker","installation":3,"candidate":candidate,"version":"1.0.0","path":ROUTE,"selected":true,
                     "operations":[operation("/destinations/{id}", "browser"), operation("/destination", "call")]}]})),
             grants: Mutex::new(json!([grant("requested")])),
+            names: Mutex::new(json!({})),
             destination: Mutex::new((200, destination())),
             stranger: AtomicBool::default(), outsider: AtomicBool::default(), silent: AtomicBool::default(),
             lost: AtomicBool::default(), asked: Mutex::default(),
@@ -66,7 +68,7 @@ impl World {
             "/internal/v1/identity/workloads/readiness-proof" => Json(input).into_response(),
             "/.well-known/fp/readiness" => Json(json!({"proof":"ready"})).into_response(),
             "/api/v1/authorization/check" => Json(json!({"decision":if self.outsider.load(Ordering::Acquire) { "deny" } else { "allow" }})).into_response(),
-            GRANTS if parts.method == Method::GET => allowed(json!({"grants":*self.grants.lock().unwrap()})),
+            GRANTS if parts.method == Method::GET => allowed(json!({"grants":*self.grants.lock().unwrap(),"names":*self.names.lock().unwrap()})),
             GRANTS if self.lost.swap(false, Ordering::AcqRel) => StatusCode::BAD_GATEWAY.into_response(),
             GRANTS => allowed(json!({"grant":grant("requested")})),
             CONFIRM => {
@@ -279,6 +281,14 @@ async fn the_list_shows_names_and_labels_and_does_not_wait_for_a_silent_provider
     assert_eq!((&first["consumerName"], &first["providerName"], &first["destinationLabel"]), (&json!("Mail"), &json!(TRACKER), &json!("Support")));
     assert!(world.asked("/internal/v1/identity/delegations").iter().all(|asked| asked["resourceType"] != "platform.route" || asked["onBehalf"] == false));
     assert_eq!((&first["grant"]["state"], &second["grant"]["state"], &second["grant"]["reason"]), (&json!("valid"), &json!("paused"), &json!("SET_ASIDE")));
+    assert_eq!(first.get("requesterName"), None);
+    let named = async |name: &str| {
+        *world.names.lock().unwrap() = json!({"33333333-3333-4333-8333-333333333333":name});
+        send(&app, list()).await.1["connections"][0]["requesterName"].clone()
+    };
+    assert_eq!(named("Ada Example").await, "Ada Example");
+    // A name that could deceive the reader is not shown. The ID is there in any case.
+    assert_eq!(named("Ada\u{202e}elpmaxE").await, Value::Null);
     world.silent.store(true, Ordering::Release);
     let (status, found) = send(&app, list()).await;
     assert_eq!((status, found["connections"][0].get("destinationLabel")), (200, None));

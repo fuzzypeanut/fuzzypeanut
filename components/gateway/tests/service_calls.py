@@ -5,6 +5,7 @@ second capability has operations of every kind, so that the edges can be tried t
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from datetime import datetime
 from hashlib import sha256
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,7 +39,7 @@ def tools_contract():
         return {**value, "x-fp-service-call": kind} if kind else value
     return {"openapi": "3.1.0", "info": {"title": "Tools", "version": "1.0.0"}, "paths": {
         "/echo": {"post": operation("call")}, "/chain": {"post": operation("call")}, "/hold": {"post": operation("call")},
-        "/slow": {"get": operation("call")}, "/status/{code}": {"get": operation("call")},
+        "/lost": {"post": operation("call")}, "/slow": {"get": operation("call")}, "/status/{code}": {"get": operation("call")},
         "/member/{action}": {"post": operation("member")}, "/private": {"get": operation()}}}
 
 
@@ -145,7 +146,7 @@ class Application:
 def exercise(folder, organization, registry_command, registry_runtime, catalog, plugins, disable):
     """PLUGINS has the ID of each package by its short name. DISABLE withdraws the approval of one."""
     tls = ssl.create_default_context(cafile=CA)
-    keys = {name: Ed25519PrivateKey.generate() for name in ("registry", "identity", "services", "delegate", "provider", "administration")}
+    keys = {name: Ed25519PrivateKey.generate() for name in ("registry", "identity", "services", "delegate", "provider", "administration", "names", "writer", "reader")}
     files = {name: public_key(key, folder / f"live-{name}.pub") for name, key in keys.items()}
 
     def database(number, component, role):
@@ -180,9 +181,13 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             await_ready(process, f"https://localhost:{port}/health/ready", tls)
             return process
 
-        registry = subprocess.Popen([registry_command, "serve-handoff"], env=dict(registry_runtime, FP_REGISTRY_LISTEN="127.0.0.1:8443"))
-        stack.callback(registry.wait)
-        stack.callback(registry.terminate)
+        def start_registry():
+            process = subprocess.Popen([registry_command, "serve-handoff"], env=dict(registry_runtime, FP_REGISTRY_LISTEN="127.0.0.1:8443"))
+            stack.callback(process.wait)
+            stack.callback(process.terminate)
+            return process
+
+        registry = start_registry()
 
         def resolve(plugin):
             path = f"/api/v1/plugins/{plugin}"
@@ -205,13 +210,26 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
                                              routes[name]["destination"]["workloadIdentity"])
         courier, desk, helpdesk, single = (applications[name] for name in ("courier", "desk", "helpdesk", "single"))
 
+        # Audit, with the key of Authorization as its only writer
+        audit, audit_admin = "/app/fp-audit", dict(os.environ, FP_DATABASE_URL_FILE=str(database("first", "audit", "migration")))
+        subprocess.run([audit, "migrate"], env=audit_admin, check=True)
+        trust = {f"live-{name}": {"public_key_file": files[name], "scopes": [scope]} for name, scope in (("writer", "audit:write"), ("reader", "audit:read"))}
+        for name, entry in trust.items():
+            subprocess.run([audit, "workload-key", "admit", "fixture", name, entry["public_key_file"]], env=audit_admin, check=True)
+        trust["live-writer"]["keys"] = {"default": trust["live-writer"].pop("public_key_file")}  # The writer names its key.
+        (folder / "live-audit-trust").write_text(json.dumps(trust))
+        start_audit = lambda: run(audit, 8448, FP_DATABASE_URL_FILE=database("first", "audit", "runtime"), FP_AUDIT_LISTEN="127.0.0.1:8448",
+            FP_WORKLOAD_TRUST_FILE=folder / "live-audit-trust")
+        audit_service = start_audit()
+
         # Identity: members with sessions, the Gateway, and the applications' readiness keys
         identity_admin = dict(os.environ, FP_DATABASE_URL_FILE=str(database("second", "identity", "migration")))
         identity = "/app/fp-identity"
         subprocess.run([identity, "migrate"], env=identity_admin, check=True)
         trust = {"live-gateway": {"public_key_file": files["identity"], "scopes": ["identity:delegate", "identity:delegate-on-behalf", "identity:inspect"]},
                  "admin-gateway": {"public_key_file": files["administration"], "scopes": ["identity:delegate", "identity:inspect"]},
-                 "live-provider": {"public_key_file": files["provider"], "scopes": ["identity:establish"]}}
+                 "live-provider": {"public_key_file": files["provider"], "scopes": ["identity:establish"]},
+                 "fp.authorization": {"public_key_file": files["names"], "scopes": ["identity:project-sharing-account-names"]}}
         for name, application in applications.items():
             trust[application.identity] = {"public_key_file": public_key(application.key, folder / f"live-{name}.pub"),
                                            "scopes": ["identity:workload-readiness"]}
@@ -228,9 +246,10 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         members = [operator("create-user", f"Member {number}") for number in range(3)]
         for number, member in enumerate(members):
             operator("link", "live", f"member-{number}", member)
-        run(identity, 8444, FP_DATABASE_URL_FILE=database("second", "identity", "runtime"), FP_IDENTITY_LISTEN="127.0.0.1:8444",
+        start_identity = lambda: run(identity, 8444, FP_DATABASE_URL_FILE=database("second", "identity", "runtime"), FP_IDENTITY_LISTEN="127.0.0.1:8444",
             FP_WORKLOAD_TRUST_FILE=folder / "live-identity-trust", FP_DELEGATION_ISSUER="live-delegate",
             FP_DELEGATION_KEY_FILE=private_key(keys["delegate"], folder / "live-delegate.pem", Encoding.PEM))
+        identity_service = start_identity()
 
         # Authorization: the members' rights and the applications' keys, admitted as the deployment controller does it
         authorization, admin = "/app/fp-authorization", dict(os.environ, FP_DATABASE_URL_FILE=str(database("third", "authorization", "migration")))
@@ -262,9 +281,16 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             pem = application.key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
             assert state.execute("SELECT admit_controller_workload_key(%s,%s,'authorization:sharing-directory',%s,%s,'fixture')",
                                  (application.identity, "".join(pem.split()), organization, plugins[name])).fetchone() == ("ADMITTED",)
-        run(authorization, 8445, FP_DATABASE_URL_FILE=database("third", "authorization", "runtime"), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445",
+        (folder / "live-directory").write_text("[]")
+        (folder / "live-cursor").write_bytes(os.urandom(32))
+        start_authorization = lambda: run(authorization, 8445, FP_DATABASE_URL_FILE=database("third", "authorization", "runtime"), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445",
             FP_WORKLOAD_TRUST_FILE=folder / "live-authorization-trust", FP_INSTALLATION_CEILING_FILE=folder / "live-ceiling",
-            FP_DELEGATION_ISSUER="live-delegate", FP_SETTINGS_GATEWAY_ISSUER="admin-gateway")
+            FP_DELEGATION_ISSUER="live-delegate", FP_SETTINGS_GATEWAY_ISSUER="admin-gateway",
+            FP_SHARING_DIRECTORY_ADMISSION_FILE=folder / "live-directory", FP_SHARING_IDENTITY_ORIGIN="https://localhost:8444", FP_SHARING_IDENTITY_CA_FILE=CA,
+            FP_SHARING_IDENTITY_KEY_FILE=private_key(keys["names"], folder / "live-names.pem", Encoding.PEM), FP_SHARING_CURSOR_KEY_FILE=folder / "live-cursor",
+            FP_AUDIT_ORIGIN="https://localhost:8448", FP_AUDIT_CA_FILE=CA, FP_AUDIT_ISSUER="live-writer",
+            FP_AUDIT_KEY_FILE=private_key(keys["writer"], folder / "live-writer.pem", Encoding.PEM))
+        authorization_service = start_authorization()
 
         # The Gateway and the applications
         client = folder / "live-client.pem"
@@ -290,8 +316,9 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
             server = stack.enter_context(application.server())
             Thread(target=server.serve_forever, daemon=True).start()
             stack.callback(server.shutdown)
-        gateway = stack.enter_context(service("/app/fp-gateway", dict(os.environ, FP_GATEWAY_CONFIG_FILE=str(folder / "live-gateway.json"),
+        start_gateway = lambda: stack.enter_context(service("/app/fp-gateway", dict(os.environ, FP_GATEWAY_CONFIG_FILE=str(folder / "live-gateway.json"),
             FP_GATEWAY_LISTEN="127.0.0.1:8446", FP_GATEWAY_SERVICES_LISTEN="127.0.0.1:8449")))
+        gateway = start_gateway()
         for _ in range(100):
             assert gateway.poll() is None
             try:
@@ -390,7 +417,8 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         refused = page("POST", path + "/confirm", revision, 8447, member=1)
         assert refused[0] == 403, refused
         status, shown = page("GET", administration, port=8447)
-        assert status == 200 and [item["destinationLabel"] for item in shown["connections"]] == ["Support"], (status, shown)
+        assert status == 200 and [(item["destinationLabel"], item["requesterName"]) for item in shown["connections"]] == [("Support", "Member 0")], (status, shown)
+        assert "Member 0" not in json.dumps(page("GET", base)[1]), "an application learns no name"
         fails(Refused, "CALL_DENIED", onwards, given())
         assert onwards(delegation(people[0], "desk")).json()["member"] == members[0]
         policy(1, desk_allowed=False)
@@ -531,11 +559,82 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         assert helpdesk.services.call(mail_helpdesk, "GET", "/deliveries/1/parts/body?offset=0&length=9").body == b"the part."
         print("PASS live: calls over the limit are refused at once, members keep their share, and everything is free again afterwards")
 
+        # Each service ends without a warning and comes back. Nothing is granted while it is away.
+        def end(process):
+            process.kill()
+            process.wait(10)
+
+        def restarted(name, process, start):
+            of_member = delegation(session(0), "courier")
+            if name == "Identity":
+                # Its loss leaves calls by a grant alone; a member's call needs it.
+                end(process)
+                fails(Retry, "PLATFORM_UNAVAILABLE", courier.services.call_for_member, of_member, plugins["desk"], TOOLS, 1, "POST",
+                      "/member/lost", body=b"x")
+                assert courier.services.call(tools, "POST", "/echo").json()["member"] is None
+            else:
+                running(lambda: end(process), f"the loss of {name}")
+                fails(Retry, "PLATFORM_UNAVAILABLE", courier.services.call, tools, "POST", "/lost")
+            process, limit = start(), time.monotonic() + 15
+            while True:
+                try:
+                    courier.services.call(tools, "POST", "/echo")
+                    for_member("echo", session(0))
+                    break
+                except (Retry, Unavailable, OSError):
+                    assert process.poll() is None and time.monotonic() < limit, f"no call after the return of {name}"
+                    time.sleep(.2)
+            assert courier.services.grant_states([tools]).allows(tools)
+            print(f"PASS live: without {name} {'a call for a member' if name == 'Identity' else 'a call by grant'} gets PLATFORM_UNAVAILABLE, "
+                  "and after its return calls work with the same grant")
+            return process
+
+        state.execute("DELETE FROM service_call_rate")
+        # Audit is away the whole time. Calls do not need it.
+        end(audit_service)
+        registry = restarted("the Registry", registry, start_registry)
+        authorization_service = restarted("Authorization", authorization_service, start_authorization)
+        gateway = restarted("the Gateway", gateway, start_gateway)
+        identity_service = restarted("Identity", identity_service, start_identity)
+        away = grant(TOOLS, destination="away", directions=("call",))
+
         # A disabled application, and a withdrawn key
+        assert desk.services.grant_states([]).application_active
         running(lambda: disable("desk"), "disabling the provider")
         assert courier.services.grant_states([tools]).grants[0].reason == "PROVIDER_INACTIVE"
         fails(Unavailable, "PROVIDER_INACTIVE", courier.services.call, tools, "POST", "/echo")
-        assert not desk.services.grant_states([tools]).application_active
+        assert not desk.services.grant_states([tools]).application_active and not desk.services.grant_states([]).application_active
+        assert courier.services.grant_states([]).application_active
         subprocess.run([authorization, "workload-key", "withdraw", "fixture", courier.identity, str(folder / "live-courier.pub")], env=admin, check=True)
         fails(Retry, "PROOF_INVALID", courier.services.providers, "fp.mail.receiver", 1)
         print("PASS live: a disabled provider is named as the reason, and a withdrawn key can ask nothing")
+
+        # Nothing else calls these operations, so a request that arrived late would be seen here too.
+        assert not [operation for _, operation, _ in desk.seen if operation in ("/lost", "/member/lost")]
+        print("PASS live: no call that was made while a service was away has reached the provider")
+
+        # The records arrive once Audit is back, in the ledger of their organization
+        waiting = {row[0] for row in state.execute("SELECT event_id::text FROM service_event WHERE delivered_at IS NULL")}
+        of_away = {row[0] for row in state.execute("SELECT event_id::text FROM service_event WHERE grant_id=%s", (away,))}
+        assert len(of_away) == 2 and of_away <= waiting, (of_away, waiting)
+        audit_service = start_audit()
+        limit = time.monotonic() + 30
+        while state.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NULL").fetchone()[0]:
+            assert time.monotonic() < limit, state.execute("SELECT action,code,refusal FROM service_event WHERE delivered_at IS NULL").fetchall()
+            time.sleep(.2)
+        proof = signed(keys["reader"], {"iss": "live-reader", "sub": members[0], "aud": "fp.audit", "scope": "audit:read", "organization_id": organization})
+        status, page_of = ask(8448, f"/api/v1/audit/records?organizationId={organization}&limit=100", proof, method="GET")
+        assert status == 200, page_of
+        records = {item["id"]: item for item in page_of["items"]}
+        stored = state.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code,occurred_at FROM service_event").fetchall()
+        assert set(records) == {row[0] for row in stored}, (len(records), len(stored))
+        for event, action, found_grant, consumer, provider, actor, code, occurred in stored:
+            record, refused = records[event], action == "fp.services.call"
+            assert (record["action"], record["target"], record.get("code"), record["outcome"]) == (
+                action, found_grant or consumer, code, "denied" if refused else "success"), record
+            assert record["actorId"] == (actor or (consumer if refused else "fp.authorization")), record
+            assert datetime.fromisoformat(record["occurredAt"]) == occurred, (record, occurred)
+            if not refused:
+                assert (record["consumer"], record["provider"]) == (consumer, provider), record
+        assert {"fp.services.grant.confirm", "fp.services.grant.withdraw", "fp.services.call"} <= {item["action"] for item in records.values()}
+        print(f"PASS live: Audit has all {len(records)} records about grants and refused calls, {len(waiting)} of them from the time when it was away")

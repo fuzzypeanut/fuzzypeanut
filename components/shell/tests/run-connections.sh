@@ -19,5 +19,5 @@ run() { # TEST [DOCKER OPTION...]
         -v "$PWD/components/shell/tests/$test:/fixture-test/$test:ro" --entrypoint timeout \
         "${FP_TEST_BROWSER_IMAGE:-fp-ci-browser:local}" 120 node "$test"
 }
-run connections.mjs
+for browser in chromium firefox; do run connections.mjs -e "FP_BROWSER=$browser"; done
 for browser in chromium firefox; do run content-picker-browser.mjs -e "FP_BROWSER=$browser"; done

@@ -169,7 +169,8 @@ case "${1:-}" in
       -v "$work/conformance:/deps" "$python" python -m pip install --disable-pip-version-check --no-cache-dir \
       --require-hashes -r /requirements.lock --target /deps
     docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/deps -v "$work/conformance:/deps:ro" \
-      -v "$PWD/contracts:/contracts:ro" "$python" python -B /contracts/conformance/validate.py
+      -v "$PWD/contracts:/contracts:ro" "$python" \
+      sh -ec 'python -B /contracts/conformance/validate.py; python -B /contracts/services/conformance/selftest.py'
     docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/work/components/sdk-python \
       -v "$PWD:/work:ro" -w /work "$python" python -B -m unittest discover -s components/sdk-python/tests -p test_wire.py
     mkdir -p "${RUNNER_TEMP:?}/fp-npm" "$work/packages"
@@ -334,7 +335,9 @@ case "${1:-}" in
       --only-binary=:all: --require-hashes -r /tests/requirements.lock --dest /wheels
     k3s=0
     if [[ "$default_app" == k3s ]]; then k3s=1; fi
-    FP_TEST_K3S=$k3s FP_TEST_CONNECTED=1 FP_TEST_LIVE_READINESS=1 FP_TEST_LIVE_NATIVE_INSTALL=1 \
+    # The workload takes part in calls between applications (PRD 0100). FP_TEST_LIVE_SERVICES=0: one that does not.
+    FP_TEST_LIVE_SERVICES="${FP_TEST_LIVE_SERVICES:-1}" \
+      FP_TEST_K3S=$k3s FP_TEST_CONNECTED=1 FP_TEST_LIVE_READINESS=1 FP_TEST_LIVE_NATIVE_INSTALL=1 \
       FP_TEST_LIVE_NATIVE_WATCH=1 FP_TEST_LIVE_ENROLLMENT=1 FP_LIVE_IMAGE_TAG="$fixture_image" \
       FP_LIVE_BLOBS="$work/oci/blobs/sha256" FP_LIVE_IMAGE_FILE="$work/oci/image" FP_TEST_WHEELS="$work/wheels" \
       FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local FP_TEST_CONTROLLER_IMAGE=fp-ci-deployment-controller:local \

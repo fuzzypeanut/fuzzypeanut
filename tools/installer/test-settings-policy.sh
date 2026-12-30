@@ -57,6 +57,21 @@ audit.write_text(json.dumps(current))
 subprocess.run(["python","/configure.py","audit-writers"],check=True)
 assert "audit:diagnosis" not in json.loads(audit.read_text())["owner-admin"]["scopes"]
 print("PASS",os.environ["FP_TARGET"],"diagnosis trust upgrade preserves scoped and withdrawn authority")
+# Authorization has a writer key of its own, also in an installation from before PRD 0100, and a second run keeps it.
+writer, name = Path("/owner/authorization/audit.key"), "owner-authorization-audit"
+first = writer.read_bytes()
+writer.unlink()
+for file in (Path("/owner/operator",name+".pem"), Path("/owner/operator",name+".pub"), Path("/owner/audit",name+".pub")): file.unlink(missing_ok=True)
+older = json.loads(audit.read_text())
+del older[name]
+audit.write_text(json.dumps(older))
+subprocess.run(["python","/configure.py","audit-writers"],check=True)
+created = writer.read_bytes()
+assert created != first and json.loads(audit.read_text())[name] == {"keys":{"default":f"/run/fp/{name}.pub"},"scopes":["audit:write"]}
+subprocess.run(["python","/configure.py","audit-writers"],check=True)
+assert writer.read_bytes() == created and writer.stat().st_gid == 999 and writer.stat().st_mode & 0o007 == 0
+assert subprocess.check_output(["openssl","pkey","-in",writer,"-pubout"]) == Path("/owner/audit",name+".pub").read_bytes()
+print("PASS",os.environ["FP_TARGET"],"Authorization gains its Audit writer key once")
 # Each fp_auth has the public key of its own Gateway, also in an installation from before this file.
 keys = {"fp-auth":"owner-app","admin-auth":"owner-admin"}
 for upgraded in (False,True):

@@ -127,10 +127,15 @@
     <p class="fp-hint">Technical detail: <code>{item.grant.interface}</code>, version {item.grant.major}</p></dd></div>
 {/snippet}
 
+{#snippet requester({grant, requesterName}: Connection)}
+  <p>{at(grant.createdAt)} by {grant.createdBy === actor ? 'you' : requesterName ?? 'another account'}</p>
+  {#if grant.createdBy !== actor}<p class="fp-hint">Account ID: <code>{grant.createdBy}</code></p>{/if}
+{/snippet}
+
 {#snippet entry(item: Connection)}
   {@const {grant} = item}
   <li>
-    <h4>{item.consumerName} to {item.providerName}</h4>
+    <h4>{item.consumerName} to {item.providerName}{#if item.destinationLabel}, {item.destinationLabel}{/if}</h4>
     <dl>
       {@render facts(item)}
       <div><dt>State</dt><dd>
@@ -140,8 +145,7 @@
         {#if grant.lastFailureAt}<p>A call failed {at(grant.lastFailureAt)}.{#if grant.lastFailureCode}
           <br><span class="fp-hint">Technical detail: <code>{grant.lastFailureCode}</code></span>{/if}</p>{/if}</dd></div>
       <div><dt>Requested</dt><dd>
-        <p>{at(grant.createdAt)} by {grant.createdBy === actor ? 'you' : 'another account'}</p>
-        {#if grant.createdBy !== actor}<p class="fp-hint">Account ID: <code>{grant.createdBy}</code></p>{/if}
+        {@render requester(item)}
         {#if grant.state === 'requested' && grant.expiresAt}<p>The request expires {at(grant.expiresAt)}.</p>{/if}</dd></div>
     </dl>
     {#if grant.state !== 'withdrawn'}
@@ -183,7 +187,7 @@
   {#if review}
     {@const item = review.item}
     {@const requested = item.grant.state === 'requested'}
-    <dl>{@render facts(item)}</dl>
+    <dl>{@render facts(item)}<div><dt>Requested</dt><dd>{@render requester(item)}</dd></div></dl>
     <div id="connection-effect">
       <p>This applies to the organization {organizationName}.</p>
       {#if review.confirming}
