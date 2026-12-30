@@ -37,6 +37,7 @@
   import Publishers from './Publishers.svelte'
   import Sources from './Sources.svelte'
   import CapabilityProviders from './CapabilityProviders.svelte'
+  import ApplicationConnections from './ApplicationConnections.svelte'
   import Available from './Available.svelte'
   import PersonalApplication from './PersonalApplication.svelte'
   import Enrollment from './Enrollment.svelte'
@@ -60,10 +61,11 @@
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
   import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
   import {importApplication} from './application-module'
+  import {applicationServices} from './application-services'
   import {reloadWhenClosed} from './reload'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'providers' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'providers' | 'connections' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   // An invitation link (#invitation=CODE) opens enrollment with its code; the fragment never reaches a server.
@@ -687,6 +689,7 @@
             return true
           },
           actions: Object.freeze({mount: mountActions, subscribeProviders}),
+          services: applicationServices({organization: org, consumer: plugin!, signal: controller.signal}),
           ...(action ? {action} : {}),
           organization: org, signal: controller.signal, user: Object.freeze({actorId: actor!}),
           request: <T,>(path: string, options: RequestInit = {}) => {
@@ -921,6 +924,7 @@
             <NavItem label="Sources" icon="applications" active={view === 'sources'} onclick={() => view = 'sources'} />
             <NavItem label="Publishers" icon="applications" active={view === 'publishers'} onclick={() => view = 'publishers'} />
             <NavItem label="Capability providers" icon="applications" active={view === 'providers'} onclick={() => view = 'providers'} />
+            <NavItem label="Connections between applications" icon="applications" active={view === 'connections'} onclick={() => view = 'connections'} />
           {/if}
         {:else}
           {#snippet applicationLink(application: ApplicationSummary)}
@@ -1159,6 +1163,8 @@
       {#key organization}<Publishers {organization} />{/key}
     {:else if view === 'providers' && methods?.pluginAdministration}
       {#key organization}<CapabilityProviders {organization} />{/key}
+    {:else if view === 'connections' && methods?.pluginAdministration}
+      {#key organization}<ApplicationConnections {organization} />{/key}
     {:else if view === 'accounts' && methods?.accountAdministration}
       <Accounts enrollmentAvailable={!!methods.invitations} resetAvailable={!!methods.localEnrollment}
         roleAdministrationAvailable={methods.accountRoleAdministration} providerStepUp={methods.administratorStepUp === 'provider'} />

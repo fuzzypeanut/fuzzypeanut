@@ -105,6 +105,8 @@ These are new:
 - Settings v1 is new, as the namespace `pluginSettings`. The namespace `settings` holds the combining rules for overrides and limits.
 - Authorization v1, in `@fuzzypeanut/sdk/authorization`: `checkSettingsPermission` and `checkDiagnosisGroupAccess`. `checkApplicationAccess` is only in the Rust and Python SDKs.
 - `MountContext` has `actions` and `action` for [contextual actions](../contracts/contextual-actions-v1.md). `discovery.applications` also returns the actions and their points.
+- `MountContext` has `services` for [requests of the member to other applications](../contracts/services/v1.md#in-the-members-browser). `serviceGrants` lists, requests and withdraws grants in the page of an application, and `connections` is their counterpart for the Administrative Shell.
+- `@fuzzypeanut/sdk/services` is for the backend of a plugin and has the same calls as the Rust and Python SDKs. The file `src/services.ts` imports nothing, so a backend without the package can keep an unchanged copy of it.
 - `ApiError` has `limitConfirmation`, `limitRange` and `deletionConfirmation` for the 409 answers of Settings v1.
 - New helpers: `capabilityPath`, `capabilityAvailability`, `exportAudit`, and `registerWorkWithAI` with `aiCapabilities`. `readAudit` takes an optional filter and `administration.inviteAccount` an optional organization.
 

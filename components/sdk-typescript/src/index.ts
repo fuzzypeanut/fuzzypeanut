@@ -7,7 +7,7 @@ export interface Session { actorId: string; expiresAt: string; displayName?: str
 export interface LocalCredentials { login: string; password: string; code: string }
 
 export {ApiError, capabilityPath, isCanonicalApiPath, OUTCOME_UNKNOWN, PAGE_LIMIT, pageLimit, pages, request, type OperationOptions, type Page} from './transport.js'
-import {ApiError} from './transport.js'
+import {ApiError, request} from './transport.js'
 import * as shell from './shell.js'
 import * as appearance from './appearance.js'
 export {shell, appearance}
@@ -112,11 +112,83 @@ export interface MountContext {
     /** Current member-authorized contributors to this host's point, once per provider. Returns an unsubscribe function. */
     subscribeProviders?: (point: string, listener: (providers: readonly string[]) => void) => () => void
   }
+  /** Requests of the member to other applications. Absent where the module may not make any, as in a dialog of another application. */
+  services?: ApplicationServices
   /** A one-shot contextual action this application contributed and the member chose. The values are untrusted input. */
   action?: Readonly<{handler: string; values: Readonly<Record<string, string>>}>
   signal: AbortSignal
   request: <T>(relativePath: string, options?: RequestInit) => Promise<T>
 }
+
+/** Calls to other applications from a module, contracts/services/v1.md. They need the member's access and no grant. */
+export interface ApplicationServices {
+  /** The providers of an interface that this application consumes, for this member, read now. */
+  providers(interfaceId: string, major: number): Promise<{pluginId: string; name: string; version: string}[]>
+  /**
+   * A request for one of the interface's operations for browsers, with the status and body that the provider answers.
+   * Without that provider or operation it fails with the ApiError code PROVIDER_UNAVAILABLE or OPERATION_UNKNOWN before
+   * anything is sent. Reading the body fails when it is longer than `maxBytes`, at most and by default 4 MiB.
+   */
+  request(pluginId: string, interfaceId: string, major: number, path: string,
+    options?: RequestInit & {maxBytes?: number}): Promise<Response>
+}
+
+/** A grant for calls without a member, from one application to one destination of another. */
+export interface ServiceGrant {
+  grantId: string
+  revision: number
+  consumer: string
+  provider: string
+  interface: string
+  major: number
+  destinationId: string
+  directions: ('call' | 'return')[]
+  state: 'requested' | 'valid' | 'paused' | 'withdrawn'
+  reason?: string
+  createdAt: string
+  createdBy: string
+  confirmedAt?: string
+  confirmedBy?: string
+  /** Only for a request. */
+  expiresAt?: string
+  lastSuccessAt?: string
+  lastFailureAt?: string
+  lastFailureCode?: string
+}
+export type ServiceGrantRequest = Pick<ServiceGrant, 'consumer' | 'provider' | 'interface' | 'major' | 'destinationId' | 'directions'>
+/** A grant with the names that the Administrative Shell shows. The label needs this administrator's own access. */
+export interface Connection { grant: ServiceGrant; consumerName: string; providerName: string; destinationLabel?: string }
+
+function inOrganization(organization: string, options: RequestInit = {}): RequestInit {
+  return {...options, headers: {'X-FP-Organization': organization}}
+}
+function grantPath(base: string, grant: Pick<ServiceGrant, 'grantId' | 'revision'>): string {
+  return `${base}/${encodeURIComponent(grant.grantId)}?revision=${encodeURIComponent(grant.revision)}`
+}
+
+/** Grants in the page of an application, for a member with platform.connections.manage. Nothing here confirms one. */
+export const serviceGrants = {
+  list: async (organization: string, consumer?: string, signal?: AbortSignal): Promise<ServiceGrant[]> =>
+    (await request<{grants: ServiceGrant[]}>('/api/v1/services/grants' + (consumer === undefined ? '' : `?consumer=${encodeURIComponent(consumer)}`),
+      inOrganization(organization, {signal}))).grants,
+  /** Reuse the request ID to repeat a request whose answer was lost. */
+  request: (organization: string, requestId: string, wanted: ServiceGrantRequest, signal?: AbortSignal): Promise<ServiceGrant> =>
+    request('/api/v1/services/grants', inOrganization(organization, {method: 'POST', body: JSON.stringify({requestId, ...wanted}), signal})),
+  withdraw: (organization: string, grant: Pick<ServiceGrant, 'grantId' | 'revision'>, signal?: AbortSignal): Promise<ServiceGrant> =>
+    request(grantPath('/api/v1/services/grants', grant), inOrganization(organization, {method: 'DELETE', signal}))
+}
+
+/** The same grants in the Administrative Shell, the only place where one is confirmed. */
+export const connections = {
+  list: async (organization: string, signal?: AbortSignal): Promise<Connection[]> =>
+    (await request<{connections: Connection[]}>('/api/v1/admin/connections', inOrganization(organization, {signal}))).connections,
+  confirm: (organization: string, grant: Pick<ServiceGrant, 'grantId' | 'revision'>, signal?: AbortSignal): Promise<ServiceGrant> =>
+    request(`/api/v1/admin/connections/${encodeURIComponent(grant.grantId)}/confirm`,
+      inOrganization(organization, {method: 'POST', body: JSON.stringify({revision: grant.revision}), signal})),
+  withdraw: (organization: string, grant: Pick<ServiceGrant, 'grantId' | 'revision'>, signal?: AbortSignal): Promise<ServiceGrant> =>
+    request(grantPath('/api/v1/admin/connections', grant), inOrganization(organization, {method: 'DELETE', signal}))
+}
+
 export interface MountHandle { unmount(): void | Promise<void> }
 /** Reserved optional bindings in contracts/ai/v1.md. No inference API is implied. */
 export const aiCapabilities = Object.freeze([

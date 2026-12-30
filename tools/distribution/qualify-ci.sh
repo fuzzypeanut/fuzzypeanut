@@ -182,7 +182,7 @@ case "${1:-}" in
         npm ci
         npm run build
         ./node_modules/.bin/tsc --strict --noEmit --target ES2022 --module NodeNext tests/personal-settings.ts
-        node --test tests/wire.mjs
+        node --test tests/wire.mjs tests/services.mjs
         npm pack --pack-destination /packages
         for file in LICENSE NOTICE; do
             tar -xOzf /packages/fuzzypeanut-sdk-*.tgz "package/$file" | cmp "/work/$file" -

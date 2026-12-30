@@ -11,6 +11,10 @@
     "./authorization": {
       "types": "./dist/authorization.d.ts",
       "import": "./dist/authorization.js"
+    },
+    "./services": {
+      "types": "./dist/services.d.ts",
+      "import": "./dist/services.js"
     }
   },
   "files": [
