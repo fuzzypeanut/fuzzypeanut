@@ -20,7 +20,7 @@ The platform services were read only where an application depends on them. Known
 
 ## State of the findings
 
-The state is that of the commits pinned for 1.0.0 on 2026-12-30: Contacts `36cc937`, Calendar `6165327`, Files `d337bdf`, Documents `a9b3bf2`, Spreadsheets `26299b0`, Presentations `ca386d2` and Mail `b1a87bd`. For this page an AI agent compared each finding with the changes and the code at the commits pinned on 2026-12-29. Documents, Spreadsheets and Presentations changed once more after that. An AI agent also read these last changes, in the services and in the web code, and compared them with the findings. None of them changes a state below. That is not a second review of the whole application.
+The state is that of the commits pinned for 1.0.0 on 2026-12-30: Contacts `36cc937`, Calendar `6165327`, Files `d337bdf`, Documents `ba8f470`, Spreadsheets `be690b3`, Presentations `4952bba` and Mail `b1a87bd`. For this page an AI agent compared each finding with the changes and the code at the commits pinned on 2026-12-29. Documents, Spreadsheets and Presentations changed twice more after that. An AI agent also read these last changes, in the services and in the web code, and compared them with the findings. None of them changes a state below. That is not a second review of the whole application.
 
 ### Important findings
 
