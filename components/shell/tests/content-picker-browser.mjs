@@ -1,6 +1,5 @@
 // PRD 0101 and 0103: the built Shell mounts the picker of one application, or the assistant, for another one. The Gateway is simulated; the policy is
 // the one that components/gateway/src/browser.rs sends. FP_SHELL_DIST is the built Shell.
-// FP_CONTENT_MODULE can name the native module of a real provider, for the last test.
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {chromium, firefox} from 'playwright-core'

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # The browser tests connections.mjs (PRD 0100) and content-picker-browser.mjs (PRD 0101) with the built Shell.
+# With FP_TEST_DOCUMENTS_DIST, the dist directory of Documents' Web.Dockerfile, also document-draft-browser.mjs (PRD 0103).
 # FP_TEST_SHELL_DIST is its dist directory. Without it the files come from FP_TEST_SHELL_IMAGE. FP_TEST_SCREENSHOTS: an existing directory for pictures of the page.
 set -euo pipefail
 work=$(mktemp -d "${TMPDIR:-/tmp}/fp-connections.XXXXXXXX")
@@ -21,3 +22,8 @@ run() { # TEST [DOCKER OPTION...]
 }
 for browser in chromium firefox; do run connections.mjs -e "FP_BROWSER=$browser"; done
 for browser in chromium firefox; do run content-picker-browser.mjs -e "FP_BROWSER=$browser"; done
+if [[ -n "${FP_TEST_DOCUMENTS_DIST:-}" ]]; then
+    for browser in chromium firefox; do
+        run document-draft-browser.mjs -e "FP_BROWSER=$browser" -v "$FP_TEST_DOCUMENTS_DIST:/documents:ro"
+    done
+fi
