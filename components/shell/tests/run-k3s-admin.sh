@@ -154,13 +154,26 @@ YAML
     docker run --rm --network "container:$k3s" -v "$root:/fixture:ro" \
         -v "$PWD/components/deploy/helm/shell:/chart:ro" "$helm" install fp-admin /chart \
         -n fp-shell --kubeconfig /fixture/kubeconfig -f /fixture/admin-values.yaml --wait --timeout 120s
-    docker exec -d "$k3s" sh -c 'kubectl -n fp-shell port-forward service/fp-admin 8446:8443 >/tmp/fp-admin-forward 2>&1'
+    # The forward and the browser have a network of their own, not that of K3s. Interfaces and addresses change there, and
+    # Chromium then breaks off its open requests (ERR_NETWORK_CHANGED): in 14 of 240 tries the first page stayed without
+    # its sign-in form, in none of 120 this way. Three seconds without a change before the browser did not help.
+    ip=$(docker inspect --format "{{(index .NetworkSettings.Networks \"$k3s\").IPAddress}}" "$k3s")
+    forward="$k3s-forward"
+    docker create --name "$forward" --network "$k3s" -v "$root/kubeconfig:/kubeconfig:ro" --entrypoint kubectl "$cluster" \
+        --kubeconfig /kubeconfig --server "https://$ip:6443" -n fp-shell port-forward service/fp-admin 8446:8443 >/dev/null
+    docker network connect "${project}_postgres" "$forward"
+    docker start "$forward" >/dev/null
     for _ in $(seq 1 30); do
-        docker exec "$k3s" grep -q 'Forwarding from 127.0.0.1' /tmp/fp-admin-forward && break
+        docker logs "$forward" 2>&1 | grep -q 'Forwarding from 127.0.0.1' && break
         sleep 1
     done
-    docker exec "$k3s" grep 'Forwarding from 127.0.0.1' /tmp/fp-admin-forward
-    browser_network="container:$k3s"
+    docker logs "$forward" 2>&1 | grep 'Forwarding from 127.0.0.1' || { docker logs "$forward" >&2; return 1; }
+    browser_network="container:$forward"
+}
+# After a failed browser: what the way to the Gateway and the Gateway itself reported.
+k3s_browser_records() {
+    echo '== port-forward' >&2; docker logs "$forward" >&2 || true
+    echo '== Gateway' >&2; timeout 20 docker exec "$k3s" kubectl -n fp-shell logs deployment/fp-admin --timestamps --tail=100 >&2 || true
 }
 # PRD 0019 on Kubernetes: every OIDC adapter the fixture exported runs as a Restricted Pod from the adapter image, in
 # place of the fixture's own process. Like the suite chart's adapters it reads its Secret at /run/fp and reaches only

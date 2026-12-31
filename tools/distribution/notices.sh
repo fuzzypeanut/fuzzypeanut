@@ -8,6 +8,8 @@
 # Rust: cargo-about resolves the crates compiled for the target from Cargo.lock and applies the policy in
 # notices/about.toml; `cargo tree` independently lists the same graph, and the two must agree. The Rust standard
 # library notice and the musl package copyright come from the toolchain image the Dockerfile builds with.
+# Go: `go list` names the packages compiled for the target, from modules that go.sum verifies. Their license files must be
+# those reviewed in notices/go.toml. The SBOM check of describe_image.py compares the result with the binary's own list.
 # npm: the component's own Vite builds run from its lock file with a read-only plugin (notices/vite-modules.mjs) that
 # lists the packages in the bundle and their license texts, including code vendored inside a package (notices.mjs). A
 # package that ships no license file gets the SPDX standard text of its declared license (spdx-license-list), with
@@ -51,7 +53,7 @@ about_aarch64=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work/in" "$work/cargo"
+mkdir -p "$work/in" "$work/cargo" "$work/go"
 uid="$(id -u):$(id -g)"
 
 if [[ -f "$dir/Cargo.lock" ]]; then
@@ -86,6 +88,20 @@ if [[ -f "$dir/Cargo.lock" ]]; then
     '
 fi
 
+if [[ -f "$dir/go.mod" ]]; then
+    go=$(grep -om1 'golang@sha256:[0-9a-f]\{64\}' "$dir/Dockerfile")
+    docker run --rm --user "$uid" -e HOME=/tmp -e GOMODCACHE=/go-modules -e GOFLAGS='-mod=readonly -modcacherw' \
+        -e GOTOOLCHAIN=local -e CGO_ENABLED=0 -e GOOS=linux -e "GOARCH=$arch" \
+        -v "$dir:/src:ro" -v "$work/go:/go-modules" -v "$work/in:/out" -w /src "$go" sh -ec '
+        go list -deps -f "{{with .Module}}{{if not .Main}}{{.Path}}	{{.Version}}	{{.Dir}}	{{$.Dir}}	{{join $.EmbedFiles \"|\"}}{{end}}{{end}}" \
+            . tool | sed "/^$/d" >/out/go-packages.tsv
+        go env GOVERSION >/out/go-version.txt
+        cp "$(go env GOROOT)/LICENSE" /out/go-LICENSE
+        cp "$(go env GOROOT)/PATENTS" /out/go-PATENTS
+    '
+    [[ -s "$work/in/go-packages.tsv" ]] || { echo "$component: no Go modules were found." >&2; exit 1; }
+fi
+
 if [[ $# -gt 0 ]]; then
     mkdir -p "$work/tree"
     if $standalone; then
@@ -117,6 +133,6 @@ if [[ $# -gt 0 ]]; then
 fi
 
 mkdir -p "$work/tree"
-docker run --rm --network none --user "$uid" -v "$work/in:/in:ro" -v "$work/cargo:/cargo:ro" -v "$work/tree:/work:ro" \
+docker run --rm --network none --user "$uid" -v "$work/in:/in:ro" -v "$work/cargo:/cargo:ro" -v "$work/go:/go-modules:ro" -v "$work/tree:/work:ro" \
     -v "$source/LICENSE:/LICENSE:ro" -v "$source/NOTICE:/NOTICE:ro" -v "$tools:/tools:ro" -v "$output:/output" \
     -v "$source:/src:ro" "$python" python -I /tools/assemble.py --artifact "$component" --policy /tools/about.toml /in /output

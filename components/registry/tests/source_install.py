@@ -56,8 +56,10 @@ def pem(key, path):
 
 
 def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False,
-            key_id=KEY_ID, settings=(), configuration=False):
+            key_id=KEY_ID, settings=(), configuration=False, optional=()):
     def mutate(manifest):
+        manifest["permissions"]["requests"][:0] = [{**manifest["permissions"]["requests"][0], "id": permission,
+                                                    "optional": True} for permission in optional]
         if settings is None:
             manifest.pop("settings", None)
         else:
@@ -270,18 +272,18 @@ def request_state(request):
     return next((item for item in listed()["requests"] if item["requestId"] == request), None)
 
 
-def activate(request):
+def activate(request, refused=False):
     # TEST ADAPTER (not the deployment controller): records the running observation the controller reports after
     # provisioning and reconciling, then activates with an activation-scoped controller key, as module_fixture.py
     # does for the Shell browser suite. Enrollment and provisioning are increments 3 and 4.
     fence = sql("SELECT nonce::text FROM registry_execution_fence WHERE organization=%s AND request_id=%s",
                 (ORG, request))[0][0]
     sql("INSERT INTO registry_execution_observation (organization,request_id,target,state) "
-        "VALUES (%s,%s,'compose','running')", (ORG, request))
+        "VALUES (%s,%s,'compose','running') ON CONFLICT DO NOTHING", (ORG, request))
     public = sql("SELECT public_key FROM registry_controller_key WHERE issuer='fixture-install-activator' "
                  "AND organization=%s", (ORG,))[0][0]
     assert sql("SELECT registry_activate_runtime(%s,%s,%s,'compose','fixture-install-activator','default',%s,%s)",
-               (ORG, request, fence, public, int(time.time()) + 5)) == [(True,)]
+               (ORG, request, fence, public, int(time.time()) + 5)) == [(not refused,)]
 
 
 def executable(request):
@@ -554,7 +556,9 @@ try:
     # Ten mandatory consumers including the two-hop Report. Optional Beta must retain its route.
     readers = [package(f"org.example.reader{i}", "1.0.0", dependencies=[dict(dependency, optional=False)])
                for i in range(8)]
-    current_packages = [notes, notes2, heavy, forged, withdrawn, alpha, beta, reader, report, *readers]
+    # Like Documents: a database alone, no secret and no egress profile.
+    pages = package("org.example.pages", "1.0.0", database=True)
+    current_packages = [notes, notes2, heavy, forged, withdrawn, alpha, beta, reader, report, pages, *readers]
     write_index(current_packages, serial=3,
                 revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
@@ -663,6 +667,34 @@ try:
         return sql("SELECT count(*) FROM registry_intent WHERE organization=%s AND plugin='org.example.notes'",
                    (ORG,))[0][0]
     uninstall("org.example.notes", "notes-retained")
+
+    # The Shell's own Install names no inputs. After an uninstall it is offered for a package that was never provisioned
+    # and not for one that was, whether it ever ran (Ledger) or not (Pages). Those come back from the Available view.
+    def install_named(item):
+        status, view = post("catalog/install", {}, "catalog-install", ORG)
+        assert status == 200, view
+        offered = item.candidate in {entry["candidate"] for entry in view["packages"]}
+        reply = post("catalog/install", {"change": {
+            "requestId": str(uuid.uuid4()), "candidate": item.candidate, "architecture": "amd64",
+            "generation": view["generation"], "frontend": True, "grants": []}}, "catalog-install", ORG)
+        return offered, reply
+
+    # No permission is granted, so this offered package is refused for that and stays uninstalled.
+    assert install_named(notes2) == (True, (409, {"code": "GRANT_REQUIRED"})), "a package without provisioning"
+    confirmed = confirm("install", pages, review(pages)[1])
+    assert call(confirmed) == (200, {"requestId": confirmed["requestId"], "accepted": True})
+    until(lambda: request_state(confirmed["requestId"])["state"] == "pending", "the installation of Pages")
+    generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    s.catalog("revoke-approval", ORG, "org.example.pages", generation)
+    for item, name in ((heavy, "ledger"), (pages, "pages")):
+        plugin = item.manifest["id"]
+        assert sql("SELECT bool_and(snapshot ? 'provisioning') FROM registry_intent WHERE organization=%s AND plugin=%s",
+                   (ORG, plugin)) == [(True,)]
+        uninstall(plugin, name + "-retained")
+        assert install_named(item) == (False, (409, {"code": "CANDIDATE_UNKNOWN"})), plugin
+        assert offer(plugin)["operation"] == "install", plugin
+    print("PASS after an uninstall, a provisioned plugin is offered in the Available view alone, and a package that was "
+          "never provisioned keeps the Shell's own Install")
     before = history()
     retained = reinstall()
     assert history() == before + 1, "the earlier intents stay as history"
@@ -1172,33 +1204,35 @@ try:
                "registry_candidate p WHERE k.issuer='fixture-install-admin' AND k.organization=%s AND p.digest=%s",
                (ORG, ACTOR, legacy.candidate, json.dumps(legacy.manifest), ORG, verified)) == [("STAGED",)]
 
-    def run_change(operation, item, previous=None):
+    def run_change(operation, item, previous=None, refused=False):
         """Confirm OPERATION as the Shell does and activate it once the previous release's workload is removed."""
+        plugin = item.manifest["id"]
         named = {} if operation == "install" else {"operation": operation}
         status, view = post("catalog/install", named, "catalog-install", ORG)
         assert status == 200, view
         offered = next(entry for entry in view["packages"] if entry["candidate"] == item.candidate)
         command = {"requestId": str(uuid.uuid4()), "candidate": item.candidate, "architecture": "amd64",
                    "generation": view["generation"], "frontend": True,
-                   "grants": [permission["id"] for permission in offered["permissions"] if not permission["optional"]]}
+                   # The Shell names the required permissions first and then the optional ones that were ticked.
+                   "grants": [permission["id"] for permission in sorted(offered["permissions"],
+                                                                        key=lambda entry: entry["optional"])]}
         reply = post("catalog/install", {**named, "change": command}, "catalog-install", ORG)
         assert reply == (200, {"requestId": command["requestId"], "accepted": True}), (operation, reply)
         if previous:
             # TEST ADAPTER (not the deployment controller): the previous release's workload was removed.
             sql("UPDATE registry_execution_observation SET state='cleaned' WHERE organization=%s AND request_id=%s",
                 (ORG, previous))
-        activate(command["requestId"])
-        assert sql("SELECT candidate FROM registry_eligible_activation WHERE organization=%s "
-                   "AND plugin='org.example.legacy'", (ORG,)) == [(item.candidate,)]
+        activate(command["requestId"], refused)
+        assert sql("SELECT candidate FROM registry_eligible_activation WHERE organization=%s AND plugin=%s",
+                   (ORG, plugin)) == ([] if refused else [(item.candidate,)])
         return command["requestId"]
 
-    def disable_legacy():
+    def disable_legacy(plugin="org.example.legacy"):
         generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
-        disabling = {"plugin": "org.example.legacy", "requestId": str(uuid.uuid4()), "generation": generation}
+        disabling = {"plugin": plugin, "requestId": str(uuid.uuid4()), "generation": generation}
         status, reply = post("catalog/administration", {"disable": disabling}, "catalog-admin", ORG)
         assert status == 200, reply
-        assert not sql("SELECT 1 FROM registry_eligible_activation WHERE organization=%s "
-                       "AND plugin='org.example.legacy'", (ORG,))
+        assert not sql("SELECT 1 FROM registry_eligible_activation WHERE organization=%s AND plugin=%s", (ORG, plugin))
 
     def unaffected():
         """The application is listed once, without the withdrawn route, and both of its routes still resolve."""
@@ -1272,6 +1306,71 @@ try:
           "and command line; another package under its version is still refused")
     print("PASS a package admitted before declarations were required and configuration v1 was withdrawn keeps running over the migration "
           "and a restart, and is disabled, enabled, upgraded and rolled back")
+
+    # An approval names its permissions in the Shell's order, which is not the sorted order of the intent.
+    several_id = "org.example.several"
+    several, newer = (package(several_id, version, optional=["org.example.several.administer", "org.example.several.audit"],
+                              **third) for version in ("1.0.0", "1.1.0"))
+    for item in (several, newer):
+        for hex_ in item.needed():
+            if not (s.STORE / hex_).exists():
+                (s.STORE / hex_).write_bytes(item.blobs[hex_])
+        status, reply = admit(item)
+        assert status == 200 and reply["candidate"] == item.candidate, reply
+
+    def approved():
+        return sql("SELECT p.grants,i.snapshot->'grants' FROM registry_approval p JOIN registry_intent i "
+                   "USING (organization,plugin) WHERE p.organization=%s AND p.plugin=%s "
+                   "ORDER BY i.organization_generation DESC LIMIT 1", (ORG, several_id))[0]
+
+    running = run_change("install", several)
+    named, requested = approved()
+    assert named != requested and sorted(named) == requested and len(named) == 3, (named, requested)
+    disable_legacy(several_id)
+    running = run_change("enable", several, running)
+    running = run_change("upgrade", newer, running)
+    running = run_change("rollback", several, running)
+    route = f"/{several.manifest['registrations']['routes'][0]['prefix'].split(several_id, 1)[1].strip('/')}".rstrip("/")
+    assert route_status(several_id, route) == 200
+
+    # As it was before migration 0048: refused, until the platform update runs the migration.
+    history = (migrations / "0011_release_history.sql").read_text()
+    for opening, closing in (("CREATE OR REPLACE VIEW registry_eligible_activation", ";"),
+                             ("CREATE OR REPLACE FUNCTION registry_activate_runtime(", "$$;")):
+        start = history.index(opening)
+        sql(history[start:history.index(closing, start) + len(closing)], None)  # The function contains a %.
+    sql("DROP FUNCTION registry_same_permissions(jsonb,jsonb)")
+    assert sql("DELETE FROM _sqlx_migrations WHERE description='permission order' RETURNING success") == [(True,)]
+    disable_legacy(several_id)
+    running = run_change("enable", several, running, refused=True)
+    activate(running, refused=True)
+    s.catalog("migrate")
+
+    # Any other set of permissions is refused still, before the activation and after it.
+    def approve(grants):
+        sql("UPDATE registry_approval SET grants=%s::jsonb WHERE organization=%s AND plugin=%s",
+            (json.dumps(grants), ORG, several_id))
+
+    def serves():
+        return bool(sql("SELECT 1 FROM registry_eligible_activation WHERE organization=%s AND plugin=%s", (ORG, several_id)))
+    first, second, third_ = named
+    different = ([], [first, second], [*named, "org.example.several.other"], [*named, first], [first, first, second],
+                 [first, second, "org.example.several.other"], {}, None, first)
+    for grants in different:
+        approve(grants)
+        activate(running, refused=True)
+        assert not serves(), grants
+    approve(named)
+    activate(running)
+    assert serves() and route_status(several_id, route) == 200
+    for grants in different:
+        approve(grants)
+        assert not serves(), grants
+    approve([third_, first, second])
+    assert serves()
+    print("PASS an application with several permissions is installed, enabled, upgraded and rolled back in whatever order "
+          "the approval names them; one that was refused for the order activates after the migration, and a missing, "
+          "additional, doubled or exchanged permission is refused")
 finally:
     fetcher.stop()
     registry.terminate()

@@ -112,7 +112,7 @@ preflight() {
 import_images() {
     if [[ "$fp_source" == release ]]; then release_node_images "$@"; return; fi
     local image missing=() component
-    local images=() components=(identity "$auth_image" authorization audit registry shell deployment-controller)
+    local images=() components=(identity "$auth_image" authorization audit registry shell deployment-controller object-storage)
     if [[ "${1:-}" != platform ]]; then components+=("${apps[@]}"); fi
     for component in "${components[@]}"; do
         images+=("fuzzypeanut-$component:$FP_SUITE_TAG")
@@ -232,11 +232,10 @@ chart_values() {
     # A published release runs exactly the references its verified suite.json pins (R-9).
     if [[ "$fp_source" == release ]]; then
         local plan=$home/verified-plan/plan.json name
-        for name in identity fp-auth authorization audit registry shell deployment-controller; do
+        for name in identity fp-auth authorization audit registry shell deployment-controller object-storage; do
             chart_args+=(--set-string "platformImages.$name=$(jq -er --arg name "$name" '.images[$name]' "$plan")")
         done
-        chart_args+=(--set-string "images.postgres=$(jq -er '.images.postgres' "$plan")"
-            --set-string "images.storage=$(jq -er '.images["object-storage"]' "$plan")")
+        chart_args+=(--set-string "images.postgres=$(jq -er '.images.postgres' "$plan")")
     fi
 }
 # Installs or upgrades the release; PLATFORM=false runs only PostgreSQL, storage and the access policies.

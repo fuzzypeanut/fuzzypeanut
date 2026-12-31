@@ -72,12 +72,19 @@ for app in fp-auth mail files "${office_apps[@]}"; do
 done
 here=${plugin_root[mail]}/tests/signed
 files_here=${plugin_root[files]}/tests/signed
-if [[ "${FP_MX_QUAL_KEEP:-0}" != 1 ]]; then trap teardown EXIT; else echo "State: $state"; fi
+declare -A host=()
+# After a failure: why Mail's background work stands still, if it does. These lines name no member and hold no content.
+background_access() {
+    (( $? )) && [[ -n "${host[mail]:-}" ]] || return 0
+    echo 'What Mail says about its background access:' >&2
+    { docker logs "${host[mail]}" 2>&1 | grep -F 'mail background access:' || echo '(nothing)'; } | tail -5 >&2
+}
+if [[ "${FP_MX_QUAL_KEEP:-0}" != 1 ]]; then trap 'background_access; teardown' EXIT; else echo "State: $state"; trap background_access EXIT; fi
 mkdir -p "$evidence"
 
 step "Build platform and application images ($FP_QUAL_TAG)"
 build "fp-mx-qual-fp-auth:$FP_QUAL_TAG" "${plugin_root[fp-auth]}/Dockerfile" "${plugin_root[fp-auth]}"
-for component in identity authorization audit gateway deployment-controller; do
+for component in identity authorization audit gateway deployment-controller object-storage; do
     build "fp-mx-qual-$component:$FP_QUAL_TAG" "components/$component/Dockerfile" "components/$component"
 done
 build "fp-mx-qual-registry:$FP_QUAL_TAG" components/registry/Dockerfile .
@@ -337,11 +344,33 @@ office_configure directory "$org" office-team \
     "${principal[documents]}=org.fuzzypeanut.documents:personal:org.fuzzypeanut.documents.personal:document" \
     "${principal[spreadsheets]}=org.fuzzypeanut.spreadsheets:personal:org.fuzzypeanut.spreadsheets.personal:workbook" \
     "${principal[presentations]}=org.fuzzypeanut.presentations:personal:org.fuzzypeanut.presentations.personal:deck"
-for app in files "${office_apps[@]}"; do
+# PRD 0098: before background work Mail asks which members may still use it. The controller admits its key for that in a
+# real installation; here the operator pins it, for this question alone and without the recipient directory.
+docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" "$python_image" python -B -c '
+import json, os, sys
+from pathlib import Path
+principal, organization = sys.argv[1:]
+root = Path("/owner")
+def write(path, text):
+    path.write_text(text)
+    os.chown(path, -1, 999)
+    path.chmod(0o640)
+write(root / f"authorization/{principal}.pub", (root / f"operator/{principal}.pub").read_text())
+path = root / "authorization/trust.json"
+trust = json.loads(path.read_text())
+assert principal not in trust
+trust[principal] = {"public_key_file": f"/run/fp/{principal}.pub", "scopes": ["authorization:application-access"]}
+write(path, json.dumps(trust))
+path = root / "authorization/sharing-admission.json"
+mail = "org.fuzzypeanut.mail"
+route = dict(organizationId=organization, owner=mail, type="platform.route", id="mailbox", capabilityVersion="1.0.0")
+write(path, json.dumps(json.loads(path.read_text()) + [dict(issuer=principal, route=route, action=mail + ".mailbox", resourceType="mailbox")]))
+' "${principal[mail]}" "$org"
+for app in mail files "${office_apps[@]}"; do
     operator authorization authorization workload-key admit qualification "${principal[$app]}" "/bootstrap/${principal[$app]}.pub" >/dev/null
 done
 dc restart identity authorization >/dev/null
-pass "Authorization's recipient broker admits exactly the Files and Office workloads for their own resource types and the office-team group"
+pass "Authorization's recipient broker admits exactly the Files and Office workloads for their own resource types and the office-team group, and Mail may only ask who may still use it"
 
 step "Seed synthetic mail"
 smtp() {

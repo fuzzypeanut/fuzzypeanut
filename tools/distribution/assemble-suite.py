@@ -19,7 +19,7 @@ CHANNEL_VERSIONS = {"development": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9
                     "stable": re.compile(r"[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")}
 RELEASE = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-dev\.([0-9]+))?\Z")
 INSTALLER_FILES = {"fuzzypeanut-installer.tar.gz", "install.sh"}
-INFRASTRUCTURE = {"postgres": "docker.io/library/postgres@", "object-storage": "docker.io/versity/versitygw@"}
+INFRASTRUCTURE = {"postgres": "docker.io/library/postgres@"}
 
 
 def precedence(version):

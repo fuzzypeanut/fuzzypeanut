@@ -167,10 +167,8 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/external:/ou
     openssl rand -hex 20 >access; openssl rand -hex 32 >secret'
 docker run -d --name "$external_server" --network "${FP_PROJECT:-fuzzypeanut}_files-external" --network-alias household-s3 \
     --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m \
-    -v "$work/external:/tls:ro" -v "$work/external-data:/data" --entrypoint sh \
-    versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 -ec \
-    'export ROOT_ACCESS_KEY="$(cat /tls/access)" ROOT_SECRET_KEY="$(cat /tls/secret)"
-     exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data' >/dev/null
+    -v "$work/external:/tls:ro" -v "$work/external-data:/data" \
+    "fuzzypeanut-object-storage:$(cat "$FP_HOME/tag")" >/dev/null
 jq -n --rawfile ca "$work/external/ca.crt" --rawfile access "$work/external/access" --rawfile secret "$work/external/secret" \
     '{destinations: [{id: "household", name: "Household bucket (test)", endpoint: {host: "household-s3", port: 7070},
       bucket: "fuzzypeanut-external", prefix: "suite", ca: $ca, accessKeyId: ($access | rtrimstr("\n")),
