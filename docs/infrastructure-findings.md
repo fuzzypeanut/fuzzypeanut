@@ -1,6 +1,6 @@
 # Vulnerability register of the infrastructure images
 
-Third-party images that an installation runs, scanned on 2026-12-28, and again on 2026-12-30, for [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) (AMD64, high and critical). **Every finding here is open.** None is mitigated, marked not applicable or suppressed. On 2026-12-30 the owner accepted those of the PostgreSQL, Python and ORAS images for a limited time, except CVE-2026-159452, which was added later that day ([decision](#decision-of-the-owner)). Only the owner can accept one.
+Third-party images that an installation runs, scanned on 2026-12-28, and again on 2026-12-30, for [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) (AMD64, high and critical). **Every finding here is open.** None is mitigated, marked not applicable or suppressed. On 2026-12-30 the owner accepted those of the PostgreSQL, Python and ORAS images for a limited time, and on 2026-12-31 also CVE-2026-159452, which was added after that decision ([decision](#decision-of-the-owner)). Only the owner can accept one.
 
 [infrastructure-findings.tsv](infrastructure-findings.tsv) lists each finding by image digest, severity, advisory and package. The `Infrastructure findings` workflow scans the pinned images again weekly and when a pin changes. It fails on a finding that the list lacks and on a listed image that is no longer pinned. To add or remove rows, run `tools/distribution/scan-infrastructure.sh --write` and describe every new advisory below in the same pull request.
 
@@ -58,7 +58,7 @@ CVE-2026-124747 is in Alpine's busybox, in the FTP resume of `wget`. The contain
 
 **Accepted on 2026-12-30 until fixed images exist, at most until 2027-03-31:** the findings of the PostgreSQL, Python and ORAS images above, with the digests and advisories that this page and the [list](infrastructure-findings.tsv) had from the scan of 2026-12-28.
 
-**Not accepted: CVE-2026-159452** (SQLite, in the PostgreSQL and Python images). It was added on 2026-12-30, after the owner had been asked. No way was found by which our applications use the faulty part. The owner has not decided on it yet, and 1.0.0 waits for that.
+**Accepted on 2026-12-31 on the same terms: CVE-2026-159452** (SQLite, in the PostgreSQL and Python images). It was added on 2026-12-30, after the owner had been asked about the others. No way was found by which our applications use the faulty part. SQLite 3.55.0 fixes it, but on 2026-12-31 Debian 13, on which both images are built, had no fixed package and rated it minor.
 
 - **Until they are fixed, approve only trusted plugins,** because a plugin can run SQL on the shared server. The libxml2 findings are the only ones that our use is known or likely to reach.
 - **A new high or critical finding is not covered.** It goes back to the owner, also shortly before a release.
