@@ -193,6 +193,12 @@ def prepare(folder, admin, registry_url, sources_root):
                                 "AND organization='org-household'").fetchone()[0]
             assert db.execute("SELECT registry_activate_runtime('org-household',%s,%s,'compose','fixture-activator',"
                               "'default',%s,%s)", (request, fence, public, int(time.time()) + 5)).fetchone()[0]
+        # Until Authorization knows of the new release, an answer about earlier access is refused with a conflict (PRD 0102).
+        deadline = time.monotonic() + 30
+        with connect(registry_url, autocommit=True) as db:
+            while db.execute("SELECT EXISTS (SELECT FROM registry_permission_event WHERE delivered_at IS NULL)").fetchone()[0]:
+                assert time.monotonic() < deadline, "the Registry did not report the release to Authorization"
+                time.sleep(0.1)
 
     def clean(keep=None):
         # TEST ADAPTER: the controller reports that no workload of the plugin remains.
