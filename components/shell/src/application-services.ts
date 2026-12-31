@@ -88,7 +88,8 @@ export function applicationServices({organization, consumer, signal}:
       const offer = offers.find(item => item.pluginId === pluginId)
       if (!offer) throw new ApiError(0, 'PROVIDER_UNAVAILABLE')
       const address = offer.path + path
-      if (!offer.path.startsWith(`/api/v1/plugins/${offer.pluginId}/`) || !isCanonicalApiPath(address)) {
+      // The offered route can be the plugin's own root.
+      if (!(offer.path + '/').startsWith(`/api/v1/plugins/${offer.pluginId}/`) || !isCanonicalApiPath(address)) {
         throw new TypeError('Expected a canonical operation path')
       }
       if (!offered(offer, method, path.split('?')[0])) throw new ApiError(0, 'OPERATION_UNKNOWN')
