@@ -90,6 +90,7 @@ A message never carries a live element. Mail inserts a clean table or an inline 
 | --- | --- |
 | Edit | **Open in Spreadsheets** goes to the source. No editing in place. |
 | Editing together | One closed element in the document model: a change replaces its values as a whole, as with a picture. In Documents the editor and the step authority must learn it in the same release. |
+| Known limit of editing together in Documents | What a member writes inside a passage that another member deletes at the same moment can be lost, and the history does not have it. If a member deletes the whole document, another one writes in it and the first one uses Undo, those words disappear from the document, but the history has them. Neither comes from inserted content. |
 | History | A version keeps the fixed copy of its time. A live element shows today's data in old versions too, and says so. |
 | Copy and paste | Between documents the element stays as it is. Outside, or into a host that does not know it, the fixed copy goes along; a live element leaves only its alternative text. |
 | Offline, provider down, disabled or uninstalled | A fixed copy stays readable and says "The source is not available". A live element shows only that text. Nothing is removed. |
