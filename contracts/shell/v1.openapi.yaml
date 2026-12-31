@@ -1215,6 +1215,9 @@ paths:
                               id: {type: string}
                               optional: {type: boolean}
                               description: {type: [string, 'null']}
+                              name: {type: [string, 'null']}
+                              replaces: {type: array, items: {type: string}, description: Earlier permissions that this one takes the place of}
+                              routes: {type: array, items: {type: string}, description: The routes that the permission opens}
                         frontend: {type: boolean}
                         # A signed service declares `audit: true` (PRD 0031 Q2); the review says the release writes to the
                         # organization audit log.
@@ -1856,6 +1859,8 @@ paths:
                         id: {type: string}
                         optional: {type: boolean}
                         description: {type: [string, 'null']}
+                        name: {type: [string, 'null']}
+                        replaces: {type: array, items: {type: string}, description: Earlier permissions that this one takes the place of}
                   providers:
                     type: array
                     description: Review does not select or activate a provider.
@@ -1916,18 +1921,40 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [revision, administratorApproved, groups]
+                required: [revision, administratorApproved, groups, setAside, replaceable]
                 properties:
                   revision: {type: integer, minimum: 0, maximum: 9007199254740991}
                   administratorApproved: {type: boolean}
                   groups: {type: array, items: {type: string}}
+                  setAside:
+                    type: array
+                    description: Access that the uninstallation of a plugin set aside and nobody answered for yet. The review of its next installation asks once.
+                    items:
+                      type: object
+                      required: [pluginId, action, groups, groupCount, memberCount]
+                      properties:
+                        pluginId: {type: string}
+                        action: {type: string}
+                        groups: {type: array, maxItems: 20, items: {type: string}}
+                        groupCount: {type: integer, minimum: 0}
+                        memberCount: {type: integer, minimum: 0, description: Members who had the permission without a group}
+                  replaceable:
+                    type: array
+                    description: Permissions that a release withdrew from people who had them, without a confirmed replacement. If the installed release replaces one of them, replaceActions can still give the new ones.
+                    items:
+                      type: object
+                      required: [pluginId, action, declined]
+                      properties:
+                        pluginId: {type: string}
+                        action: {type: string}
+                        declined: {type: boolean, description: An administrator decided not to give the replacement}
         '401': {description: Browser session required}
         '403': {description: platform.plugins.install required}
         '503': {description: Authorization unavailable}
     put:
       operationId: admitApplicationActions
       security: [{platformSession: []}]
-      description: '"Allow members to open <app>": admits an installed plugin''s route actions in this organization and grants one group the route entitlements. Only plugin.* actions of that plugin, never platform actions, within the operator ceiling.'
+      description: '"Allow members to open <app>": admits an installed plugin''s route actions in this organization and grants one group the route entitlements. Only plugin.* actions of that plugin, never platform actions, within the operator ceiling. A decideSetAside command answers for access that an uninstallation set aside: with restore, the permissions that the confirmed release defines return to the same groups and members, and without it all of it is deleted. A replaceActions command gives permissions of the confirmed release to exactly the groups and members that have the earlier one that each replaces. The Gateway takes the permissions of the release from its signed package through the Registry, never from the command. Both commands name the reviewed release, and are refused if another one is confirmed meanwhile.'
       parameters:
         - $ref: '#/components/parameters/Organization'
         - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
@@ -1937,22 +1964,39 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [kind, plugin, routes]
-              properties:
-                kind: {enum: [admitActions]}
-                plugin: {type: string, maxLength: 128}
-                routes:
-                  type: array
-                  minItems: 1
-                  maxItems: 64
-                  items:
-                    type: object
-                    additionalProperties: false
-                    required: [action, routeId]
-                    properties: {action: {type: string, maxLength: 128}, routeId: {type: string, maxLength: 128}}
-                groupId: {type: [string, 'null'], maxLength: 128}
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [kind, plugin, routes]
+                  properties:
+                    kind: {const: admitActions}
+                    plugin: {type: string, maxLength: 128}
+                    routes:
+                      type: array
+                      minItems: 1
+                      maxItems: 64
+                      items:
+                        type: object
+                        additionalProperties: false
+                        required: [action, routeId]
+                        properties: {action: {type: string, maxLength: 128}, routeId: {type: string, maxLength: 128}}
+                    groupId: {type: [string, 'null'], maxLength: 128}
+                - type: object
+                  additionalProperties: false
+                  required: [kind, plugin, candidate, restore]
+                  properties:
+                    kind: {const: decideSetAside}
+                    plugin: {type: string, maxLength: 128}
+                    candidate: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The release that the administrator reviewed}
+                    restore: {type: boolean}
+                - type: object
+                  additionalProperties: false
+                  required: [kind, plugin, candidate]
+                  properties:
+                    kind: {const: replaceActions}
+                    plugin: {type: string, maxLength: 128}
+                    candidate: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The release that the administrator reviewed}
+                    decline: {type: boolean, description: 'Gives nothing. The permissions are marked as declined in replaceable, and a later command without this can still give them.'}
       responses:
         '200':
           description: The policy revision
@@ -1962,9 +2006,9 @@ paths:
         '400': {description: Invalid command}
         '401': {description: Browser session required}
         '403': {description: Outside the ceiling or not permitted}
-        '409': {description: Stale revision or changed replay}
+        '409': {description: 'Stale revision or changed replay, or no confirmed release, or another one than the command names, or one without replacements, or Authorization has not confirmed every event of the plugin yet'}
         '428': {description: Expected revision required}
-        '503': {description: Authorization unavailable}
+        '503': {description: Authorization or the Registry is unavailable}
   /api/v1/admin/authentication-providers:
     parameters:
       - &providerOrganization {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}
@@ -2238,6 +2282,28 @@ paths:
                     type: array
                     description: Editable roles currently held by at least one member. Editing one changes every holder's access.
                     items: {type: string}
+                  memberCount: {type: integer, minimum: 0}
+                  members:
+                    type: array
+                    description: The first 500 members, with the application permissions that each has without a group
+                    maxItems: 500
+                    items:
+                      type: object
+                      required: [memberId, access]
+                      properties:
+                        memberId: {type: string, format: uuid}
+                        displayName: {type: string, description: Absent while Identity does not answer}
+                        access: {type: array, items: &heldAccess {type: object, required: [action, owner, resourceId], properties: {action: {type: string}, owner: {type: string}, resourceId: {type: string}}}}
+                  groups:
+                    type: array
+                    description: The groups without reserved rules, with the application permissions that each gives
+                    items:
+                      type: object
+                      required: [groupId, access, own]
+                      properties:
+                        groupId: {type: string}
+                        own: {type: boolean, description: The caller is in this group}
+                        access: {type: array, items: *heldAccess}
         '401': {description: Browser session required}
         '403': {description: Current organization grant required}
         '404': {description: Unavailable on this origin}
@@ -2295,6 +2361,18 @@ paths:
                         id: {type: string}
                         capabilityVersion: {type: string}
                     assigned: {type: boolean}
+                - type: object
+                  additionalProperties: false
+                  description: Gives one permission of an installed plugin to a group or a member, or withdraws it from them completely
+                  required: [kind, action, owner, assigned]
+                  properties:
+                    kind: {const: access}
+                    memberId: {type: string, format: uuid}
+                    groupId: {type: string}
+                    action: {type: string}
+                    owner: {type: string, description: The plugin that defines the permission}
+                    routeIds: {type: array, maxItems: 64, items: {type: string}, description: The routes that the permission opens. Only to give it}
+                    assigned: {type: boolean}
       responses:
         '200':
           description: Committed revision or the original revision for an exact replay
@@ -2312,6 +2390,40 @@ paths:
         '409': {description: Stale revision or conflicting command}
         '428': {description: Missing expected revision}
         '503': {description: Policy authority unavailable}
+  /api/v1/admin/application-access/permissions:
+    get:
+      operationId: readAccessPermissionCatalog
+      security: [{platformSession: []}]
+      description: The installed plugins of the organization, also disabled ones, and the permissions that each defines, with the routes that a permission opens. Requires platform.application-access.manage.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Installed plugins by ID
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PermissionCatalog'}
+        '401': {description: Browser session required}
+        '403': {description: platform.application-access.manage required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Registry unavailable}
+  /api/v1/admin/group-permissions/catalog:
+    get:
+      operationId: readGroupPermissionCatalog
+      security: [{platformSession: []}]
+      description: The installed plugins of the organization, also disabled ones, and the permissions that each defines, with the routes that a permission opens. Requires platform.groups.permissions.read.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Installed plugins by ID
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PermissionCatalog'}
+        '401': {description: Browser session required}
+        '403': {description: platform.groups.permissions.read required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Registry unavailable}
   /api/v1/admin/group-permissions:
     get:
       operationId: reviewGroupPermissions
@@ -2340,12 +2452,13 @@ paths:
                       groups: {type: array, items: {type: string}}
                   - type: object
                     additionalProperties: false
-                    required: [revision, groupId, allow, deny]
+                    required: [revision, groupId, allow, deny, access]
                     properties:
                       revision: {type: integer, minimum: 1}
                       groupId: {type: string}
                       allow: {type: array, items: {type: string}}
                       deny: {type: array, items: {type: string}}
+                      access: {type: array, items: *heldAccess}
         '400': {description: Invalid query or organization}
         '401': {description: Browser session required}
         '403': {description: Current organization grant required}
@@ -2962,6 +3075,32 @@ components:
       in: cookie
       name: __Host-fp_session
   schemas:
+    PermissionCatalog:
+      type: object
+      required: [plugins]
+      properties:
+        plugins:
+          type: array
+          items:
+            type: object
+            required: [pluginId, name, version, candidate, state, permissions]
+            properties:
+              pluginId: {type: string}
+              name: {type: string}
+              version: {type: string}
+              candidate: {type: string, description: The digest that identifies the signed release}
+              state: {enum: [active, disabled]}
+              permissions:
+                type: array
+                items:
+                  type: object
+                  required: [id, description, routes]
+                  properties:
+                    id: {type: string}
+                    name: {type: string, description: Short name for a list. Older packages have only a description}
+                    description: {type: string}
+                    replaces: {type: array, items: {type: string}, description: The earlier permissions that it takes the place of}
+                    routes: {type: array, items: {type: string}, description: The routes that the permission opens}
     ProviderReview:
       type: object
       required: [id, capability, version, contractRange, service, configurationSchema, supportedFeatures, unsupportedFeatures, permissions, scopes, deploymentTargets, migration]

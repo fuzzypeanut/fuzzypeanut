@@ -50,7 +50,7 @@ grep -q 'contacts-migration-access on|off' "$work/out"
 take() { source <(sed -n "/^$1() {\$/,/^}\$/p" "${2:-$suite}"); declare -F "$1" >/dev/null; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 for function in save_setting egress_network parse_update inputs_of refuse_inputs unapproved_notice \
-    refuse_selections stage_application replace_applications; do take "$function"; done
+    refuse_selections stage_application carry_access replace_applications; do take "$function"; done
 saved=$(cat "$settings")
 save_setting FP_CONTACTS_MIGRATION 1
 [[ "$FP_CONTACTS_MIGRATION" == 1 && "$(value)" == 1 && "$(stat -c %a "$settings")" == 600 ]]
@@ -116,9 +116,11 @@ registry() {
     # Every application runs and no provider was selected here (disabled-update.sh tests the refusals), so both checks of
     # all packages together pass.
     if [[ $1 == check-replacement-requirements || $1 == check-replacement-selections ]]; then echo '{"generation":1}'; return; fi
+    # None of these releases replaces a permission: carried-access.sh.
+    if [[ $1 == carried-permissions ]]; then echo '{"review":false,"replacements":[]}'; return; fi
     if [[ $1 != check-replacement ]]; then echo "$1" >>"$calls"; return 1; fi
     local app=${3#org.fuzzypeanut.} input
-    [[ "$(jq -r 'sort | join(" ")' <<<"$7")" != "${declares[$app]}" ]] || { echo '{"candidate":"candidate","requires":[],"missing":[]}'; return; }
+    [[ "$(jq -r 'sort | join(" ")' <<<"$7")" != "${declares[$app]}" ]] || { echo '{"candidate":"candidate","grants":[],"requires":[],"missing":[]}'; return; }
     echo 'Container created' >&2
     for input in ${declares[$app]}; do echo "$3:$input" >&2; done
     echo INPUTS_UNAPPROVED >&2

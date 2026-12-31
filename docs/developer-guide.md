@@ -35,6 +35,7 @@ Further reading: [architecture](architecture.md), [contracts](contracts.md), [se
 - Large content belongs in an operator-approved provider. For example, Files keeps content in S3-compatible storage under an organization namespace.
 - Cross-application features exchange **references**, never copies of another app's records. Bytes move only through the member's own authorized requests. Each provider re-checks the member's access on every call.
 - Uninstalling keeps data by default. Purging is a separate, explicitly confirmed operation.
+- Uninstalling also sets aside the access that people have to the plugin. The next installation asks once whether to restore it. Purging deletes it. To split or rename a permission, see [permission names and replacements](../contracts/plugin-manifest.md#permission-names-and-replacements).
 
 ## Public API and capability contracts
 

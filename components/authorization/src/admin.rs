@@ -22,12 +22,32 @@ pub async fn application_access(State(app): State<Arc<App>>, headers: HeaderMap)
     match authorized(&app,&headers,MANAGE_ACCESS).await {
         Ok((claims,revision,policy)) if Utc::now().timestamp()<claims.exp => {
             let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
+            let ids = policy.member_ids();
+            let named = &ids[..ids.len().min(LISTED_MEMBERS)];
+            // Names are a help. Without Identity the page still shows and withdraws access.
+            let names = match &app.sharing_broker { Some(broker) => broker.member_names(named).await, None => Default::default() };
+            let members: Vec<_> = named.iter().map(|id| {
+                let mut member = json!({"memberId":id,"access":listed(policy.member_access(*id))});
+                if let Some(name) = names.get(id) { member["displayName"] = json!(name); }
+                member
+            }).collect();
+            let groups: Vec<_> = policy.application_groups().into_iter()
+                .map(|id| json!({"groupId":id,"access":listed(policy.group_access(id)),
+                    "own":policy.holds_group(actor,id)})).collect();
             response(StatusCode::OK,json!({"revision":revision,"roles":policy.application_roles(),
-                "editableRoles":policy.editable_roles(actor),"assignedRoles":policy.assigned_roles(actor)}))
+                "editableRoles":policy.editable_roles(actor),"assignedRoles":policy.assigned_roles(actor),
+                "memberCount":ids.len(),"members":members,"groups":groups}))
         }
         Ok(_) => unavailable(),
         Err(error) => error,
     }
+}
+
+/// Most members one answer lists.
+const LISTED_MEMBERS: usize = 500;
+
+fn listed(access: Vec<(&str, &str, &str)>) -> Vec<Value> {
+    access.into_iter().map(|(action,owner,id)| json!({"action":action,"owner":owner,"resourceId":id})).collect()
 }
 
 pub async fn change_access(State(app): State<Arc<App>>, headers: HeaderMap,
@@ -46,7 +66,10 @@ pub async fn change_access(State(app): State<Arc<App>>, headers: HeaderMap,
         !policy.allows_access_change(actor,&body.organization_id,&body.change,&app.ceiling) {
         return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     }
-    let saved = sqlx::query_scalar::<_,Option<i64>>("SELECT change_application_access($1,$2,$3,$4,$5,$6,$7)")
+    let statement = if matches!(body.change, policy::AccessChange::Access {..}) {
+        "SELECT change_permission_access($1,$2,$3,$4,$5,$6,$7)"
+    } else { "SELECT change_application_access($1,$2,$3,$4,$5,$6,$7)" };
+    let saved = sqlx::query_scalar::<_,Option<i64>>(statement)
         .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(DbJson(&body.change))
         .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await;
     match saved {
@@ -61,12 +84,43 @@ pub async fn change_access(State(app): State<Arc<App>>, headers: HeaderMap,
 pub async fn application_actions(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
     match authorized(&app,&headers,INSTALL_PLUGINS).await {
-        Ok((claims,revision,policy)) if Utc::now().timestamp()<claims.exp =>
-            response(StatusCode::OK,json!({"revision":revision,"administratorApproved":app.ceiling.approves_application_actions(),
-                "groups":policy.application_groups()})),
-        Ok(_) => unavailable(),
+        Ok((claims,revision,policy)) => match tokio::try_join!(set_aside(&app.db,&claims.organization_id),
+            replaceable(&app.db,&claims.organization_id)) {
+            Ok((waiting,replaceable)) if Utc::now().timestamp()<claims.exp => response(StatusCode::OK,json!({"revision":revision,
+                "administratorApproved":app.ceiling.approves_application_actions(),
+                "groups":policy.application_groups(),"setAside":waiting,"replaceable":replaceable})),
+            _ => unavailable(),
+        },
         Err(error) => error,
     }
+}
+
+/// What the uninstallation of each plugin set aside, for the review of its next installation: which permissions, for
+/// which groups, and for how many members by name.
+async fn set_aside(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
+    let rows = sqlx::query_as::<_, (String, String, Vec<String>, i64)>("SELECT plugin_id,action,
+            coalesce(array_agg(DISTINCT coalesce(item->>'id',item#>>'{rule,groupId}') ORDER BY coalesce(item->>'id',item#>>'{rule,groupId}'))
+                FILTER (WHERE item->>'kind'='group' OR item#>>'{rule,groupId}' IS NOT NULL),'{}'),
+            count(DISTINCT coalesce(item->>'id',item#>>'{rule,actorId}'))
+                FILTER (WHERE item->>'kind'='member' OR item#>>'{rule,actorId}' IS NOT NULL)
+        FROM permission_set_aside WHERE organization_id=$1 AND reason='uninstalled' AND NOT pg_is_in_recovery()
+        GROUP BY plugin_id,action ORDER BY plugin_id,action LIMIT 512")
+        .bind(org).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(plugin,action,groups,members)| json!({"pluginId":plugin,"action":action,
+        "groupCount":groups.len(),"groups":groups.into_iter().take(20).collect::<Vec<_>>(),"memberCount":members})).collect())
+}
+
+/// The permissions that a release withdrew from people who had them, and that no replacement was confirmed for.
+async fn replaceable(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
+    let rows = sqlx::query_as::<_, (String, String, bool)>("SELECT s.plugin_id,s.action,bool_and(s.declined) FROM permission_set_aside s
+        WHERE s.organization_id=$1 AND s.reason='release' AND s.item->>'kind' IN ('member','group','entitlement')
+            AND NOT pg_is_in_recovery() AND NOT EXISTS (
+            SELECT FROM permission_replacement r WHERE r.organization_id=s.organization_id AND r.plugin_id=s.plugin_id
+                AND r.from_action=s.action)
+        GROUP BY s.plugin_id,s.action ORDER BY s.plugin_id,s.action LIMIT 512")
+        .bind(org).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(plugin,action,declined)|
+        json!({"pluginId":plugin,"action":action,"declined":declined})).collect())
 }
 
 pub async fn admit_actions(State(app): State<Arc<App>>, headers: HeaderMap,
@@ -81,11 +135,19 @@ pub async fn admit_actions(State(app): State<Arc<App>>, headers: HeaderMap,
         Err(error) => return error,
     };
     let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
-    if body.organization_id!=claims.organization_id
-        || !policy.allows_action_admission(&body.organization_id,&body.change,&app.ceiling) {
+    let (allowed, statement) = match &body.change {
+        policy::AccessChange::DecideSetAside {plugin,actions,..} =>
+            (Policy::allows_set_aside_decision(plugin,actions),"SELECT decide_set_aside($1,$2,$3,$4,$5,$6,$7)"),
+        policy::AccessChange::ReplaceActions {plugin,replacements,..} =>
+            (policy.allows_replacement(&body.organization_id,plugin,replacements,&app.ceiling),
+             "SELECT replace_permissions($1,$2,$3,$4,$5,$6,$7)"),
+        change => (policy.allows_action_admission(&body.organization_id,change,&app.ceiling),
+            "SELECT admit_application_actions($1,$2,$3,$4,$5,$6,$7)"),
+    };
+    if body.organization_id!=claims.organization_id || !allowed {
         return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     }
-    let saved = sqlx::query_scalar::<_,Option<i64>>("SELECT admit_application_actions($1,$2,$3,$4,$5,$6,$7)")
+    let saved = sqlx::query_scalar::<_,Option<i64>>(statement)
         .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(DbJson(&body.change))
         .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await;
     match saved {
@@ -116,7 +178,8 @@ pub async fn group_rules(State(app): State<Arc<App>>, headers: HeaderMap,
         Some(group) if !policy::bounded(group, 128) => failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST"),
         Some(group) => match policy.group_rules(group) {
             Some((allow,deny)) => response(StatusCode::OK,
-                json!({"revision":revision,"groupId":group,"allow":allow,"deny":deny})),
+                json!({"revision":revision,"groupId":group,"allow":allow,"deny":deny,
+                    "access":listed(policy.group_access(group))})),
             None => failure(StatusCode::NOT_FOUND, "GROUP_NOT_FOUND"),
         }
     }

@@ -1136,20 +1136,19 @@ try {
         await shell.getByLabel('Group name').fill('no-calendar')
         await shell.getByRole('button', {name: 'Create group', exact: true}).click()
         await shell.getByText('Created group no-calendar.', {exact: true}).waitFor()
-        const changeAccess = async (fill, confirmation) => {
+        const changeAccess = async (fill, review, confirmation) => {
           await nav.getByRole('button', {name: 'Application access', exact: true}).click()
           await fill()
-          await shell.getByRole('button', {name: 'Review access change', exact: true}).click()
+          await shell.getByRole('button', {name: review, exact: true}).click()
           await shell.getByRole('dialog', {name: 'Confirm application access change'})
             .getByRole('button', {name: 'Confirm access change', exact: true}).click()
           await shell.getByText(confirmation, {exact: true}).waitFor()
         }
         await changeAccess(async () => {
-          await shell.getByLabel('Access type').selectOption('rule')
-          await shell.getByRole('combobox', {name: 'Application role', exact: true}).selectOption('no-calendar')
-          await shell.getByLabel('Permission', {exact: true}).fill(denied)
-          await shell.getByLabel('Effect', {exact: true}).selectOption('deny')
-        }, 'Role rule updated.')
+          await shell.getByRole('combobox', {name: 'Role to change', exact: true}).selectOption('no-calendar')
+          await shell.getByRole('combobox', {name: 'Permission', exact: true}).selectOption(denied)
+          await shell.getByRole('combobox', {name: 'Effect', exact: true}).selectOption('deny')
+        }, 'Review rule change', 'Role rule updated.')
         // `members` opens every application; then the role takes Calendar away.
         await nav.getByRole('button', {name: 'Groups', exact: true}).click()
         await shell.getByRole('combobox', {name: 'Group', exact: true}).selectOption('members')
@@ -1158,10 +1157,9 @@ try {
         await shell.getByRole('button', {name: 'Update membership'}).click()
         await shell.getByText('Added the account to the group.').waitFor()
         await changeAccess(async () => {
-          await shell.getByLabel('Access type').selectOption('role')
-          await shell.getByLabel('Member account ID', {exact: true}).fill(accountId)
+          await shell.getByRole('combobox', {name: 'Member', exact: true}).selectOption(accountId)
           await shell.getByRole('combobox', {name: 'Application role', exact: true}).selectOption('no-calendar')
-        }, 'Role assignment updated.')
+        }, 'Review role change', 'Role assignment updated.')
         await writeFile('/state/ungranted.json', JSON.stringify(account), {mode: 0o600})
         pass('the administrator gave a second member `members` and the role no-calendar, which denies '
           + `${denied}, in the Administrative Shell`)

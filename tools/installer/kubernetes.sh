@@ -451,6 +451,8 @@ start_platform() {
     # As in suite.sh: Authorization's trust in the controller, which binds each workload it enrolls to its plugin for
     # the sharing directory (issue #125).
     configure authorization-controller
+    # As in suite.sh: the Registry's key for reporting what happens to a plugin's permissions (PRD 0102).
+    configure permission-events
     configure settings-gateway
     configure services-gateway
     announce_certificates
@@ -485,6 +487,11 @@ start_platform() {
     if ! done_stage services-gateway; then
         operator authorization authorization workload-key admit installer owner-services /bootstrap/owner-services.pub >/dev/null
         mark services-gateway
+    fi
+    if ! done_stage permission-events; then
+        operator authorization authorization workload-key admit installer owner-registry-authorization \
+            /bootstrap/owner-registry-authorization.pub >/dev/null
+        mark permission-events
     fi
     release true
     ns scale deployment "${deployments[@]}" --replicas=1 >/dev/null
