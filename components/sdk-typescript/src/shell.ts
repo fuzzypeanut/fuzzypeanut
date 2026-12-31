@@ -1019,6 +1019,10 @@ export type ReadApplicationActionsResponse = {
     groupCount: number
     memberCount: number
   }[]
+  setAsideConnections?: {
+    pluginId: string
+    count: number
+  }[]
   replaceable: {
     pluginId: string
     action: string

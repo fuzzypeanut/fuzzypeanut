@@ -6,7 +6,7 @@
   import ProviderReview from './ProviderReview.svelte'
   import AccessReview from './AccessReview.svelte'
   import Reselection from './Reselection.svelte'
-  import {applyAccessReview, permissionLabel, ReplacementRefused, replacements, unreplaced, type ReviewedPermission} from './permissions'
+  import {applyAccessReview, permissionLabel, ReplacementRefused, replacements, setAsideConnections, unanswered, unreplaced, type ReviewedPermission} from './permissions'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
@@ -87,11 +87,11 @@
   }
 
   // A plugin whose earlier access still waits for an answer although it is installed again, for example by the operator.
-  const unanswered = $derived([...new Set((actions?.setAside ?? []).map(item => item.pluginId))].filter(plugin =>
+  const questions = $derived(unanswered(actions).filter(plugin =>
     installations.some(item => item.pluginId === plugin && item.state === 'active')))
   let answered = $state<{plugin: string; candidate: string; name: string; permissions: ReviewedPermission[]}>()
   let answering = $state(false)
-  const asked = $derived(!!actions?.setAside.some(item => item.pluginId === answered?.plugin))
+  const asked = $derived(!!answered && unanswered(actions).includes(answered.plugin))
 
   async function answer(plugin: string) {
     error = ''
@@ -202,9 +202,9 @@
 </script>
 
 {#if error && !open && !answering}<Status kind="error">{error}</Status>{/if}
-{#each unanswered as plugin (plugin)}
+{#each questions as plugin (plugin)}
   {@const name = installations.find(item => item.pluginId === plugin)?.name ?? plugin}
-  <Status kind="info">{name} is installed again. The access that people had before is still set aside.</Status>
+  <Status kind="info">{name} is installed again. What was set aside when it was uninstalled still waits for your answer.</Status>
   <div class="fp-actions"><Button disabled={busy} onclick={() => answer(plugin)}>Decide on earlier access to {name}</Button></div>
 {/each}
 {#each offered.filter(item => !item.declined) as {pluginId,name} (pluginId)}
@@ -291,7 +291,8 @@
     {/if}
     {#if pending.operation === 'install' || pending.operation === 'upgrade'}
       <AccessReview plugin={pending.pkg.pluginId} name={pending.pkg.name} permissions={pending.pkg.permissions ?? []}
-        waiting={pending.operation === 'install' ? actions?.setAside : []} disabled={busy || !!confirmation} bind:restore bind:replace />
+        waiting={pending.operation === 'install' ? actions?.setAside : []}
+        connections={pending.operation === 'install' ? setAsideConnections(actions, pending.pkg.pluginId) : 0} disabled={busy || !!confirmation} bind:restore bind:replace />
     {/if}
     {#if pending.pkg.audit}
       <p>Writes to the organization audit log.</p>
@@ -305,7 +306,7 @@
     {#if error}<Status kind="error">{error}</Status>{/if}
     <div class="fp-actions">
       <Button primary onclick={confirm} disabled={busy || (pending.operation === 'install' && restore === null
-        && !!actions?.setAside.some(item => item.pluginId === pending?.pkg.pluginId)) || (pending.pkg.frontend && !frontend) || (!!pending.pkg.newInputs?.length && !inputs)}>{confirmations[pending.operation]}</Button>
+        && unanswered(actions).includes(pending.pkg.pluginId)) || (pending.pkg.frontend && !frontend) || (!!pending.pkg.newInputs?.length && !inputs)}>{confirmations[pending.operation]}</Button>
     </div>
     </div>
   {/if}
@@ -315,7 +316,7 @@
   {#if answered}
     <div class="fp-form">
       <AccessReview plugin={answered.plugin} name={answered.name} permissions={answered.permissions}
-        waiting={actions?.setAside} disabled={busy} bind:restore bind:replace />
+        waiting={actions?.setAside} connections={setAsideConnections(actions, answered.plugin)} disabled={busy} bind:restore bind:replace />
       {#if !asked}<p>This gives the new permissions to everyone who had the earlier one when the release changed, also to people from whom you took a new one away since. If you choose not to give them, you find this again under Declined new permissions.</p>{/if}
       {#if error}<Status kind="error">{error}</Status>{/if}
       <div class="fp-actions"><Button primary onclick={saveAnswer} disabled={busy || (asked ? restore === null : !replace)}>Save</Button>

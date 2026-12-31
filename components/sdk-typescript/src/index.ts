@@ -541,6 +541,8 @@ export interface ApplicationActions {
   groups: string[]
   /** Access that an uninstallation set aside and nobody answered for yet. */
   setAside: {pluginId: string; action: string; groups: string[]; groupCount: number; memberCount: number}[]
+  /** Connections to other applications that it set aside with it. Absent from a server of an earlier release. */
+  setAsideConnections?: {pluginId: string; count: number}[]
   replaceable: {pluginId: string; action: string; declined: boolean}[]
 }
 

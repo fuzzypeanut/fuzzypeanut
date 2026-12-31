@@ -1938,6 +1938,16 @@ paths:
                         groups: {type: array, maxItems: 20, items: {type: string}}
                         groupCount: {type: integer, minimum: 0}
                         memberCount: {type: integer, minimum: 0, description: Members who had the permission without a group}
+                  setAsideConnections:
+                    type: array
+                    maxItems: 512
+                    description: Confirmed connections to other applications that the uninstallation of a plugin set aside. The same answer (decideSetAside) decides about them, also if setAside has no entry for the plugin. A connection works again only when the installations of both applications are restored. Absent from an Authorization of an earlier release, which has no connections.
+                    items:
+                      type: object
+                      required: [pluginId, count]
+                      properties:
+                        pluginId: {type: string}
+                        count: {type: integer, minimum: 1}
                   replaceable:
                     type: array
                     description: Permissions that a release withdrew from people who had them, without a confirmed replacement. If the installed release replaces one of them, replaceActions can still give the new ones.

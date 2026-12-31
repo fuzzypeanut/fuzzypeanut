@@ -20,11 +20,13 @@ CREATE UNIQUE INDEX access_hold_open ON access_hold(organization_id,plugin_id,ac
     WHERE ended_at IS NULL;
 
 -- Policies that the service has not yet compared with the holds of all applications, in the order of their changes.
+-- Every change of a policy inserts here while a hold is open, so VACUUM must not lock the table (0022). PostgreSQL keeps
+-- large policies in a second table, which has the setting for itself.
 CREATE TABLE access_hold_policy (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     organization_id varchar(128) NOT NULL REFERENCES organization_policy(organization_id) ON DELETE CASCADE,
     snapshot jsonb NOT NULL
-);
+) WITH (vacuum_truncate = false, toast.vacuum_truncate = false);
 CREATE INDEX access_hold_policy_organization ON access_hold_policy(organization_id,id);
 
 REVOKE ALL ON access_hold,access_hold_policy FROM PUBLIC,fp_authorization_runtime;
@@ -52,3 +54,17 @@ LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION lock_policy_for_holds(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION lock_policy_for_holds(text) TO fp_authorization_runtime;
+
+-- When the data of an application is purged (PRD 0102), nothing is left that could depend on a hold. The Registry refuses
+-- a new installation until Authorization has confirmed the purge, and apply_permission_event holds the lock on the policy.
+-- So every hold of the application here belongs to the purged data. Kept policies stay, because other applications may
+-- still have to be compared with them.
+CREATE FUNCTION purge_access_holds() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+    DELETE FROM access_hold WHERE organization_id=NEW.organization_id AND plugin_id=NEW.plugin_id;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION purge_access_holds() FROM PUBLIC,fp_authorization_runtime;
+CREATE TRIGGER purge_access_holds AFTER INSERT ON permission_event FOR EACH ROW
+    WHEN (NEW.kind='purged') EXECUTE FUNCTION purge_access_holds();

@@ -659,7 +659,7 @@ impl Access {
     /// Permission, then the workload's readiness, then the route again. Returns when the readiness check began.
     async fn check_delegation(&self,binding:&Value,delegated:&str,until:Option<Instant>) -> Result<Instant> {
         self.permitted(binding, delegated).await?;
-        let ready = self.workload_ready_by(binding, until).await?;
+        let ready = self.workload_ready(binding, until).await?;
         if self.route().await? != *binding {
             return Err(DENIED);
         }
@@ -677,10 +677,8 @@ impl Access {
     }
 
     /// When the shared check began that the bound workload still answers with its own identity.
-    async fn workload_ready(&self, binding: &Value) -> Result<Instant> { self.workload_ready_by(binding, None).await }
-
-    /// Like `workload_ready`, but waited for only until UNTIL ([`readiness::Checks::ready_by`]).
-    async fn workload_ready_by(&self, binding: &Value, until: Option<Instant>) -> Result<Instant> {
+    /// With UNTIL it is waited for only until then.
+    async fn workload_ready(&self, binding: &Value, until: Option<Instant>) -> Result<Instant> {
         let (workload, principal) = self.peer(binding)?;
         let app = self.app.clone();
         let subject = readiness::Subject::new(&principal, &workload);

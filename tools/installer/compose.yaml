@@ -78,17 +78,16 @@ services:
     image: "fuzzypeanut-deployment-controller:${FP_SUITE_TAG}"
     restart: unless-stopped
     command: [watch-native-activation, compose, "${FP_ORGANIZATION}"]
-  # Bundled S3-compatible object storage for Files (VersityGW, Apache-2.0). Reachable only on its internal
+  # Bundled S3-compatible object storage for Files (VersityGW, components/object-storage). Reachable only on its internal
   # network, which the operator approves as Files' single egress profile. No published ports.
   storage:
-    image: versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    image: "fuzzypeanut-object-storage:${FP_SUITE_TAG}"
     user: "999:999"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 256m
     restart: unless-stopped
-    entrypoint: [sh, -ec, 'export ROOT_ACCESS_KEY="$$(cat /tls/access)" ROOT_SECRET_KEY="$$(cat /tls/secret)"; exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data']
     volumes: ["${FP_SECRETS_DIR}/storage:/tls:ro", "storage-data:/data"]
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     networks:

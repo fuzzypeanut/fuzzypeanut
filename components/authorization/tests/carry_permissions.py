@@ -178,6 +178,12 @@ def main():
                 [(actor, event, detail, first)] = entries()
                 assert actor == "fp.installer" and isinstance(event, UUID) and first == revision()
                 assert detail == {"action": "fp.permissions.replace", "target": PLUGIN, "release": RELEASE, "replacements": REPLACED}
+                # The other tests use this database too, and a batch has at most 16 records.
+                stored("UPDATE service_event SET delivered_at=clock_timestamp() WHERE delivered_at IS NULL RETURNING 1")
+                [(*record, happened, consumer, provider, code)] = stored(
+                    "SELECT * FROM service_events_waiting() WHERE organization=%s", ORG, role="runtime")
+                assert record == [str(event), ORG, "fp.installer", "fp.permissions.replace", "success", PLUGIN], record
+                assert happened.endswith("Z") and (consumer, provider, code) == (None, None, None)
                 assert carry() and len(entries()) == 1 and revision() == first
                 report("released", [USE], [READ, SEND])
                 assert held() == expected, held() ^ expected

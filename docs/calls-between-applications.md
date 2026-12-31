@@ -55,7 +55,7 @@ A declaration gives no right. It only opens the way to the Gateway for your work
 ## Connect two applications
 
 1. In your page, a member with the permission `platform.connections.manage` picks a destination of the provider, such as a queue. The provider lists only destinations that this member may open to other applications.
-2. Your page requests the connection with `serviceGrants.request` from `@fuzzypeanut/sdk`. Keep the request ID and use it again if the answer is lost. Store the `grantId` of the answer in your own record.
+2. Your page requests the connection with `serviceGrants.request` from `@fuzzypeanut/sdk`. Keep the request ID and use it again if the answer is lost. Store the `grantId` of the answer in your own record. Without the package, send `POST /api/v1/services/grants` yourself, as [the contract](../contracts/services/v1.openapi.json) describes it.
 3. An administrator confirms it in the Administrative Shell, on the page "Connections between applications". Your page cannot do that and should say where it happens. A request ends after 7 days.
 4. Your backend asks `grant_states` and starts when the grant is `valid`.
 
@@ -66,7 +66,7 @@ Use a grant only while it is `valid`, and compare its target with your own recor
 | `requested` | Wait. Tell the member that a confirmation is missing. A call would get `Refused` with the code `NOT_CONFIRMED`, which means the same. |
 | `valid` | Work |
 | `paused` | Keep the work and ask again later. `reason` says why. |
-| `withdrawn`, `unknown` | Stop. Ask for a new connection. |
+| `withdrawn`, `unknown` | Stop, and keep the waiting work for a person. Ask for a new connection. |
 
 If the question itself fails, you know nothing about the state. Keep the work and ask again. Never treat a failure as a withdrawal.
 
@@ -95,8 +95,11 @@ def deliver(job):
             return job.wait_for_confirmation()
         return job.stop(error.code)
     if answer.status not in (200, 201):  # what the interface names as success
-        return job.failed_at_provider(answer.status)  # the body can be anything, also no JSON
-    return job.answered(answer.json())
+        return job.failed_at_provider(answer.status, answer.retry_after)
+    try:
+        return job.answered(answer.json())
+    except (ValueError, KeyError, TypeError):  # not what the interface says, so it may have arrived
+        return job.outcome_unknown(retry_pause(job.failures))
 ```
 
 The answers of the platform have four kinds, and the kind decides what you do:
@@ -108,7 +111,9 @@ The answers of the platform have four kinds, and the kind decides what you do:
 | `Refused` | No | Stop. The same request will not work. Only `NOT_CONFIRMED` means: wait for the administrator. |
 | `Unknown` | Perhaps | Repeat only if the interface allows it, with the same operation ID. Otherwise show a person that the outcome is unknown. |
 
-Every other answer comes from the provider, with the status that it chose, also 404 or 503. Look at the status before you read the body, and expect a body that is not what the interface says.
+Every other answer comes from the provider, with the status that it chose, also 404 or 503. Look at the status before you read the body. The interface says which statuses may be repeated. If the provider names a time in `Retry-After`, wait at least that long, up to a limit of your own. A success with a body that is not what the interface says is an unknown outcome.
+
+**To stop does not mean to delete.** Keep the stored work and show it to a person, who can try again or discard it. Never send waiting work through a new connection by yourself: a person may have chosen another destination for a reason.
 
 - Store the work and its ID **before** you call. A restart must not create a second ID for the same work.
 - The platform and the SDK repeat nothing.
@@ -142,7 +147,7 @@ def receive(request):
 `request.operation` is the path below your offered route, with its query, and `request.body` is the body. Pass both exactly as they arrived. A path that your framework has decoded and put together again does not fit the token, and the answer is `Refused`.
 
 - **The verified answer is the only source** for the organization, the calling application, the member and the destination. A destination in the body or path decides nothing.
-- Every operation for applications needs the token. A member's ordinary request at such an operation gets 403.
+- Every operation for applications needs the token. Without a token that is accepted, answer 401 or 403.
 - With a member, `call.member_id` is set and there is no grant. Check the member's delegation as in every other request.
 - Everything in the body comes from outside, also when the caller is known. Check it like the input of a stranger.
 - Check before every new effect that the destination is still open to applications. A grant does not say so, because the people who manage the destination can close it without the administrator. A repeat of something that you have stored still gets its first result, also when the destination is closed or gone now. The interface names the answers: `fp.mail.receiver` has 503 `DESTINATION_UNAVAILABLE` for a closed destination and 404 for one that is gone.

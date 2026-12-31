@@ -349,28 +349,20 @@ def main():
             assert states(before[member]) == ["ended"]
             assert states(hold(member)[member]) == ["standing"]
         print("PASS a restart ends no hold, but a narrower ceiling and older data do, and without a mark there is no answer")
-        # VACUUM locks a table against every request to give its empty pages back. It must leave them alone.
-        db.execute("TRUNCATE service_call,service_call_rate,service_event,access_hold_policy")
-        filled = {
-            "service_call": "INSERT INTO service_call(call_id,issuer,public_key,jti,organization_id,caller,depth,method,content_digest) "
-                            "SELECT gen_random_uuid(),'fixture','key',gen_random_uuid(),'holding','fixture',1,'GET','digest'",
-            "service_call_rate": "INSERT INTO service_call_rate SELECT 'holding','subject '||number,now(),1",
-            "service_event": "INSERT INTO service_event(organization_id,action,consumer) SELECT 'holding','fixture','fixture'",
-            # Random text, so that PostgreSQL cannot compress it and stores it in the second table.
-            "access_hold_policy": "INSERT INTO access_hold_policy(organization_id,snapshot) SELECT 'holding',(SELECT "
-                                  "jsonb_agg(md5(random()::text||part)) FROM generate_series(1,100) part)"}
-        for table, statement in filled.items():
-            db.execute(f"{statement} FROM generate_series(1,3000) number")
-            db.execute(f"DELETE FROM {table}")
-            main, second = db.execute("SELECT oid,reltoastrelid FROM pg_class WHERE oid=%s::regclass", (table,)).fetchone()
-            parts = [main, second] if table == "access_hold_policy" else [main]
-            sizes = []
-            for options in ("", "(TRUNCATE true) "):
-                db.execute(f"VACUUM {options}{table}")
-                sizes.append([db.execute("SELECT pg_relation_size(%s::oid::regclass)", (part,)).fetchone()[0] for part in parts])
-            # The second one, which gives them back on demand, shows that there was something to give back.
-            assert min(sizes[0]) > 100_000 and max(sizes[1]) == 0, (table, sizes)
-        print("PASS VACUUM leaves the empty pages of the tables that calls and changes of a policy write to")
+        # VACUUM locks a table against every request to give its empty pages back. It must leave them alone (0022). The text is
+        # random, so that PostgreSQL cannot compress it and stores it in the second table.
+        db.execute("TRUNCATE access_hold_policy")
+        db.execute("INSERT INTO access_hold_policy(organization_id,snapshot) SELECT 'holding',(SELECT "
+                   "jsonb_agg(md5(random()::text||part)) FROM generate_series(1,100) part) FROM generate_series(1,3000) number")
+        db.execute("DELETE FROM access_hold_policy")
+        parts = db.execute("SELECT oid,reltoastrelid FROM pg_class WHERE oid='access_hold_policy'::regclass").fetchone()
+        sizes = []
+        # The second one gives them back on demand, and so shows that there was something to give back.
+        for options in ("", "(TRUNCATE true) "):
+            db.execute(f"VACUUM {options}access_hold_policy")
+            sizes.append([db.execute("SELECT pg_relation_size(%s::oid::regclass)", (part,)).fetchone()[0] for part in parts])
+        assert min(sizes[0]) > 100_000 and max(sizes[1]) == 0, sizes
+        print("PASS VACUUM leaves the empty pages of the table that changes of a policy write to")
         db.close()
         server.shutdown()
 

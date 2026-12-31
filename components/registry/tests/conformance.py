@@ -729,10 +729,11 @@ with tempfile.TemporaryDirectory() as tmp:
         contract = {"path": "/contracts/receiver.json", "digest": release["digest"]}
         assert stage((FIXTURES.parent / "services" / release["contract"]).read_bytes())["digest"] == release["digest"]
 
-        def application(name, provided=(), consumed=()):
+        def application(name, provided=(), consumed=(), below=False):
             package = json.loads(json.dumps(manifest).replace("org.fuzzypeanut.calendar", f"org.fuzzypeanut.{name}"))
             package["capabilities"] = {"provided": list(provided), "consumed": list(consumed)}
-            package["registrations"]["routes"] = [{**package["registrations"]["routes"][0], "methods": ["GET", "POST", "PUT"]}]
+            root = {**package["registrations"]["routes"][0], "methods": ["GET", "POST", "PUT"]}
+            package["registrations"]["routes"] = [root] + ([{**root, "id": "receiver", "prefix": root["prefix"] + "/receiver"}] if below else [])
             return package, signed_candidate(name, package)
 
         route = manifest["registrations"]["routes"][0]
@@ -749,7 +750,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 {"version": "1.0.0", "route": route["id"]}, {"range": ">=1.0.0 <2.0.0", "optional": True, "providers": "one"})]
         packages = {"courier": application("courier", tools_offer[1:], [use, *tools_use[:1]]),
                     "single": application("single", consumed=[dict(use, providers="one"), *tools_use[:1]]),
-                    "desk": application("desk", [offer("desk"), *tools_offer[:1]], tools_use[1:]), "helpdesk": application("helpdesk", [offer("helpdesk")])}
+                    "desk": application("desk", [offer("desk"), *tools_offer[:1]], tools_use[1:]),
+                    # The others offer on their own root, this one on a route below it.
+                    "helpdesk": application("helpdesk", [{**offer("helpdesk"), "route": "receiver"}], below=True)}
         org, revision = "org-services", 0
         catalog("controller-key", "admit-activator", "fixture-provider", org, "fixture-key", fixture_activator)
 
@@ -772,6 +775,7 @@ with tempfile.TemporaryDirectory() as tmp:
             fixture_activate(name, *packages[name])
         found = services("courier")["providers"]
         assert [item["pluginId"] for item in found] == ["org.fuzzypeanut.desk", "org.fuzzypeanut.helpdesk"]
+        assert [item["path"] for item in found] == ["/api/v1/plugins/org.fuzzypeanut.desk", "/api/v1/plugins/org.fuzzypeanut.helpdesk/receiver"]
         assert all(item["selected"] and item["installation"] == 1 and item["candidate"] == packages[item["pluginId"].split(".")[-1]][1]
                    and {"method": "POST", "path": "/deliveries", "kind": "call"} in item["operations"] for item in found)
         if tools_offer:

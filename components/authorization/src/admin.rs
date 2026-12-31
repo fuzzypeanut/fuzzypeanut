@@ -85,10 +85,11 @@ pub async fn application_actions(State(app): State<Arc<App>>, headers: HeaderMap
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
     match authorized(&app,&headers,INSTALL_PLUGINS).await {
         Ok((claims,revision,policy)) => match tokio::try_join!(set_aside(&app.db,&claims.organization_id),
-            replaceable(&app.db,&claims.organization_id)) {
-            Ok((waiting,replaceable)) if Utc::now().timestamp()<claims.exp => response(StatusCode::OK,json!({"revision":revision,
+            set_aside_connections(&app.db,&claims.organization_id), replaceable(&app.db,&claims.organization_id)) {
+            Ok((waiting,connections,replaceable)) if Utc::now().timestamp()<claims.exp => response(StatusCode::OK,json!({"revision":revision,
                 "administratorApproved":app.ceiling.approves_application_actions(),
-                "groups":policy.application_groups(),"setAside":waiting,"replaceable":replaceable})),
+                "groups":policy.application_groups(),"setAside":waiting,"setAsideConnections":connections,
+                "replaceable":replaceable})),
             _ => unavailable(),
         },
         Err(error) => error,
@@ -108,6 +109,14 @@ async fn set_aside(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
         .bind(org).fetch_all(db).await?;
     Ok(rows.into_iter().map(|(plugin,action,groups,members)| json!({"pluginId":plugin,"action":action,
         "groupCount":groups.len(),"groups":groups.into_iter().take(20).collect::<Vec<_>>(),"memberCount":members})).collect())
+}
+
+/// How many confirmed connections to other applications the uninstallation of each plugin set aside. The same answer
+/// decides about them.
+async fn set_aside_connections(db: &PgPool, org: &str) -> sqlx::Result<Vec<Value>> {
+    let rows = sqlx::query_as::<_, (String, i64)>("SELECT plugin_id,connections FROM service_grants_set_aside($1)
+        WHERE NOT pg_is_in_recovery()").bind(org).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(plugin,count)| json!({"pluginId":plugin,"count":count})).collect())
 }
 
 /// The permissions that a release withdrew from people who had them, and that no replacement was confirmed for.

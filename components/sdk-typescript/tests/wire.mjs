@@ -292,7 +292,7 @@ test('managed settings mutations expose unknown outcomes without an automatic re
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 91,
+    shell: 93,
     appearance: 9,
     pluginSettings: 9
   }

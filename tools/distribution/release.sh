@@ -435,12 +435,11 @@ stage() {
     jq -s --arg arches "$release_arches" --arg version "$suite_version" \
         --arg bundle "$(digest_of "$out/site/fuzzypeanut-installer.tar.gz")" --arg bootstrap "$(digest_of "$out/site/install.sh")" \
         --arg postgres "docker.io/library/postgres@$(grep -oPm1 'postgres:[^@\s]*@\Ksha256:[a-f0-9]{64}' components/deploy/compose.yaml)" \
-        --arg storage "docker.io/versity/versitygw@$(grep -oPm1 'versitygw@\Ksha256:[a-f0-9]{64}' tools/installer/compose.yaml)" \
         '($arches | split(",")) as $names |
          if length != ($names | length) then error("expected one receipt per architecture") else . end |
          {version: $version, installer: {"fuzzypeanut-installer.tar.gz": $bundle, "install.sh": $bootstrap},
           platforms: (to_entries | map({key: $names[.key], value: {
-            infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: .value}}) | from_entries)}' \
+            infrastructure: {postgres: $postgres}, packages: .value}}) | from_entries)}' \
         "${receipts[@]}" >"$out/suite-inputs.json"
     local -a after=()
     if [[ -n "${FP_STABLE_SUITE:-}" ]]; then

@@ -12,21 +12,21 @@ Status: **In progress.** PP-04 is on `main` for 1.0.0. PP-01, PP-02 and PP-03 ar
 | --- | --- | --- |
 | PP-01 | Implemented, tested | Unit tests of the Registry, Gateway and Authorization. Browser test of the source installation (`components/shell/tests/source-install.mjs`): each organization lists only the permissions of its own plugins. |
 | PP-02 | Implemented, not qualified | `components/authorization/tests/permission_lifecycle.py`, and the browser test of application access: withdrawn from a member and a group within 5 seconds. An installation with Compose and one on Kubernetes are open. |
-| PP-03 | Implemented, not qualified | The same lifecycle test, `components/registry/tests/source_install.py` for the events, and the browser test of the source installation: disabled, set aside and returned, replacement refused, declined and given later. Compose and Kubernetes, with Authorization stopped, are open. So is the upgrade of an installation with earlier uninstallations and purges. The row about grants between applications waits for the contracts of [0100](0100-application-services.md). |
+| PP-03 | Implemented, not qualified | The same lifecycle test, `components/registry/tests/source_install.py` for the events, and the browser test of the source installation: disabled, set aside and returned, replacement refused, declined and given later. Compose and Kubernetes, with Authorization stopped, are open. So is the upgrade of an installation with earlier uninstallations and purges. Grants between applications follow the same rules on the [joint branch](0100-application-services.md#when-0100-and-0102-are-joined). |
 | PP-04 | On `main` | Acceptance on a fresh suite is open. |
 | PP-05 | Plan only | [First split](#plan-for-the-first-split) |
 
 Known limits:
 
 - An uninstallation that an operator made with the command line before this change is not reported afterwards, because the Registry cannot tell it from a step of an interrupted update. The old access works again when that plugin is installed again.
-- What an update by the installer carries over is recorded in Authorization, not on the **Audit** page yet ([updates](#updates-by-the-installer)).
 - If what a rollback returns would exceed the limits of the policy, nothing returns and no page says so.
 - Application access answers with at most 500 members and all groups. If the answer exceeds 1 MiB, the page does not load, and access can be withdrawn only by the operator.
 - A replacement gives nothing if another plugin, whose ID continues the ID of the first, also uses the earlier permission. Nobody gets access then.
 - If an application is disabled while its replacement is offered, giving the access is refused with `409` and a general message.
+- A change of connections alone does not raise the revision of the policy. So a page that was open before a later uninstallation can answer the later question, if that uninstallation changed no access of people. A yes returns only confirmed connections. A no deletes them for good.
 - When an administrator declines a replacement, only the receipt of the access change records it, not the policy journal.
 
-The release notes of the version with this PRD must say the first and the third.
+The release notes of the version with this PRD must say the first and the second.
 
 Condition for the first official split of a permission: the installer carries the replacement over in an update. This is implemented and not qualified: a full update on Compose and Kubernetes, and one that fails and is rolled back, are open.
 
@@ -41,7 +41,7 @@ Then:
 
 - The plan shows the application, both permissions and the number of groups and members. With a published release this comes before anything stops. In a source checkout it comes after the backup and before the first application is replaced, because the packages are signed there during the update.
 - The access is carried over before the first application is replaced, only as the plan showed it, and once. Who has the earlier permission at that moment gets the new one, for the routes that they had. Refusals are copied. What was set aside or withdrawn stays so.
-- Authorization records it in `policy_operator_journal` with the operator `fp.installer`, the package and the pairs.
+- Authorization records it in `policy_operator_journal` with the operator `fp.installer`, the package and the pairs. **Audit** shows that it happened and to which application (migration 0034).
 - An update that fails restores the databases, and with them the earlier access.
 
 Everything else is left to an administrator: a permission that allows more, one that the ceiling or the organization refuses, a policy without room, and a report to Authorization that is still on its way. The update succeeds, gives the new permission to nobody, and names the application and **Manage plugins**. It never waits for an answer. A disabled application is reviewed when it is enabled.
@@ -50,7 +50,6 @@ Open:
 
 - The owner has not confirmed that the installer may do this without an administrator, nor that an update which nobody watches may do it too. The decision is in one place, `carry_access` in `tools/installer/suite.sh`.
 - The owner has not confirmed that an update may succeed although a new required permission waits for an administrator. Nobody can use the functions behind it until then. Before this change such an update was rolled back.
-- Delivery to Audit. The rows have an `event_id` for it and must not be deleted. When this branch and [0100](0100-application-services.md) are joined, the later migration makes `service_events_waiting()` read them as well.
 - After a rollback, an earlier "no" to a replacement is forgotten with the restored database. A later update may then carry it over, which gives no more than the people have.
 - The rule compares routes. What an application allows inside a route is not visible to it, so the review of a split must check that.
 - A release must list all earlier names of a permission in `replaces`, or an update that skips a release finds no predecessor.
@@ -141,6 +140,10 @@ Today both are `org.fuzzypeanut.mail.mailbox` on the one route `mailbox`.
 If only one fits, take the first: it is the smaller one and repairs a right that nobody has. The second improves pages that ordinary installations rarely need, because every member can open all seven applications.
 
 The rest follows after 1.0.0: PP-02 is medium, PP-03 is large (policy migration, lifecycle, review pages, recovery), and each split in PP-05 is medium in its own application. Before PP-03, the documentation should say that uninstalling keeps the grants.
+
+## Follow-ups after 1.0.0
+
+**Enabling again should show the optional permissions that the plugin had.** The review starts with every optional permission unticked and does not say which ones the plugin had before it was disabled. An administrator who only confirms takes them away. For AI, Calendar and Files, the permission to administer the application is optional, so its administration then answers 403. The review should tick what the plugin had, and mark a permission that is new in this release. The administrator can still untick each one. Found on 31 December 2026 in the joint run of PRD 0103, with AI. For Calendar and Files it follows from their manifests and was not tried. In the code: `select()` in `components/shell/src/PluginInstallations.svelte`. Open: whether the Registry names the earlier permissions in its list of releases, or the Shell reads them from another answer.
 
 ## Acceptance
 

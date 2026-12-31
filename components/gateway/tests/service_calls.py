@@ -204,7 +204,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
                 time.sleep(.05)
         routes, applications = {}, {}
         for number, (name, plugin) in enumerate(plugins.items()):
-            status, routes[name] = resolve(plugin)
+            status, routes[name] = resolve(plugin + "/receiver" if name == "helpdesk" else plugin)
             assert status == 200, (name, status, routes[name])
             applications[name] = Application(folder, plugin, 8451 + number, routes[name]["route"]["prefix"],
                                              routes[name]["destination"]["workloadIdentity"])
@@ -393,6 +393,10 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         status, found = page("GET", f"/api/v1/services/providers?consumer={plugins['courier']}&interface=fp.mail.receiver&major=1", member=1)
         assert status == 200 and [item["pluginId"] for item in found["providers"]] == [plugins["desk"], plugins["helpdesk"]], (status, found)
         assert {"method": "GET", "path": "/destinations/{destinationId}"} in found["providers"][0]["operations"], found
+        # One provider offers on its own root, the other on a route below it.
+        assert [item["path"] for item in found["providers"]] == [f"/api/v1/plugins/{plugins['desk']}", f"/api/v1/plugins/{plugins['helpdesk']}/receiver"], found
+        for item in found["providers"]:
+            assert page("GET", item["path"] + "/destinations/queue-1", member=1)[1]["destinationId"] == "queue-1", item
         wanted = {"requestId": str(uuid4()), "consumer": plugins["courier"], "provider": plugins["desk"], "interface": "fp.mail.receiver", "major": 1,
                   "destinationId": "queue-1", "directions": ["call", "return"]}
         asked = len(desk.seen)
@@ -452,11 +456,13 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         assert (courier.verified[-1].caller_plugin_id, courier.verified[-1].depth, courier.verified[-1].grant.direction) == (plugins["desk"], 2, "return")
         headers = desk.seen[-1][2]
         assert headers["Idempotency-Key"] == "1" and headers["Authorization"] is None and headers["X-FP-Content-Digest"] is None
+        answer = courier.services.call(grant("fp.mail.receiver", provider="helpdesk"), "POST", "/deliveries", body=b"{}")
+        assert answer.status == 200 and answer.json()["part"] == "the part." and helpdesk.seen[-1][1] == "/deliveries", answer
         chain = courier.services.call(tools, "POST", "/chain").json()
         assert (chain["depth"], chain["next"]["depth"], chain["next"]["next"]["depth"], chain["next"]["next"]["next"]) == (1, 2, 3, "LOOP_LIMIT"), chain
         refusal = courier.services.call(tools, "GET", "/status/409")
         assert (refusal.status, refusal.json()["code"]) == (409, "PROVIDER_SAYS")
-        print("PASS live: a delivery reaches the grant's destination, the provider reads back, and a fourth call in a row is refused")
+        print("PASS live: a delivery reaches the grant's destination, at a provider's own root and below it, the provider reads back, and a fourth call in a row is refused")
 
         # What a grant does not allow
         fails(Refused, "OPERATION_UNKNOWN", courier.services.call, tools, "GET", "/private")
@@ -613,19 +619,33 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         assert not [operation for _, operation, _ in desk.seen if operation in ("/lost", "/member/lost")]
         print("PASS live: no call that was made while a service was away has reached the provider")
 
+        # An update by the installer carries access over (PRD 0102). Its record goes to Audit the same way.
+        first, action = plugins["courier"], permissions["courier"]
+        replacements = [{"from": action, "fromRouteId": routes["courier"]["route"]["routeId"], "action": f"{first}.carried",
+                         "routeId": routes["courier"]["route"]["routeId"]}]
+        assert state.execute("SELECT carry_permissions(%s,'fp.installer',%s,%s::jsonb,'1.0.1')", (organization, first, json.dumps(replacements))).fetchone()[0]
+        [(carried, carried_at)] = state.execute("SELECT event_id::text,occurred_at FROM policy_operator_journal WHERE event_id IS NOT NULL").fetchall()
+
         # The records arrive once Audit is back, in the ledger of their organization
         waiting = {row[0] for row in state.execute("SELECT event_id::text FROM service_event WHERE delivered_at IS NULL")}
         of_away = {row[0] for row in state.execute("SELECT event_id::text FROM service_event WHERE grant_id=%s", (away,))}
         assert len(of_away) == 2 and of_away <= waiting, (of_away, waiting)
         audit_service = start_audit()
         limit = time.monotonic() + 30
-        while state.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NULL").fetchone()[0]:
+        while state.execute("SELECT count(*) FROM service_events_waiting()").fetchone()[0]:
             assert time.monotonic() < limit, state.execute("SELECT action,code,refusal FROM service_event WHERE delivered_at IS NULL").fetchall()
             time.sleep(.2)
         proof = signed(keys["reader"], {"iss": "live-reader", "sub": members[0], "aud": "fp.audit", "scope": "audit:read", "organization_id": organization})
         status, page_of = ask(8448, f"/api/v1/audit/records?organizationId={organization}&limit=100", proof, method="GET")
         assert status == 200, page_of
         records = {item["id"]: item for item in page_of["items"]}
+        installer = records.pop(carried)
+        assert [installer.get(name) for name in ("actorId", "action", "outcome", "target", "consumer", "provider", "code")] == [
+            "fp.installer", "fp.permissions.replace", "success", first, None, None, None], installer
+        assert datetime.fromisoformat(installer["occurredAt"]) == carried_at and "carried" not in json.dumps(installer), installer
+        assert not state.execute("SELECT 1 FROM service_event WHERE delivered_at IS NULL").fetchall()
+        assert state.execute("SELECT delivered_at IS NOT NULL FROM policy_operator_journal WHERE event_id=%s", (carried,)).fetchone() == (True,)
+        print("PASS live: Audit has what an update by the installer carried over, without the permissions themselves")
         stored = state.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code,occurred_at FROM service_event").fetchall()
         assert set(records) == {row[0] for row in stored}, (len(records), len(stored))
         for event, action, found_grant, consumer, provider, actor, code, occurred in stored:
