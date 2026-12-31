@@ -567,6 +567,22 @@ def main():
             finally:
                 process.terminate()
                 process.wait(10)
+            # VACUUM locks a table against every request to give its empty pages back. It must leave them alone (0022).
+            db.execute("TRUNCATE service_call,service_call_rate,service_event")
+            for table, statement in {
+                    "service_call": "INSERT INTO service_call(call_id,issuer,public_key,jti,organization_id,caller,depth,method,content_digest) "
+                                    "SELECT gen_random_uuid(),'fixture','key',gen_random_uuid(),'vacuum','fixture',1,'GET','digest'",
+                    "service_call_rate": "INSERT INTO service_call_rate SELECT 'vacuum','subject '||number,now(),1",
+                    "service_event": "INSERT INTO service_event(organization_id,action,consumer) SELECT 'vacuum','fixture','fixture'"}.items():
+                db.execute(f"{statement} FROM generate_series(1,3000) number")
+                db.execute(f"DELETE FROM {table}")
+                sizes = []
+                # The second one gives them back on demand, and so shows that there was something to give back.
+                for options in ("", "(TRUNCATE true) "):
+                    db.execute(f"VACUUM {options}{table}")
+                    sizes.append(db.execute("SELECT pg_relation_size(%s::regclass)", (table,)).fetchone()[0])
+                assert sizes[0] > 100_000 and sizes[1] == 0, (table, sizes)
+            print("PASS VACUUM leaves the empty pages of the tables that calls write to")
 
 
 if __name__ == "__main__":
