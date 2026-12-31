@@ -10,9 +10,9 @@ Status: **In progress.** PP-04 is on `main` for 1.0.0. PP-01, PP-02 and PP-03 ar
 
 | ID | State | Evidence |
 | --- | --- | --- |
-| PP-01 | Implemented, not qualified | Unit tests of the Registry, Gateway and Authorization. The browser tests with two organizations are open. |
-| PP-02 | Implemented, not qualified | `components/authorization/tests/permission_lifecycle.py`. Compose and Kubernetes are open. |
-| PP-03 | Implemented, not qualified | The same test, and `components/registry/tests/source_install.py` for the events. Compose and Kubernetes, with Authorization stopped, are open. The row about grants between applications waits for the contracts of [0100](0100-application-services.md). |
+| PP-01 | Implemented, tested | Unit tests of the Registry, Gateway and Authorization. Browser test of the source installation (`components/shell/tests/source-install.mjs`): each organization lists only the permissions of its own plugins. |
+| PP-02 | Implemented, not qualified | `components/authorization/tests/permission_lifecycle.py`, and the browser test of application access: withdrawn from a member and a group within 5 seconds. An installation with Compose and one on Kubernetes are open. |
+| PP-03 | Implemented, not qualified | The same lifecycle test, `components/registry/tests/source_install.py` for the events, and the browser test of the source installation: disabled, set aside and returned, replacement refused, declined and given later. Compose and Kubernetes, with Authorization stopped, are open. So is the upgrade of an installation with earlier uninstallations and purges. The row about grants between applications waits for the contracts of [0100](0100-application-services.md). |
 | PP-04 | On `main` | Acceptance on a fresh suite is open. |
 | PP-05 | Plan only | [First split](#plan-for-the-first-split) |
 
