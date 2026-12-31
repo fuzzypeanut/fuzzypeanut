@@ -111,10 +111,16 @@ expect() { # DESCRIPTION STATUS LOG [TEXT]
         { printf 'FAIL %s\nstatus %s, steps: %s\nexpected %s: %s\n' "$1" "$status" "$(paste -sd';' "$work/log")" "$2" "$3" >&2; cat "$work/out" >&2; exit 1; }
     printf 'PASS %s\n' "$1"
 }
-normal() { stuck='' down='' pods='' helm_error='' no_backup='' missing='' renewable=1 valid=90; }
+normal() { stuck='' down='' pods='' helm_error='' no_backup='' missing='' renewable=1 valid=90 markable=1; }
+data_mark() { cat "$home/data-mark" 2>/dev/null || true; }
+new_data_mark() {
+    step 'a new mark'
+    [[ -n "$markable" ]] || fail 'The mark of the data could not be made.'
+    echo new >"$home/data-mark"
+}
 
 # A new caller belongs into the cases below.
-[[ "$(callers suite.sh)" == 'reissue-certificates:quiesce remove_installation:stop_applications renew_due_certificates:quiesce restore:teardown rollback_update:teardown stop:stop_applications teardown:stop_applications update:quiesce' ]] ||
+[[ "$(callers suite.sh)" == 'reissue-certificates:quiesce remove_installation:stop_applications renew-data-mark:quiesce renew_due_certificates:quiesce restore:teardown rollback_update:teardown stop:stop_applications teardown:stop_applications update:quiesce' ]] ||
     { echo "FAIL other commands of suite.sh stop the applications: $(callers suite.sh)" >&2; exit 1; }
 [[ "$(callers kubernetes.sh)" == 'quiesce:stop_applications remove_installation:teardown teardown:stop_applications' ]] ||
     { echo "FAIL other functions of kubernetes.sh stop the applications: $(callers kubernetes.sh)" >&2; exit 1; }
@@ -128,6 +134,7 @@ echo 'PASS restore starts the platform after its teardown and before it reconcil
 load suite.sh update renew_due_certificates no_certificate_due
 command_of stop
 command_of reissue-certificates
+command_of renew-data-mark
 cases() { # TARGET STOPPED STOP
     local target=$1 stopped=$2 began='registry migrate;start the platform;reconcile the applications' reissued
     normal
@@ -157,6 +164,17 @@ cases() { # TARGET STOPPED STOP
     normal; valid=20 renewable=''
     run run_reissue-certificates
     expect "$target: and starts everything again if the certificates cannot be renewed" 1 "$reissued" 'A certificate was not renewed'
+
+    reissued="$stopped;a new mark;start the platform;reconcile the applications"
+    normal
+    run run_renew-data-mark
+    expect "$target: renew-data-mark stops the applications before the new mark and starts them with it" 0 "$reissued;finish"
+    missing=1
+    run run_renew-data-mark
+    expect "$target: and does not report success while an application does not run" 75 "$reissued;finish"
+    normal; markable=''
+    run run_renew-data-mark
+    expect "$target: and starts everything again without a new mark, and says so" 1 "$reissued" 'The mark could not be renewed'
 
     normal; valid=20
     run renew_due_certificates stop
