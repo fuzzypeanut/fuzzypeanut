@@ -206,6 +206,62 @@ def main():
         assert max(sizes[2:]) <= sizes[1] * 1.1, sizes
         print(f"PASS the service deleted 20000 expired proofs in one run, six times, and the table stopped growing: {sizes}")
 
+        # The empty end of the table. Requests insert meanwhile and wait as long for a lock as the service does. PostgreSQL
+        # gives the pages back only under a lock that no request passes. Here it holds that lock for a moment. It can hold
+        # it for seconds when the file system is slow, so this looks at whether it gives pages back at all.
+        def vacuum_empty_end():
+            sql("TRUNCATE consumed_proof")
+            fill(20_000, "2 minutes")
+            # New rows go to the front, as in a table that is in use for a while.
+            sql("DELETE FROM consumed_proof WHERE ctid < '(100,0)'")
+            sql("VACUUM (TRUNCATE false) consumed_proof")
+            stop, failed, inserted = threading.Event(), [], []
+
+            def insert():
+                with psycopg.connect(RUNTIME, autocommit=True, options="-c lock_timeout=1500 -c statement_timeout=2500") as db:
+                    while not stop.wait(.01):
+                        try:
+                            db.execute("INSERT INTO consumed_proof SELECT 'live',gen_random_uuid()::text,now()+interval '1 hour'")
+                            inserted.append(1)
+                        except psycopg.Error as error:
+                            failed.append(error)
+
+            requests = [threading.Thread(target=insert) for _ in range(4)]
+            for request in requests:
+                request.start()
+            try:
+                while sql("SELECT delete_expired_proofs()", role=RUNTIME)[0][0]:
+                    pass
+                full = sql("SELECT pg_relation_size('consumed_proof')")[0][0]
+                sql("VACUUM consumed_proof")
+                time.sleep(.2)
+            finally:
+                stop.set()
+                for request in requests:
+                    request.join()
+            assert len(inserted) > 20 and not failed, (len(inserted), failed)
+            return full, sql("SELECT pg_relation_size('consumed_proof')")[0][0]
+
+        def kept_tables():
+            return [name for name, in sql("SELECT relname::text FROM pg_class WHERE 'vacuum_truncate=false'=ANY(reloptions) ORDER BY 1")]
+
+        # The migration for proofs that ran again above did not take the setting away.
+        assert kept_tables() == ["consumed_proof", "platform_session"], kept_tables()
+        sql("ALTER TABLE consumed_proof SET (autovacuum_enabled=false)")
+        sql("ALTER TABLE consumed_proof RESET (vacuum_truncate)")
+        sql("ALTER TABLE platform_session RESET (vacuum_truncate)")
+        sql("DELETE FROM _sqlx_migrations WHERE version=29")
+        full, before = vacuum_empty_end()
+        assert before < full / 2, (full, before)
+        tool("migrate")
+        assert kept_tables() == ["consumed_proof", "platform_session"], kept_tables()
+        full, after = vacuum_empty_end()
+        assert after >= full, (full, after)
+        sql("ALTER TABLE consumed_proof RESET (autovacuum_enabled)")
+        sql("TRUNCATE consumed_proof")
+        print(f"PASS VACUUM leaves the empty end of the table alone while requests insert: {after} of {full} bytes stayed, "
+              f"{before} without the migration")
+
         service = start(8443)
         try:
             # A used proof stays used after the database lost its memory.

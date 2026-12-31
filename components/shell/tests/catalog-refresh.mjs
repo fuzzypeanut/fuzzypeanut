@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {refreshCatalog, retryTransportOnce, transportRetryDelay} from '../src/catalog-refresh.ts'
+import {askForConfirmation, refreshCatalog, retryTransportOnce, transportRetryDelay} from '../src/catalog-refresh.ts'
 import {ApiError} from '../../sdk-typescript/src/transport.ts'
 
 // Test fixtures: a mounted module and the catalog that still serves it.
@@ -33,7 +33,7 @@ test('a transport error followed by a served catalog does not reload', async () 
   const started = performance.now()
   assert.deepEqual(await refreshCatalog(load, signal, mounted), {status: 'ready', catalog: served})
   assert.equal(signals.length, 2)
-  assert.ok(signals.every(used => used === signal), 'the retry shares the original refresh budget')
+  assert.ok(signals.every(used => used === signals[0]), 'the retry shares the original refresh budget')
   const wait = times[1] - times[0]
   assert.ok(wait >= transportRetryDelay - 5, `the retry waited ${wait} ms, not ${transportRetryDelay} ms`)
   assert.ok(performance.now() - started < 1800, 'the wait and the retry end within the refresh budget')
@@ -118,6 +118,109 @@ test('the membership refresh retries one transport error and never an HTTP refus
   const {load: refused, signals: once} = loader(new ApiError(403), memberships)
   await assert.rejects(retryTransportOnce(refused, AbortSignal.timeout(1800)), ApiError)
   assert.equal(once.length, 1)
+})
+
+// The page stands still, as while an application is busy: nothing else runs, and what arrives waits.
+const standStill = ms => { const end = performance.now() + ms; while (performance.now() < end) { /* busy */ } }
+const silence = signal => new Promise((_, reject) => {
+  if (signal.aborted) reject(signal.reason)
+  signal.addEventListener('abort', () => reject(signal.reason), {once: true})
+})
+/** Each outcome answers one question: a value, an error, or 'silence' until the question ends. */
+function server(...outcomes) {
+  const asked = []
+  const load = signal => {
+    asked.push(performance.now())
+    const next = outcomes.shift()
+    if (next === silence) return silence(signal)
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next)
+  }
+  return {load, asked}
+}
+const lasting = () => new AbortController().signal
+
+test('a page that stood still while the time ran out asks once more, with a new limit', async () => {
+  // The second one ends shortly before the limit: what arrived has not been read yet either.
+  for (const [limit, still] of [[400, 700], [600, 550]]) {
+    const {load, asked} = server(silence, served)
+    const refresh = refreshCatalog(load, lasting(), mounted, limit)
+    standStill(still)
+    assert.deepEqual(await refresh, {status: 'ready', catalog: served}, `${still} of ${limit} ms`)
+    assert.equal(asked.length, 2)
+  }
+  const memberships = {organizations: ['household']}
+  const {load} = server(silence, memberships)
+  const membership = askForConfirmation(load, lasting(), 400)
+  standStill(700)
+  assert.equal(await membership, memberships)
+})
+
+test('after a standstill the second answer counts, also when it withdraws', async () => {
+  for (const answer of [{applications: []}, new ApiError(403), new ApiError(401)]) {
+    const {load, asked} = server(silence, answer, served)
+    const refresh = refreshCatalog(load, lasting(), mounted, 400)
+    standStill(700)
+    assert.deepEqual(await refresh, {status: 'reload'})
+    assert.equal(asked.length, 2)
+  }
+})
+
+test('a refusal acts at once, also if only its beginning was read before the time ran out', async () => {
+  let asked = 0
+  const refresh = refreshCatalog(signal => {
+    asked++
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new ApiError(403)), {once: true}))
+  }, lasting(), mounted, 400)
+  standStill(700)
+  assert.deepEqual(await refresh, {status: 'reload'})
+  assert.equal(asked, 1)
+})
+
+test('after a standstill a server without an answer gets one more limit, not two', async () => {
+  const {load, asked} = server(silence, silence, served)
+  const refresh = refreshCatalog(load, lasting(), mounted, 400)
+  standStill(700)
+  const free = performance.now()
+  assert.deepEqual(await refresh, {status: 'reload'})
+  const took = performance.now() - free
+  assert.equal(asked.length, 2)
+  assert.ok(took >= 395 && took < 750, `${took} ms after the standstill`)
+})
+
+test('a page that stands still twice does not ask a third time', async () => {
+  const outcomes = [silence, silence, served]
+  let asked = 0
+  const refresh = refreshCatalog(signal => {
+    if (++asked === 2) setTimeout(standStill, 0, 700)
+    const next = outcomes.shift()
+    return next === silence ? silence(signal) : Promise.resolve(next)
+  }, lasting(), mounted, 400)
+  standStill(700)
+  assert.deepEqual(await refresh, {status: 'reload'})
+  assert.equal(asked, 2)
+})
+
+test('a server without an answer gets no second question, also if the page stood still earlier', async () => {
+  for (const still of [0, 500]) {
+    const {load, asked} = server(silence, served)
+    const started = performance.now()
+    const refresh = refreshCatalog(load, lasting(), mounted, 1200)
+    standStill(still)
+    assert.deepEqual(await refresh, {status: 'reload'})
+    const took = performance.now() - started
+    assert.equal(asked.length, 1, `${still} ms`)
+    assert.ok(took >= 1195 && took < 2000, `${took} ms`)
+  }
+})
+
+test('a page that is closed during a standstill asks nothing more', async () => {
+  const closing = new AbortController()
+  const {load, asked} = server(silence, served)
+  const question = askForConfirmation(load, closing.signal, 400)
+  closing.abort()
+  standStill(700)
+  await assert.rejects(question, {name: 'AbortError'})
+  assert.equal(asked.length, 1)
 })
 
 test('dependency refusals distinguish missing providers from circular requirements', async () => {

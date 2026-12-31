@@ -1,6 +1,6 @@
 # Vulnerability register of the infrastructure images
 
-Third-party images that an installation runs, scanned on 2026-12-28 for [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) (AMD64, high and critical). **Every finding here is open.** None is accepted, mitigated or marked not applicable, and none is suppressed. Only the owner can accept one ([proposal](#decision-for-the-owner)).
+Third-party images that an installation runs, scanned on 2026-12-28, and again on 2026-12-30, for [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) (AMD64, high and critical). **Every finding here is open.** None is accepted, mitigated or marked not applicable, and none is suppressed. Only the owner can accept one ([proposal](#decision-for-the-owner)).
 
 [infrastructure-findings.tsv](infrastructure-findings.tsv) lists each finding by image digest, severity, advisory and package. The `Infrastructure findings` workflow scans the pinned images again weekly and when a pin changes. It fails on a finding that the list lacks and on a listed image that is no longer pinned. To add or remove rows, run `tools/distribution/scan-infrastructure.sh --write` and describe every new advisory below in the same pull request.
 
@@ -8,14 +8,13 @@ Third-party images that an installation runs, scanned on 2026-12-28 for [PRD 006
 
 | Image | Used for | Critical / high before | Now | Open advisories |
 | --- | --- | ---: | ---: | ---: |
-| PostgreSQL 18.7 (Debian 13), `6ffe8a1f…` | The database, and helper containers of `suite.sh` | 2 / 128 | 2 / 114 | 57 |
-| Python 3.13.18 slim (Debian 13), `8ecf205d…` | Short-lived installer scripts; on Kubernetes also the readiness check | 0 / 69 | 0 / 58 | 21 |
+| PostgreSQL 18.7 (Debian 13), `6ffe8a1f…` | The database, and helper containers of `suite.sh` | 2 / 128 | 2 / 115 | 58 |
+| Python 3.13.18 slim (Debian 13), `8ecf205d…` | Short-lived installer scripts; on Kubernetes also the readiness check | 0 / 69 | 0 / 59 | 22 |
 | ORAS 1.5.0, `c5ae490b…` | Fetching a published release | 0 / 18 | 0 / 3 | 1 |
-| VersityGW 1.11.0 to 1.12.0, `6c597c8e…` | Object storage for Files | 0 / 19 | 0 / 9 | 6 |
 
 Counts are packages with a finding, so one advisory can count several times. First-party images are scanned separately, by `container-candidates.yml` and `release.yml`.
 
-VersityGW has its own [review](licenses/versitygw.md): 1.12.0 leaves 9 high findings from 6 advisories.
+VersityGW, the object storage, is no longer an upstream image: the suite builds its own ([review](licenses/versitygw.md)).
 
 ## Upgrades made
 
@@ -39,6 +38,7 @@ No newer image of PostgreSQL 18 on Debian fixes any of these. Debian lists every
 | krb5: CVE-2026-137717, CVE-2026-144713, CVE-2026-144715 | No path found. Two concern the Kerberos server programs, which the image lacks. The third needs Kerberos sign-in, and `pg_hba.conf` allows only passwords. | Low. The library is linked into the server. |
 | glibc: CVE-2026-146838 | No. It needs the `yi_US` locale, which the image lacks. | None known. |
 | SQLite: CVE-2026-119373, 119374, 119379, 119586, 154739, 154740 | No path found. PostgreSQL does not link SQLite; `gpg` and login tools do. The SQLite shell is absent. | Low. |
+| SQLite: CVE-2026-159452 (added on 2026-12-30), heap overflow in the full-text search FTS5 before 3.55.0 | No path found. It needs a crafted database or index. In this image only `gpg`, `keyboxd`, `lslogins` and `liblastlog2` link SQLite, and our scripts call none of them. The server, its 81 extension libraries and its running processes do not load it. | Low. |
 | util-linux: CVE-2026-76642, 78408, 78409, 78410 | No path found. They need `mount` with privileges or `nsenter` as root. The database runs without capabilities or new privileges. | Low. |
 | systemd: CVE-2026-16742 | No. It is in `systemd-homed`, which the image lacks. | None known. |
 | GnuPG: CVE-2026-24882 | No. It is in `tpm2daemon`, which the image lacks. | None known. |
@@ -46,7 +46,7 @@ No newer image of PostgreSQL 18 on Debian fixes any of these. Debian lists every
 
 ## Python: what is open
 
-The Debian findings are the PostgreSQL ones for SQLite, util-linux, glibc, systemd, acl, dpkg, ncurses and Perl, with the same vendor status. The installer's scripts do not use `sqlite3` or run those programs, and the image has no `yi_US` locale.
+The Debian findings are the PostgreSQL ones for SQLite, util-linux, glibc, systemd, acl, dpkg, ncurses and Perl, with the same vendor status. The installer's scripts do not use `sqlite3` or run those programs, and the image has no `yi_US` locale. For CVE-2026-159452, checked on 2026-12-30: only Python's `sqlite3` module, `lslogins` and `liblastlog2` link SQLite in this image. No script in `tools/installer` imports that module or runs `lslogins`, and importing the standard modules that they use did not load SQLite.
 
 Five more are in libraries inside `pip`: setuptools CVE-2025-47273, msgpack CVE-2026-114613 and GHSA-6v7p-g79w-8964, urllib3 CVE-2026-97687 and CVE-2026-97689. The installer never runs `pip`. Fixed library versions exist, but no 3.13 image contains them yet.
 
@@ -56,7 +56,7 @@ CVE-2026-124747 is in Alpine's busybox, in the FTP resume of `wget`. The contain
 
 ## Decision for the owner
 
-Everything above blocks production release until the owner decides. The recommendation is one time-limited acceptance for the three digests other than VersityGW, which has its own decision.
+Everything above blocks production release until the owner decides. The recommendation is one time-limited acceptance for these three digests.
 
 - **Accept until a fixed image exists, at most until 2027-03-31**, naming the advisories above. Take the libxml2 findings separately: they are the only ones that our use is known or likely to reach. Until they are fixed, approve only trusted plugins, because a plugin can run SQL on the shared server.
 - **Alternative for PostgreSQL: the Alpine image** of 18.7. On 2026-12-28 it had only the gosu findings and the busybox one. It uses another C library, so text sorts differently, and existing databases would need a dump and restore and a full qualification. It is not worth that for a denial of service that Debian plans to fix.

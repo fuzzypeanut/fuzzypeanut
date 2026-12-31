@@ -513,7 +513,7 @@ build_images() {
     else
         build_pinned_image "$auth_image"
     fi
-    for component in identity authorization audit gateway deployment-controller; do
+    for component in identity authorization audit gateway deployment-controller object-storage; do
         build "fuzzypeanut-$component:$FP_SUITE_TAG" "components/$component/Dockerfile" "components/$component"
     done
     build "fuzzypeanut-registry:$FP_SUITE_TAG" components/registry/Dockerfile .
@@ -860,16 +860,23 @@ operator_inputs() {
 
 # Installs APP from the local source the way an administrator confirms it in the Shell: the Registry fetches and
 # verifies the package, records the confirmation, and the controller provisions its database and inputs, enrolls
-# and starts the workload, which the activator activates once ready.
+# and starts the workload, which the activator activates once ready. The Registry can answer CATALOG_UNAVAILABLE (503)
+# for a moment. Only this answer is tried again, under the same request, which the Registry records once.
 source_install() {
-    local app=$1 plugin="org.fuzzypeanut.$1" request status outcome fence attempt
+    local app=$1 plugin="org.fuzzypeanut.$1" request status outcome fence attempt answer
     shift
     if ! done_stage "request/$app"; then mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"; fi
     request=$(cat "$state/request/$app")
     operator_inputs "$app"
     prepare_image "$app"
-    registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" "$source_name" \
-        "$plugin" "$(source_version "$app")" "$(architecture)" "$@" >/dev/null || fail "The Registry refused to install $app."
+    for attempt in 1 2 3; do
+        if answer=$(registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" \
+            "$source_name" "$plugin" "$(source_version "$app")" "$(architecture)" "$@" 2>&1 >/dev/null); then break; fi
+        printf '%s\n' "$answer" >&2
+        grep -qx CATALOG_UNAVAILABLE <<<"$answer" && (( attempt < 3 )) || fail "The Registry refused to install $app."
+        say "The Registry was not available to install $app (attempt $attempt of 3). Trying again in 5 seconds" >&2
+        sleep 5
+    done
     say "Submitted installation of $app to the Registry" >&2
     for attempt in $(seq 1 300); do
         status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
@@ -1002,13 +1009,14 @@ source_applications() {
 # moment, and a busy Docker Engine or Kubernetes API can take longer than the controller waits. Only these answers are
 # tried again, so that start and restore do not leave an application stopped.
 reconcile_connected() {
-    local request=$1 fence=$2 attempt answer limit=5
+    # One attempt may take minutes with a slow engine, and the other applications wait for the last one.
+    local request=$1 fence=$2 attempt answer limit=5 until=$((SECONDS + 120))
     for (( attempt = 1; ; attempt++ )); do
         if answer=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 >/dev/null); then return 0; fi
         # Kubernetes gives the Pods of a removed workload 30 seconds to end.
         [[ "$answer" != *ADAPTER_WORKLOAD_DELETING* ]] || limit=15
         [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED|CLEANUP_FAILED|WORKLOAD_DELETING) ]] &&
-            (( attempt < limit )) || break
+            (( attempt < limit && SECONDS < until )) || break
         sleep 3
     done
     printf '%s\n' "$answer" >&2
@@ -1901,6 +1909,13 @@ require_images() {
         require_release_images "$tag" <"$home/verified-plan/plan.json"
         return
     fi
+    # Revisions before components/object-storage ran an upstream image of the object storage. On Kubernetes the node held it.
+    if git -C "$checkout" cat-file -e "$tag:components/object-storage/Dockerfile" 2>/dev/null; then
+        set -- object-storage "$@"
+    elif [[ "$FP_TARGET" == compose ]]; then
+        image=$(git -C "$checkout" show "$tag:tools/installer/compose.yaml" 2>/dev/null | grep -o 'versity/versitygw@sha256:[0-9a-f]*') || image=
+        [[ -z "$image" ]] || docker image inspect "$image" >/dev/null 2>&1 || missing+=("$image")
+    fi
     for image in identity "$auth_image" authorization audit registry shell deployment-controller "$@"; do
         docker image inspect "fuzzypeanut-$image:$tag" >/dev/null 2>&1 || missing+=("fuzzypeanut-$image:$tag")
     done
@@ -2365,9 +2380,9 @@ update() {
         exit 1
     fi
     mv -f "$home/update-in-progress" "$home/last-update"
+    administration_notice
     unstarted=0
     finish "Updated to $new" ". The backup from before the update is $target; suite.sh rollback returns to it." || unstarted=$?
-    administration_notice
     return "$unstarted"
 }
 

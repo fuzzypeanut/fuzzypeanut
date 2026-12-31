@@ -48,9 +48,13 @@ async function authenticateDex(page, login='admin@example.com') {
   await page.locator('button[type=submit]').click()
 }
 
+// Without the query: the logs of CI are public.
+const failedRequests = []
 try {
   // The fixture CA is private and disposable. Every upstream authority uses strict TLS.
   const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:320, height:640}})
+  context.on('requestfailed', request => failedRequests.push(
+    `${new Date().toISOString()} ${request.method()} ${new URL(request.url()).pathname} ${request.failure()?.errorText}`))
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -63,7 +67,11 @@ try {
   const response = await page.goto(origin)
   assert.equal(response.status(), 200)
   assert.match(await response.headerValue('content-security-policy'), /frame-ancestors 'none'/)
-  await page.getByRole('heading', {name:'Sign in', exact:true}).waitFor()
+  await page.getByRole('heading', {name:'Sign in', exact:true}).waitFor().catch(async error => {
+    // Nobody has signed in yet, so the page holds nothing private.
+    console.error('The first page shows:', JSON.stringify(await page.locator('body').innerText().catch(() => 'nothing')))
+    throw error
+  })
   await page.keyboard.press('Tab')
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Skip to content')
   await page.getByLabel('Theme').selectOption('dark')
@@ -3537,6 +3545,9 @@ try {
   console.log('PASS live organization membership filtering, selection and empty application catalog')
   console.log('PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow')
   }
+} catch (error) {
+  console.error(['The last failed requests of the first browser context:', ...failedRequests.slice(-20)].join('\n'))
+  throw error
 } finally {
   // A page may still load something at the end. Without this, a route that is fetching then would fail the finished suite.
   for (const open of browser.contexts().flatMap(context => context.pages())) await open.unrouteAll({behavior:'ignoreErrors'})

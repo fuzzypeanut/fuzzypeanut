@@ -53,6 +53,7 @@ on:
       - 'tools/installer/kubernetes.sh'
       - 'tools/installer/tests/k3s-node.sh'
       - 'components/deploy/helm/**'
+      - 'components/object-storage/**'
       - 'components/deployment-controller/kubernetes/connected-admission.yaml'
       - 'components/deploy/compose.yaml'
       - 'components/deploy/owner-dev.compose.yaml'
@@ -79,7 +80,7 @@ jobs:
       max-parallel: 10
       matrix:
         runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
-        image: [identity, fp-auth, authorization, audit, registry, deployment-controller, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
+        image: [identity, fp-auth, authorization, audit, registry, deployment-controller, object-storage, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:

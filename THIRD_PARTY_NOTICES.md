@@ -9,6 +9,7 @@ One third-party crate is vendored into this repository, with two corrected funct
 The complete inventory and compatibility review is in [docs/licenses/](docs/licenses/README.md):
 
 - **Rust:** 461 third-party crates are compiled into shipped binaries. They are MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 or other permissive licenses, except seven MPL-2.0 crates used unmodified (WebAuthn in fp-auth; CSS parsing in Mail).
+- **Go:** VersityGW, the object storage, with the 80 modules it is built from. They are MIT, Apache-2.0, BSD or ISC, except five MPL-2.0 modules used unmodified.
 - **JavaScript:** 206 runtime packages may be bundled into frontends. They are almost all MIT or ISC. JSZip and DOMPurify are used under their permissive options, and the Presentations fonts are under the SIL Open Font License 1.1.
 - **Python:** test tooling only. Nothing is distributed.
 - **Container images and bundled assets:** listed with their licenses in the same review.

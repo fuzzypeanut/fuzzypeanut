@@ -688,6 +688,12 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     await button(tab, 'New event').first().click()
     const editor = tab.getByRole('dialog', {name: 'Quick event'})
     await editor.getByLabel('Title').fill(title)
+    // The actions phase saved a meeting at the default time. Two events side by side can leave a gap of 1/64 pixel over
+    // the time slot below them, depending on the weekday's column, and axe-core then measures that gap as the target.
+    for (const [label, time] of [['End', '13:00'], ['Start', '12:00']]) {
+      const field = editor.getByLabel(label, {exact: true})
+      await field.fill((await field.inputValue()).slice(0, 11) + time)
+    }
     // A reload of the page closes the editor too, so only the answer shows that the event is stored.
     const [saved] = await Promise.all([
       tab.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith(plugin('calendar') + '/events')),

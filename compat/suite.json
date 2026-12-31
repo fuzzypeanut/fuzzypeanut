@@ -34,20 +34,20 @@
     {
       "id": "org.fuzzypeanut.documents",
       "repository": "https://github.com/fuzzypeanut/documents",
-      "version": "1.0.0-dev.26",
-      "commit": "4db149f90aff55967ffd0fa6d1733a36c0c3e53b"
+      "version": "1.0.0-dev.30",
+      "commit": "a16732460e1f665a30433a21eb7925a55d3366a5"
     },
     {
       "id": "org.fuzzypeanut.spreadsheets",
       "repository": "https://github.com/fuzzypeanut/spreadsheets",
-      "version": "1.0.0-dev.22",
-      "commit": "eea6bb02dee458b9f6815de805c7011319a4f953"
+      "version": "1.0.0-dev.25",
+      "commit": "ab2e33d0e45f720cf968403a33f7e5d31d3a6202"
     },
     {
       "id": "org.fuzzypeanut.presentations",
       "repository": "https://github.com/fuzzypeanut/presentations",
-      "version": "1.0.0-dev.18",
-      "commit": "d9400056ca56749cf538c3ec6c65aafbe0d31b83"
+      "version": "1.0.0-dev.21",
+      "commit": "53536bc07bd16d7a3c97c9870ee06fcbfd394f6b"
     }
   ]
 }

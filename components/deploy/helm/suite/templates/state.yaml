@@ -103,8 +103,10 @@ spec:
       {{- include "fp.podSecurity" . | nindent 6 }}
       containers:
         - name: storage
-          image: {{ .Values.images.storage | quote }}
-          command: [sh, -ec, 'mkdir -p /data/fuzzypeanut-files; export ROOT_ACCESS_KEY="$(cat /tls/access)" ROOT_SECRET_KEY="$(cat /tls/secret)"; exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data']
+          image: {{ include "fp.image" (dict "root" . "name" "object-storage") | quote }}
+          imagePullPolicy: {{ .Values.pullPolicy }}
+          env:
+            - {name: FP_BUCKET, value: fuzzypeanut-files}
           ports:
             - {name: https, containerPort: 7070}
           readinessProbe:

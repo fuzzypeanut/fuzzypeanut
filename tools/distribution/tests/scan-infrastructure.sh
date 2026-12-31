@@ -6,7 +6,7 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root"/{bin,docs,tools/installer/tests,components/deploy/helm/suite}
 digest() { printf '%s@sha256:%064d' "$1" "$2"; }
-db=$(digest postgres 1) store=$(digest versity/versitygw 2) old=$(digest postgres 3)
+db=$(digest postgres 1) store=$(digest example/storage 2) old=$(digest postgres 3)
 echo "image: postgres:18-trixie@${db#*@}" >"$root/components/deploy/compose.yaml"
 echo "image: $(digest rabbitmq:4 9)" >>"$root/components/deploy/compose.yaml"      # foundation only, not scanned
 echo "postgres: docker.io/library/$db" >"$root/components/deploy/helm/suite/values.yaml"
