@@ -99,7 +99,7 @@ async function tags() {
     'the limit': async ({type, field, save}) => {
       for (const name of ['One', 'Two', 'Three']) { await type(name); await field.press('Enter'); await chip(name) }
       await type('Four'); await save('Stopped'); await stopped('Four', /No more than 3/)
-      await page.getByRole('button', {name: 'Remove Two from Labels'}).click(); await save('Saved: One | Three | Four')
+      await page.getByRole('button', {name: 'Remove Two from Labels'}).click(); await page.getByRole('alert').waitFor({state: 'hidden'}); await save('Saved: One | Three | Four')
     },
   }
   let page
@@ -113,6 +113,7 @@ async function tags() {
     assert.equal(await field.getAttribute('aria-invalid'), 'true')
     assert.equal(await field.evaluate(node => document.getElementById(node.getAttribute('aria-describedby')).textContent), await alert.textContent())
     assert.match(await alert.textContent(), reason)
+    assert.equal(await alert.evaluate(node => node.getBoundingClientRect().bottom <= innerHeight), true, 'the message is in view')
     return alert
   }
   for (const [name, run] of Object.entries(cases)) {

@@ -42,7 +42,7 @@
   {#if footer}
     <div class="fp-actions dialog-actions">{@render footer()}</div>
   {:else}
-    <form onsubmit={event => { event.preventDefault(); open = false }}><Button type="submit">Close</Button></form>
+    <form method="dialog" onsubmit={event => { event.preventDefault(); open = false }}><Button type="submit">Close</Button></form>
   {/if}
 </dialog>
 

@@ -51,6 +51,12 @@
     return () => { active = false; window.clearTimeout(timer) }
   })
 
+  // A changed selection may have settled what the message says, such as the limit.
+  $effect(() => {
+    void values
+    issue = ''
+  })
+
   function add(value: string, focus = true) {
     if (values.includes(value) || values.length >= maximum) return
     onchange([...values, value])
@@ -86,25 +92,29 @@
       query = ''
       return true
     }
-    let reason = ''
+    let reason = '', rest = ', or empty this field, then save again.'
     if (name.includes(',')) reason = 'A name cannot contain a comma. Add the names one by one'
     else if (values.length >= maximum) reason = `No more than ${maximum} can be selected. Remove one`
     else try {
       const value = meant(name, await suggest(name))
-      // The field was changed during the search.
-      if (query.trim() !== name) return takeOpenText()
+      // The field or the selection was changed during the search.
+      if (query.trim() !== name || values.length >= maximum) return takeOpenText()
       if (value !== undefined) {
         if (!values.includes(value)) onchange([...values, value])
         query = ''
         return true
       }
       reason = create ? 'Other names contain this text. Choose one of them or “Create”' : 'There is no such name. Choose a listed one'
-    } catch { reason = 'The names could not be checked. Try again' }
-    issue = `Not saved yet: “${name}” is not added to ${label}. ${reason}, or empty this field, then save again.`
+    } catch {
+      reason = 'The names could not be checked. Save again to try once more, or empty this field first.'
+      rest = ''
+    }
+    issue = `Not saved yet: “${name}” is not added to ${label}. ${reason}${rest}`
     attempt++
     open = true
     await tick()
     input?.focus()
+    document.getElementById(issueId)?.scrollIntoView({block: 'nearest'})
     return false
   }
 </script>
