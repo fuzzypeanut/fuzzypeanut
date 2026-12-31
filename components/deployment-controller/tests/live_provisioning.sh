@@ -519,8 +519,9 @@ SELECT registry_uninstall_retained('org-reinstall','org.example.reinstall','reta
 $(held uninstalledUnconfirmed)
 $confirmed
 $(held uninstalled)
-INSERT INTO registry_purge(organization,request_id,plugin,uninstall,plan,confirmation_hash,confirmed_at)
-    VALUES ('org-reinstall','purge','org.example.reinstall','retained','{}','fixture',clock_timestamp());
+INSERT INTO registry_purge(organization,request_id,plugin,uninstall,plan,confirmation_hash)
+    VALUES ('org-reinstall','purge','org.example.reinstall','retained','{}','fixture');
+UPDATE registry_purge SET confirmed_at=clock_timestamp() WHERE organization='org-reinstall';
 $(held purgeConfirmed)
 UPDATE registry_purge SET completed_at=clock_timestamp(),receipt='fixture' WHERE organization='org-reinstall';
 $(held purgedUnconfirmed)
