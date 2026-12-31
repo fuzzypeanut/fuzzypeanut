@@ -60,9 +60,17 @@ test('nothing else is sent than an offered operation of a listed provider', asyn
   await assert.rejects(services.providers('a/b', 1), TypeError)
   await assert.rejects(services.providers(wanted, 0), TypeError)
   assert.equal(requests.length, 0)
-  const outside = gateway(t, undefined, [{...offer, path: '/api/v1/admin/accounts'}])
-  await assert.rejects(outside.services.request(tracker, wanted, 1, '/destinations'), TypeError)
-  assert.equal(outside.requests.length, 0)
+  for (const path of ['/api/v1/admin/accounts', '/api/v1/plugins', `/api/v1/plugins/${tracker}2`, `/api/v1/plugins/${mail}`, `/api/v1/plugins/${tracker}/../${mail}`]) {
+    const outside = gateway(t, undefined, [{...offer, path}])
+    await assert.rejects(outside.services.request(tracker, wanted, 1, '/destinations'), TypeError, path)
+    assert.equal(outside.requests.length, 0)
+  }
+})
+
+test('the offered route can be the root of the provider', async t => {
+  const {services, requests} = gateway(t, undefined, [{...offer, path: `/api/v1/plugins/${tracker}`}])
+  await services.request(tracker, wanted, 1, '/drafts', {method: 'POST', body: '{}'})
+  assert.equal(requests[0].address, `/api/v1/plugins/${tracker}/drafts`)
 })
 
 test('a provider that left the list gets nothing after five seconds', async t => {
