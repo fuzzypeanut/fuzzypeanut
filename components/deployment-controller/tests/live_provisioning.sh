@@ -498,10 +498,12 @@ pass 'a disabled plugin is listed as disabled, and its re-enable reuses the appr
 
 # Issue #124 (migration 0036): an uninstalled plugin is offered for installation again, after a retained uninstall and
 # after a completed purge. A disabled plugin, a pending uninstall and a confirmed purge still hold it, and so does the
-# reinstalled intent. Each line: the state, whether the plugin is held, and whether the native install offers it.
+# reinstalled intent. So does an uninstall or a purge that Authorization has not confirmed yet (PRD 0102, migration 0055).
+# Each line: the state, whether the plugin is held, and whether the native install offers it.
 reinstall_candidate="sha256:$(printf 'c%.0s' {1..64})"
 held() { printf "SELECT '%s',registry_plugin_held('org-reinstall','org.example.reinstall'),
     (SELECT count(*) FROM registry_native_release_candidates('org-reinstall','install'));\n" "$1"; }
+confirmed="UPDATE registry_permission_event SET delivered_at=clock_timestamp() WHERE organization='org-reinstall' AND delivered_at IS NULL;"
 held_states=$(client "$owner_url" <<SQL | grep '|'
 INSERT INTO registry_candidate VALUES ('$reinstall_candidate','amd64','org.example.reinstall','1.0.0','{}','{}');
 INSERT INTO registry_organization VALUES ('org-reinstall',2);
@@ -514,11 +516,15 @@ SELECT registry_uninstall_retained('org-reinstall','org.example.reinstall','reta
 $(held cleanupPending)
 INSERT INTO registry_execution_observation(organization,request_id,target,state) VALUES ('org-reinstall','first','compose','cleaned');
 SELECT registry_uninstall_retained('org-reinstall','org.example.reinstall','retained','compose',2,'admin',NULL,NULL);
+$(held uninstalledUnconfirmed)
+$confirmed
 $(held uninstalled)
 INSERT INTO registry_purge(organization,request_id,plugin,uninstall,plan,confirmation_hash,confirmed_at)
     VALUES ('org-reinstall','purge','org.example.reinstall','retained','{}','fixture',clock_timestamp());
 $(held purgeConfirmed)
 UPDATE registry_purge SET completed_at=clock_timestamp(),receipt='fixture' WHERE organization='org-reinstall';
+$(held purgedUnconfirmed)
+$confirmed
 $(held purged)
 INSERT INTO registry_intent VALUES ('org-reinstall','second','org.example.reinstall','$reinstall_candidate','amd64',3,0,'{}');
 $(held reinstalled)
@@ -527,12 +533,14 @@ SQL
 expected_states='new|f|1
 disabled|t|0
 cleanupPending|t|0
+uninstalledUnconfirmed|t|0
 uninstalled|f|1
 purgeConfirmed|t|0
+purgedUnconfirmed|t|0
 purged|f|1
 reinstalled|t|0'
 [[ "$held_states" == "$expected_states" ]] || fail "reinstall states: $held_states"
-pass 'an uninstalled plugin is offered for installation again after a retained uninstall and after a completed purge; a disabled plugin, a pending uninstall, a confirmed purge and the reinstalled intent hold it (issue #124)'
+pass 'an uninstalled plugin is offered for installation again after a retained uninstall and after a completed purge; a disabled plugin, a pending uninstall, a confirmed purge, the reinstalled intent and an end that Authorization has not confirmed hold it (issue #124, PRD 0102)'
 
 # A shared plugin database is dropped only after the last organization that installed the plugin purged its
 # retained data (PRD 0031 IN-5): eligibility, the claim that blocks provisioning while the drop runs, and the record.
