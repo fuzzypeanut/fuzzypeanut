@@ -4,7 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 root=$(mktemp -d)
-trap 'rm -rf -- "$root"' EXIT
+python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+# The generators run as root, and a directory that they made can only be emptied by root.
+cleanup() {
+    docker run --rm --network none -v "$root:/work" --entrypoint sh "$python" -c 'rm -rf /work/owner/*'
+    rm -rf -- "$root"
+}
+trap cleanup EXIT
 mkdir "$root/bin" "$root/tree"
 cp components/identity/Dockerfile "$root/tree/Dockerfile"
 export FP_OWNER_DEV_SECRETS_DIR="$root/owner" FP_TEST_CALLS="$root/calls" FP_TEST_TREE="$root/tree"
@@ -36,7 +42,6 @@ owner_dev() {
     PATH="$root/bin:$PATH" bash components/deploy/owner-dev.sh "$1" >"$root/output" 2>&1 ||
         { cat "$root/output" >&2; echo "owner-dev.sh $1 failed" >&2; exit 1; }
 }
-python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 controller=separate
 if grep -qE '^ +FP_WORKLOAD_CA_KEY_FILE:' components/deploy/owner-dev.compose.yaml; then controller=enrolls; fi
 # Only root or the service group can read the generated files.
