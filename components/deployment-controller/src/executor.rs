@@ -6,7 +6,7 @@ mod runtime_observation;
 pub use application::scope as application_scope;
 
 use crate::{Workload, dns_label, handoff};
-use reqwest::{Certificate, Client, Method, StatusCode, Url, redirect::Policy};
+use reqwest::{Certificate, Client, ClientBuilder, Method, StatusCode, Url, redirect::Policy};
 use ring::digest::{SHA256, digest};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,6 +14,10 @@ use std::{collections::BTreeMap, env, fs, net::{IpAddr, SocketAddr}, time::Durat
 
 type Result<T> = std::result::Result<T, &'static str>;
 const OWNER: &str = "fuzzypeanut.io/execution";
+const LIMIT: Duration = Duration::from_secs(3);
+/// How long the Docker Engine may take to create, connect, start or remove a container. It breaks a start off when the
+/// request ends, and the next one begins from nothing. The Kubernetes API only records what the kubelet then does.
+pub(crate) const CHANGE_LIMIT: Duration = Duration::from_secs(60);
 
 #[derive(Deserialize)]
 struct Snapshot {
@@ -256,10 +260,13 @@ pub(crate) struct Adapter {
     client: Client,
 }
 
+fn client() -> ClientBuilder {
+    Client::builder().no_proxy().redirect(Policy::none()).timeout(LIMIT)
+}
+
 impl Adapter {
     pub(crate) fn new(target: &str) -> Result<Self> {
-        let builder = Client::builder().no_proxy().redirect(Policy::none())
-            .timeout(Duration::from_secs(3));
+        let builder = client();
         let (target, origin, builder): (_, String, _) = match target {
             "compose" => (Target::Compose, "http://localhost".into(),
                 builder.unix_socket(DOCKER_SOCKET)),
@@ -314,9 +321,12 @@ impl Adapter {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query.iter().copied());
         }
+        let change = method != Method::GET;
         let mut request = self.client.request(method, url);
-        if let Target::Kubernetes { token, .. } = &self.target {
-            request = request.bearer_auth(token.trim());
+        match &self.target {
+            Target::Kubernetes { token, .. } => request = request.bearer_auth(token.trim()),
+            Target::Compose if change => request = request.timeout(CHANGE_LIMIT),
+            Target::Compose => {}
         }
         if let Some(body) = body {
             let body = serde_json::to_vec(body).map_err(|_| "ADAPTER_REQUEST_INVALID")?;
@@ -1028,10 +1038,10 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
 
 #[cfg(test)]
 mod tests {
-    use super::{Adapter, OWNER, ConnectedWorkload, Target, Workload, docker_connection_matches, platform_egress, engine_image_approved, keeps_workload, installation_id, never_started};
-    use reqwest::{Client, StatusCode, Url};
+    use super::{Adapter, OWNER, ConnectedWorkload, Target, Workload, client, docker_connection_matches, platform_egress, engine_image_approved, keeps_workload, installation_id, never_started};
+    use reqwest::{Method, StatusCode, Url};
     use serde_json::{Value, json};
-    use std::{io::{Read, Write}, net::TcpListener, thread};
+    use std::{io::{Read, Write}, net::TcpListener, thread, time::Duration};
 
     const INDEX: &str = "sha256:2d1c3a92d1f9b66221343557138347611dc9ab51e9c94c0f2f7fb42e0f9aad91";
     const AMD64: &str = "sha256:81db34b9582d1915398680a246fbe6c9f9c6dcb6ddc362cefe43f9f1ccafb5e2";
@@ -1050,9 +1060,8 @@ mod tests {
 
     fn reference() -> String { format!("docker.io/probe@{INDEX}") }
 
-    /// Discards a container that was inspected as created, against an engine that gives `answers` one after another.
-    /// Returns the result and the requests that the engine received.
-    fn discard(answers: Vec<(u16, Value)>) -> (super::Result<(StatusCode, Value)>, Vec<String>) {
+    /// An engine that gives `answers` one after another, each after `delay`, and then returns the requests it received.
+    fn engine(answers: Vec<(u16, Value)>, delay: Duration) -> (Adapter, thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let engine = thread::spawn(move || answers.into_iter().map(|(status, body)| {
@@ -1063,13 +1072,23 @@ mod tests {
                 assert!(read > 0);
                 request.extend_from_slice(&buffer[..read]);
             }
+            thread::sleep(delay);
             let body = if status == 204 { String::new() } else { body.to_string() };
-            write!(stream, "HTTP/1.1 {status} Fixture\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            // A caller that stopped waiting has closed the connection.
+            let _ = write!(stream, "HTTP/1.1 {status} Fixture\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
             String::from_utf8(request).unwrap().lines().next().unwrap().to_owned()
         }).collect::<Vec<_>>());
-        let adapter = Adapter { target: Target::Compose, origin, client: Client::builder().no_proxy().build().unwrap() };
-        let result = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
-            adapter.discard_never_started("/containers/fp-a/json", json!({"Id":"c".repeat(64)})));
+        (Adapter { target: Target::Compose, origin, client: client().build().unwrap() }, engine)
+    }
+
+    fn block_on<T>(work: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(work)
+    }
+
+    /// Discards a container that was inspected as created. Returns the result and the requests that the engine received.
+    fn discard(answers: Vec<(u16, Value)>) -> (super::Result<(StatusCode, Value)>, Vec<String>) {
+        let (adapter, engine) = engine(answers, Duration::ZERO);
+        let result = block_on(adapter.discard_never_started("/containers/fp-a/json", json!({"Id":"c".repeat(64)})));
         (result, engine.join().unwrap())
     }
 
@@ -1103,6 +1122,19 @@ mod tests {
         let (one, both) = (container(&[&connected]), container(&[&connected, &services]));
         assert!(docker_connection_matches(&one, &workload(false)) && docker_connection_matches(&both, &workload(true)));
         assert!(!docker_connection_matches(&both, &workload(false)) && !docker_connection_matches(&one, &workload(true)));
+    }
+
+    #[test]
+    fn a_slow_engine_may_finish_a_change_but_not_a_look() {
+        let slow = Duration::from_secs(5);
+        for (method, path) in [(Method::POST, "/containers/fp-a/start"), (Method::DELETE, "/containers/fp-a")] {
+            let (adapter, engine) = engine(vec![(204, Value::Null)], slow);
+            assert_eq!(block_on(adapter.call(method, path, &[], None)), Ok((StatusCode::NO_CONTENT, Value::Null)), "{path}");
+            engine.join().unwrap();
+        }
+        let (adapter, engine) = engine(vec![(200, json!({}))], slow);
+        assert_eq!(block_on(adapter.call(Method::GET, "/containers/fp-a/json", &[], None)), Err("ADAPTER_UNAVAILABLE"));
+        engine.join().unwrap();
     }
 
     #[test]
