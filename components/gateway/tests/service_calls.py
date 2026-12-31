@@ -204,7 +204,7 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
                 time.sleep(.05)
         routes, applications = {}, {}
         for number, (name, plugin) in enumerate(plugins.items()):
-            status, routes[name] = resolve(plugin)
+            status, routes[name] = resolve(plugin + "/receiver" if name == "helpdesk" else plugin)
             assert status == 200, (name, status, routes[name])
             applications[name] = Application(folder, plugin, 8451 + number, routes[name]["route"]["prefix"],
                                              routes[name]["destination"]["workloadIdentity"])
@@ -393,6 +393,10 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         status, found = page("GET", f"/api/v1/services/providers?consumer={plugins['courier']}&interface=fp.mail.receiver&major=1", member=1)
         assert status == 200 and [item["pluginId"] for item in found["providers"]] == [plugins["desk"], plugins["helpdesk"]], (status, found)
         assert {"method": "GET", "path": "/destinations/{destinationId}"} in found["providers"][0]["operations"], found
+        # One provider offers on its own root, the other on a route below it.
+        assert [item["path"] for item in found["providers"]] == [f"/api/v1/plugins/{plugins['desk']}", f"/api/v1/plugins/{plugins['helpdesk']}/receiver"], found
+        for item in found["providers"]:
+            assert page("GET", item["path"] + "/destinations/queue-1", member=1)[1]["destinationId"] == "queue-1", item
         wanted = {"requestId": str(uuid4()), "consumer": plugins["courier"], "provider": plugins["desk"], "interface": "fp.mail.receiver", "major": 1,
                   "destinationId": "queue-1", "directions": ["call", "return"]}
         asked = len(desk.seen)
@@ -452,11 +456,13 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         assert (courier.verified[-1].caller_plugin_id, courier.verified[-1].depth, courier.verified[-1].grant.direction) == (plugins["desk"], 2, "return")
         headers = desk.seen[-1][2]
         assert headers["Idempotency-Key"] == "1" and headers["Authorization"] is None and headers["X-FP-Content-Digest"] is None
+        answer = courier.services.call(grant("fp.mail.receiver", provider="helpdesk"), "POST", "/deliveries", body=b"{}")
+        assert answer.status == 200 and answer.json()["part"] == "the part." and helpdesk.seen[-1][1] == "/deliveries", answer
         chain = courier.services.call(tools, "POST", "/chain").json()
         assert (chain["depth"], chain["next"]["depth"], chain["next"]["next"]["depth"], chain["next"]["next"]["next"]) == (1, 2, 3, "LOOP_LIMIT"), chain
         refusal = courier.services.call(tools, "GET", "/status/409")
         assert (refusal.status, refusal.json()["code"]) == (409, "PROVIDER_SAYS")
-        print("PASS live: a delivery reaches the grant's destination, the provider reads back, and a fourth call in a row is refused")
+        print("PASS live: a delivery reaches the grant's destination, at a provider's own root and below it, the provider reads back, and a fourth call in a row is refused")
 
         # What a grant does not allow
         fails(Refused, "OPERATION_UNKNOWN", courier.services.call, tools, "GET", "/private")
