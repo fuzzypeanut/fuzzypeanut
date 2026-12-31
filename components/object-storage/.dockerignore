@@ -1,0 +1,5 @@
+*
+!go.mod
+!go.sum
+!start.go
+!start_test.go

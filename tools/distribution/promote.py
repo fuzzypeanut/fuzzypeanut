@@ -31,7 +31,7 @@ import tarfile
 import tempfile
 
 APPLICATIONS = ("contacts", "files", "documents", "spreadsheets", "presentations", "mail", "calendar")
-INFRASTRUCTURE = ("postgres", "object-storage")
+INFRASTRUCTURE = ("postgres",)
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 MAX_AGE = timedelta(days=30)
 DEVELOPMENT = re.compile(r"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-dev\.([1-9][0-9]*)")

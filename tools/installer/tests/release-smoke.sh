@@ -120,7 +120,7 @@ no_pulls() {
 release_images() { docker image ls --format '{{.Repository}}' | grep -c '^fuzzypeanut-' || true; }
 
 # The cluster node's images that belong to the release, and the digest NAME refers to there.
-release_pattern='^(ghcr\.io/fuzzypeanut/|docker\.io/library/fuzzypeanut-|docker\.io/library/(postgres|python)[@:]|docker\.io/versity/versitygw[@:])'
+release_pattern='^(ghcr\.io/fuzzypeanut/|docker\.io/library/fuzzypeanut-|docker\.io/library/(postgres|python)[@:])'
 node_images() {
     [[ "$target" == helm ]] || return 0
     local names
@@ -207,7 +207,7 @@ grep -q 'installed with all seven applications' "$work/install.out"
 version=$(cat "$installer/tools/installer/RELEASE")
 plan=$FP_HOME/verified-plan/plan.json
 [[ "$(jq -r .suite "$plan")" == "$version" ]]
-for name in identity fp-auth authorization audit registry shell deployment-controller; do
+for name in identity fp-auth authorization audit registry shell deployment-controller object-storage; do
     digest=$(jq -er --arg name "$name" '.images[$name]' "$plan" | cut -d@ -f2)
     [[ "$(docker image inspect "fuzzypeanut-$name:$version" --format '{{.Id}}')" == "$digest" ]] ||
         { echo "fuzzypeanut-$name:$version is not the release's image $digest" >&2; exit 1; }
@@ -347,7 +347,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     runs_release() {
         local name digest app pinned plan=$FP_HOME/verified-plan/plan.json
         [[ "$(cat "$FP_HOME/tag")" == "$1" && "$(jq -r .suite "$plan")" == "$1" ]] || { echo "the installation does not run $1" >&2; exit 1; }
-        for name in identity fp-auth authorization audit registry shell deployment-controller; do
+        for name in identity fp-auth authorization audit registry shell deployment-controller object-storage; do
             digest=$(jq -er --arg name "$name" '.images[$name]' "$plan" | cut -d@ -f2)
             [[ "$(docker image inspect "fuzzypeanut-$name:$1" --format '{{.Id}}')" == "$digest" ]] ||
                 { echo "fuzzypeanut-$name:$1 is not the release's image $digest" >&2; exit 1; }
@@ -630,7 +630,7 @@ fi
 # The tree server and stand-in registry stop, so nothing but the mirror can serve the release.
 [[ -z "${FP_TEST_SERVERS:-}" ]] || docker stop ${FP_TEST_SERVERS} >/dev/null
 mapfile -t images < <(docker image ls --format '{{.Repository}} {{.ID}}' |
-    awk '$1 ~ /^(fuzzypeanut-|postgres$|versity\/versitygw$|python$|ghcr\.io\/oras-project\/oras$|ghcr\.io\/fuzzypeanut\/)/ { print $2 }' | sort -u)
+    awk '$1 ~ /^(fuzzypeanut-|postgres$|python$|ghcr\.io\/oras-project\/oras$|ghcr\.io\/fuzzypeanut\/)/ { print $2 }' | sort -u)
 (( ${#images[@]} > 0 ))
 docker image rm -f "${images[@]}" >/dev/null
 [[ -z "$(docker image ls --format '{{.Repository}}' | grep -E '^(fuzzypeanut-|python$|postgres$|ghcr\.io/oras-project/oras$)' || true)" ]]

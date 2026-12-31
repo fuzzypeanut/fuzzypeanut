@@ -513,7 +513,7 @@ build_images() {
     else
         build_pinned_image "$auth_image"
     fi
-    for component in identity authorization audit gateway deployment-controller; do
+    for component in identity authorization audit gateway deployment-controller object-storage; do
         build "fuzzypeanut-$component:$FP_SUITE_TAG" "components/$component/Dockerfile" "components/$component"
     done
     build "fuzzypeanut-registry:$FP_SUITE_TAG" components/registry/Dockerfile .
@@ -1899,6 +1899,13 @@ require_images() {
     if [[ "$fp_source" == release ]]; then
         require_release_images "$tag" <"$home/verified-plan/plan.json"
         return
+    fi
+    # Revisions before components/object-storage ran an upstream image of the object storage. On Kubernetes the node held it.
+    if git -C "$checkout" cat-file -e "$tag:components/object-storage/Dockerfile" 2>/dev/null; then
+        set -- object-storage "$@"
+    elif [[ "$FP_TARGET" == compose ]]; then
+        image=$(git -C "$checkout" show "$tag:tools/installer/compose.yaml" 2>/dev/null | grep -o 'versity/versitygw@sha256:[0-9a-f]*') || image=
+        [[ -z "$image" ]] || docker image inspect "$image" >/dev/null 2>&1 || missing+=("$image")
     fi
     for image in identity "$auth_image" authorization audit registry shell deployment-controller "$@"; do
         docker image inspect "fuzzypeanut-$image:$tag" >/dev/null 2>&1 || missing+=("fuzzypeanut-$image:$tag")

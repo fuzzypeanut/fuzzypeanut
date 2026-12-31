@@ -57,8 +57,7 @@ from plan import CORE, DEPENDENCIES
 channel, version, registry = sys.argv[1:]
 digest = "sha256:" + "a" * 64
 images = {name: f"ghcr.io/fuzzypeanut/{name}@{digest}" for name in CORE | DEPENDENCIES.keys()}
-images |= {"registry": f"ghcr.io/fuzzypeanut/registry@{registry}", "postgres": f"docker.io/library/postgres@{digest}",
-           "object-storage": f"docker.io/versity/versitygw@{digest}"}
+images |= {"registry": f"ghcr.io/fuzzypeanut/registry@{registry}", "postgres": f"docker.io/library/postgres@{digest}"}
 suite = {"schemaVersion": 1, "version": version, "channel": channel, "revision": "c" * 40,
          "installer": {"fuzzypeanut-installer.tar.gz": digest, "install.sh": digest},
          "platforms": {"amd64": {"images": images,

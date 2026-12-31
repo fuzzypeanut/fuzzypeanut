@@ -93,6 +93,18 @@ def main():
         execute(identity, admin, "workload-key", "admit", "fixture", workload, str(pub))
         execute(identity, admin, "workload-key", "admit", "fixture", "previous-provider", str(previous_pub))
         execute(wrapper, config("oidc_wrapper", "migration"), "migrate")
+        # VACUUM locks the table against every sign-in to give empty pages back. It must leave them alone.
+        with psycopg.connect((folder / "oidc_wrapper-migration").read_text(), autocommit=True) as db:
+            db.execute("INSERT INTO authentication_flow(state_digest,nonce,verifier) "
+                       "SELECT sha256(number::text::bytea),'nonce','verifier' FROM generate_series(1,2000) number")
+            db.execute("DELETE FROM authentication_flow")
+            sizes = []
+            for statement in ("VACUUM authentication_flow", "VACUUM (TRUNCATE true) authentication_flow"):
+                db.execute(statement)
+                sizes += db.execute("SELECT pg_relation_size('authentication_flow')").fetchone()
+            # The second one, which gives them back on demand, shows that there was something to give back.
+            assert sizes[0] > 100_000 and sizes[1] == 0, sizes
+        print("PASS VACUUM leaves the empty pages of the sign-in table alone")
         execute(wrapper, base, "validate-config")
         actor = execute(identity, admin, "operator", "fixture", "create-user", "OIDC test actor")
         execute(identity, admin, "operator", "fixture", "add-provider", provider, ISSUER, workload)

@@ -36,8 +36,7 @@ class Assembly(unittest.TestCase):
     def assemble(self, *options, after=None, packages=None, **changes):
         inputs = {"version": "0.1.0-dev.7", "installer": {"fuzzypeanut-installer.tar.gz": DIGEST, "install.sh": DIGEST},
                   "platforms": {"amd64": {
-                      "infrastructure": {"postgres": f"docker.io/library/postgres@{DIGEST}",
-                                         "object-storage": f"docker.io/versity/versitygw@{DIGEST}"},
+                      "infrastructure": {"postgres": f"docker.io/library/postgres@{DIGEST}"},
                       "packages": {app: {"version": "1.0.0", "digest": DIGEST} for app in DEPENDENCIES}}}}
         inputs["platforms"]["amd64"]["packages"].update(packages or {})
         inputs = {key: value for key, value in {**inputs, **changes}.items() if value is not None}

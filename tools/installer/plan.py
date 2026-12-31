@@ -13,8 +13,8 @@ import tempfile
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z")
 CORE = {"identity", "fp-auth", "authorization", "audit", "registry",
-        "deployment-controller", "gateway", "shell"}
-INFRASTRUCTURE = {"postgres", "object-storage"}
+        "deployment-controller", "gateway", "shell", "object-storage"}
+INFRASTRUCTURE = {"postgres"}
 COMPOSE_IMAGES = {
     "postgres": "postgres",
     "identity": "identity",
@@ -27,6 +27,7 @@ COMPOSE_IMAGES = {
     "admin": "shell",
     "controller": "deployment-controller",
     "activator": "deployment-controller",
+    "storage": "object-storage",
 }
 # Providers to activate first in the complete suite. Files works without editors.
 # The Registry enforces required dependencies from each signed manifest.
@@ -117,8 +118,6 @@ def resolve(manifest, architecture, channel=None):
         for image, ref in platform["images"].items():
             if image == "postgres":
                 prefix = "docker.io/library/postgres@"
-            elif image == "object-storage":
-                prefix = "docker.io/versity/versitygw@"
             else:
                 prefix = f"ghcr.io/fuzzypeanut/{image}@"
             check(ref.startswith(prefix) and DIGEST.fullmatch(ref.removeprefix(prefix)),
@@ -146,7 +145,6 @@ def prepare(plan, digest, directory):
     entries = {
         "plan.json": {"manifestDigest": digest, **plan},
         "compose-images.json": compose_override(plan, COMPOSE_IMAGES),
-        "storage-images.json": compose_override(plan, {"storage": "object-storage"}),
     }
     os.umask(0o077)
     destination = directory / "verified-plan"
@@ -184,7 +182,7 @@ def main():
     parser.add_argument("trust_key", type=Path, help="Independently verified release public key in PEM format")
     parser.add_argument("architecture", choices=["amd64", "arm64"])
     parser.add_argument("--channel", choices=sorted(CHANNELS), help="Refuse any release that is not of this channel")
-    parser.add_argument("--format", choices=["plan", "compose-images", "storage-images"], default="plan")
+    parser.add_argument("--format", choices=["plan", "compose-images"], default="plan")
     parser.add_argument("--prepare", type=Path, help="Commit a verified plan in this installation directory")
     args = parser.parse_args()
     if args.prepare is not None and args.format != "plan":
@@ -217,8 +215,7 @@ def main():
             digest = "sha256:" + hashlib.sha256(content).hexdigest()
             result = prepare(result, digest, args.prepare)
         elif args.format != "plan":
-            services = COMPOSE_IMAGES if args.format == "compose-images" else {"storage": "object-storage"}
-            result = compose_override(result, services)
+            result = compose_override(result, COMPOSE_IMAGES)
     except (OSError, subprocess.CalledProcessError, ValueError, TypeError, AttributeError) as error:
         parser.exit(3, f"Suite plan rejected: {error}\n")
     print(json.dumps(result, indent=2))

@@ -1,0 +1,67 @@
+# Licence policy for the Go modules in shipped artifacts, beside about.toml, whose `accepted` list applies to them too.
+# Go modules declare no license, so each license file that notices.sh finds is recognized by its SHA-256. Every
+# file below was reviewed first. A new or changed license file stops the build until it is reviewed and listed here.
+
+# MPL-2.0, used unmodified; the notice bundle states where their source is available (docs/licenses/README.md).
+[exceptions]
+"github.com/hashicorp/go-cleanhttp" = "MPL-2.0"
+"github.com/hashicorp/go-retryablehttp" = "MPL-2.0"
+"github.com/hashicorp/go-rootcerts" = "MPL-2.0"
+"github.com/hashicorp/go-secure-stdlib/strutil" = "MPL-2.0"
+"github.com/hashicorp/vault-client-go" = "MPL-2.0"
+
+# The comment names one of the modules that carry the file.
+[files]
+09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b = "Apache-2.0"  # github.com/aws/smithy-go
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 = "Apache-2.0"  # github.com/google/flatbuffers
+c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 = "Apache-2.0"  # github.com/versity/versitygw
+ff2fe52b8dfd2574c6ea7f0c407948c857f62672c2a3a9a17083ee10af8067ef = "Apache-2.0 AND BSD-3-Clause AND Apache-2.0 WITH LLVM-exception AND MIT"  # github.com/apache/arrow-go/v18
+4801bb0c5d70b980b3e1f63d1d2df8d84fec22548e3d73f03a68df1fb808791f = "BSD-2-Clause"  # github.com/pkg/browser
+2c71fbccf236906a9961d375625a08dc696c112a7ebcfbfd32900e80f8ecaa51 = "BSD-2-Clause"  # github.com/pkg/xattr
+2fa3f380607b1591fa0e0962f70a1bd8b648427832abb647be85b141574be3c2 = "BSD-2-Clause"  # github.com/rabbitmq/amqp091-go
+75e1ca97a84a9da6051dee0114333388216f2c4a5a028296b882ff3d57274735 = "BSD-2-Clause"  # github.com/russross/blackfriday/v2
+f19854b341534d1f2314c0c70d9cd2bb4fa1f7c86fffdc4444ca33cccce412ba = "BSD-2-Clause"  # github.com/zeebo/xxh3
+2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067 = "BSD-3-Clause"  # github.com/aws/aws-sdk-go-v2 internal/sync/singleflight/LICENSE
+f5122de47ce62d57dcd3e57cdf778ceacc3a847645de3332fea58903def93ecb = "BSD-3-Clause"  # github.com/aws/smithy-go internal/sync/singleflight/LICENSE
+0b77fdea862f869ef4f201ac5649bdbd38ccb055c7f6454dffae9e2adb4941c1 = "BSD-3-Clause"  # github.com/gofiber/schema
+0a8d61ed3cbfd5312326e8126c31ce9c627a283adc99131b56896d29ada04b2d = "BSD-3-Clause"  # github.com/google/uuid
+f69f157b0be75da373605dbc8bbf142e8924ee82d8f44f11bcaf351335bf98cf = "BSD-3-Clause"  # github.com/klauspost/compress internal/snapref/LICENSE
+08683b14bda8ae3538abf19e1879e853a39e3b8276a8d673363b529d15a61c1a = "BSD-3-Clause"  # github.com/klauspost/compress s2/LICENSE
+6a358d2540ca14048f02d366f23787c0a480157e58f058113f0e27168dd4e447 = "BSD-3-Clause"  # github.com/pierrec/lz4/v4
+272e2bc5e3199897fc2a68f3790a19560172da0bb1fedf9ea593a1c5a883e99b = "BSD-3-Clause"  # github.com/versity/scoutfs-go
+911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad = "BSD-3-Clause"  # golang.org/x/text
+0d9e582ee4bff57bf1189c9e514e6da7ce277f9cd3bc2d488b22fbb39a6d87cf = "BSD-3-Clause AND Apache-2.0 AND MIT"  # github.com/klauspost/compress
+1b93a317849ee09d3d7e4f1d20c2b78ddb230b4becb12d7c224c927b9d470251 = "ISC"  # github.com/davecgh/go-spew
+646f8936b8ddcd14e13e578ff6857e368780b0d1a4f6066bee89211923a373e2 = "MIT"  # github.com/Azure/azure-sdk-for-go/sdk/internal
+a096a435e19bb6b631da46992c011a39be563e97ce7366879ad516c772904632 = "MIT"  # github.com/Azure/azure-sdk-for-go/sdk/storage/azblob
+7b7c80bf1253f5dabfe692633bd7908b6a44d1caba1ab2a776911b224e93f0fd = "MIT"  # github.com/Azure/go-ntlmssp
+9906940f61b1f0b533fa7d99baf55178b2808fbe113ea51dfbfad8572ccd5f2b = "MIT"  # github.com/AzureAD/microsoft-authentication-library-for-go
+a55959c4e3e8917bfa857359bb641115336276a6cc97408fd8197e079fb18470 = "MIT"  # github.com/cpuguy83/go-md2man/v2
+c3bb8749e1ee518dd601665eec782649c8779812d52a496c7ded5137978b53a5 = "MIT"  # github.com/DataDog/datadog-go/v5
+ec62b7caba679339176c55c4030ac6770c37d422128054e4ecd802aea536f193 = "MIT"  # github.com/go-asn1-ber/asn1-ber
+35f64977248ea3fd59074171ad76e883fe4a576a7b1c58bba85c8e5c880bb269 = "MIT"  # github.com/go-ldap/ldap/v3
+a707cd425201945d57500566c47c74dc9fb8cd02ef91b9a761abddeb2401e6a7 = "MIT"  # github.com/goccy/go-json
+5c0e1bfb8a314043331e093c78154cc7870e276ffb64ac6ace6ee0087162b1e4 = "MIT"  # github.com/gofiber/fiber/v3
+de62450ca3993ef7dd2c8ea9302b93f4198ca059599f486f68053243f1836371 = "MIT"  # github.com/gofiber/utils/v2
+fb8798ba79719a2c3be3ec02392c6a8c336c7320ee15cb31781614f98797e3f7 = "MIT"  # github.com/gofiber/utils/v2 simd/LICENSE
+fe26ca41577b9b2b4448050a24b25e5753af66b5d5945d5d36094e7790bfcb2f = "MIT"  # github.com/golang-jwt/jwt/v5
+f566a9f97bacdaf00d9f21dd991e81dc11201c4e016c86b470799429a1c9a79c = "MIT"  # github.com/klauspost/compress zstd/internal/xxhash/LICENSE.txt
+5d966570d7a442d4e969892860a914e542c97f262c873baee8f0aa48e1f40212 = "MIT"  # github.com/klauspost/cpuid/v2
+88a2379b3ca34bf5c57127aff9dcb802bbb60ece0805cdbda65b3bd115f971d9 = "MIT"  # github.com/mattn/go-colorable
+08eab1118c80885fa1fa6a6dd7303f65a379fcb3733e063d20d1bbc2c76e6fa1 = "MIT"  # github.com/mattn/go-isatty
+a12fbad03be79cbaf575982d5dfa5ba515d42ffa4c08a42da137fe938e28e851 = "MIT"  # github.com/molecule-man/go-brrr
+430da36bd967b28fc662f05e9245306da10941e93911052114a20ef10e4410f8 = "MIT"  # github.com/philhofer/fwd
+38049e50b486f5394e40b786388f4a006401996e46c7c1cd18925afe7c3b4e34 = "MIT"  # github.com/ryanuber/go-glob
+73d04acdd6c2a6f3baf8d77b8c6a2b2f7f5fd0345353ce09fbf81ca013de9a02 = "MIT"  # github.com/segmentio/kafka-go
+6a28686a2fcfcb0d1fe7e41b02c847a9bf08e76912c704966d383aa7f51354ec = "MIT"  # github.com/smira/go-statsd
+17df22e31ef6a84f70909eed5185f41443a03dd05b14e8dec319d5c2bd7d7b3b = "MIT"  # github.com/tinylib/msgp
+3e64f5c2419b8150badd1c21a143806db894a51e0ec7ffd1560ddd6819f2aa37 = "MIT"  # github.com/urfave/cli/v2
+c4c2923938be3bf985290743398835cb6097d277663eeb1addec34b4df28d806 = "MIT"  # github.com/valyala/bytebufferpool
+891a84acaa8f66e247a3b7de506e31e3802c5030412dd491f7c2fb41b5a10a92 = "MIT"  # github.com/valyala/fasthttp
+b526d0b27475b775508debeb9099bed6d5e26ea99060290294d7280dfd03a656 = "MIT"  # github.com/valyala/fasthttp reuseport/LICENSE
+1b0edc159f8b0395fc51dc72b95619404e494563b7df7d683d97e35e0a4a8650 = "MIT"  # github.com/xrash/smetrics
+cb0894116009c7abfbd5a7276070ea8fa4b0cdb4f3b504da245bf624dd91c9e2 = "MIT AND Apache-2.0"  # github.com/versity/versitygw webui/web/assets/LICENSES.txt
+60222c28c1a7f6a92c7df98e5c5f4459e624e6e285e0b9b94467af5f6ab3343d = "MPL-2.0"  # github.com/hashicorp/go-cleanhttp
+d6b1a865f1c8c697d343bd4e0ce61025f91898486a1f00d727f32e8644af77d3 = "MPL-2.0"  # github.com/hashicorp/go-retryablehttp
+3ad1b05c7429348d8079bfff35d6236983ce7119f305968f5c09b5f484903d9d = "MPL-2.0"  # github.com/hashicorp/go-rootcerts
+1d6b69184f4ae65c8437de1cd4d67927f33cc3fc0d4dedd5a655111103bf8550 = "MPL-2.0"  # github.com/hashicorp/vault-client-go
