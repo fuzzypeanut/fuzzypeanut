@@ -25,6 +25,53 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
         GROUP BY side.plugin ORDER BY side.plugin LIMIT 512
 $$;
 
+-- As in 0020, and Audit gets the administrator who decided as the actor. Without one it is an event of the Registry.
+DROP FUNCTION service_grants_lifecycle(text,text,text,bigint);
+CREATE FUNCTION service_grants_lifecycle(org text, plugin text, event text, installation bigint,
+    decided_by uuid DEFAULT NULL) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+DECLARE
+    touched integer;
+BEGIN
+    IF org IS NULL OR plugin IS NULL OR installation IS NULL OR installation<1
+        OR event IS NULL OR event NOT IN ('set-aside','restore','delete') THEN
+        RAISE EXCEPTION 'invalid lifecycle event';
+    END IF;
+    PERFORM service_grants_lock(org);
+    IF event='delete' THEN
+        WITH gone AS (DELETE FROM service_grant g WHERE organization_id=org
+                AND (g.consumer=plugin AND consumer_installation<=installation
+                    OR g.provider=plugin AND provider_installation<=installation) RETURNING g.*)
+        INSERT INTO service_event(organization_id,action,grant_id,consumer,provider,actor)
+            SELECT org,'fp.services.grant.delete',grant_id,consumer,provider,decided_by FROM gone;
+    ELSIF event='set-aside' THEN
+        WITH changed AS (UPDATE service_grant g SET revision=revision+1,
+                state=CASE WHEN g.state='requested' THEN 'withdrawn' ELSE g.state END,
+                withdrawn_at=CASE WHEN g.state='requested' THEN clock_timestamp() END,
+                consumer_set_aside=consumer_set_aside OR g.consumer=plugin,
+                provider_set_aside=provider_set_aside OR g.provider=plugin
+            WHERE organization_id=org AND g.state<>'withdrawn'
+                AND (g.consumer=plugin AND consumer_installation<=installation AND NOT consumer_set_aside
+                    OR g.provider=plugin AND provider_installation<=installation AND NOT provider_set_aside) RETURNING g.*)
+        INSERT INTO service_event(organization_id,action,grant_id,consumer,provider,actor)
+            SELECT org,'fp.services.grant.set-aside',grant_id,consumer,provider,decided_by FROM changed;
+    ELSE
+        WITH changed AS (UPDATE service_grant g SET revision=revision+1,
+                consumer_set_aside=consumer_set_aside AND g.consumer<>plugin,
+                provider_set_aside=provider_set_aside AND g.provider<>plugin,
+                consumer_installation=CASE WHEN g.consumer=plugin THEN installation ELSE consumer_installation END,
+                provider_installation=CASE WHEN g.provider=plugin THEN installation ELSE provider_installation END
+            WHERE organization_id=org AND g.state='active'
+                AND (g.consumer=plugin AND consumer_set_aside AND consumer_installation<installation
+                    OR g.provider=plugin AND provider_set_aside AND provider_installation<installation) RETURNING g.*)
+        INSERT INTO service_event(organization_id,action,grant_id,consumer,provider,actor)
+            SELECT org,'fp.services.grant.restore',grant_id,consumer,provider,decided_by FROM changed;
+    END IF;
+    GET DIAGNOSTICS touched = ROW_COUNT;
+    RETURN touched;
+END $$;
+REVOKE ALL ON FUNCTION service_grants_lifecycle(text,text,text,bigint,uuid) FROM PUBLIC,fp_authorization_runtime;
+
 ALTER FUNCTION apply_permission_event(uuid,text,text,text,bigint,text[],text[],text) RENAME TO apply_permission_event_to_policy;
 REVOKE ALL ON FUNCTION apply_permission_event_to_policy(uuid,text,text,text,bigint,text[],text[],text)
     FROM PUBLIC,fp_authorization_runtime;
@@ -99,8 +146,8 @@ BEGIN
     END IF;
     IF connections_wait THEN
         ended := permission_ended_installation(org,plugin);
-        IF (command->>'restore')::boolean THEN PERFORM service_grants_lifecycle(org,plugin,'restore',ended+1);
-        ELSE PERFORM service_grants_lifecycle(org,plugin,'delete',ended);
+        IF (command->>'restore')::boolean THEN PERFORM service_grants_lifecycle(org,plugin,'restore',ended+1,who);
+        ELSE PERFORM service_grants_lifecycle(org,plugin,'delete',ended,who);
         END IF;
     END IF;
     IF updated<>current_policy THEN

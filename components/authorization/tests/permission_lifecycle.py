@@ -530,6 +530,10 @@ def main():
                 def answer(restore, plugin=quiet, actions=(), **options):
                     return change({"kind": "decideSetAside", "plugin": plugin, "actions": list(actions), "restore": restore}, **options)
 
+                def recorded(grant):
+                    """What Audit gets about it: the action and who decided, or None for an event of the Registry."""
+                    return stored("SELECT split_part(action,'.',4),actor::text FROM service_event WHERE grant_id=%s ORDER BY occurred_at", grant)
+
                 waiting = lambda: review()["setAsideConnections"]
                 kept, asked, withdrawn, foreign = connect(quiet), connect(quiet, "requested"), connect(quiet, "withdrawn"), connect(NEIGHBOUR)
                 assert waiting() == [] and answer(True)[0] == 409, "nothing was uninstalled"
@@ -546,7 +550,7 @@ def main():
                 assert (connection(kept), connection(asked), connection(withdrawn)) == (("active", 2), ("withdrawn", 1), ("withdrawn", 1))
                 assert stored("SELECT actor::text FROM access_change_receipt WHERE request_id=%s", request) == [(admin,)]
                 assert waiting() == [] and answer(True)[0] == 409, "the question is asked once"
-                assert snapshot() == unchanged
+                assert snapshot() == unchanged and recorded(kept) == [("set-aside", None), ("restore", admin)]
                 for event in (ended, str(uuid4())):
                     assert report("uninstalled", [], plugin=quiet, event=event)[0] == 200
                 assert connection(kept) == ("active", 2), "a repeated and a late event of the earlier installation"
@@ -563,10 +567,12 @@ def main():
                 assert answer(True)[0] == 200 and connection(kept) == connection(later) == ("active", 4)
                 assert report("uninstalled", [], plugin=quiet, installation=4)[0] == 200
                 assert answer(False)[0] == 200 and connection(kept) is None and connection(later) is None
+                assert recorded(later) == [("set-aside", None), ("restore", admin), ("set-aside", None), ("delete", admin)]
                 assert waiting() == [] and answer(True)[0] == 409
                 purged = connect(quiet, now=(5, 1))
                 assert report("uninstalled", [], plugin=quiet, installation=5)[0] == 200
                 assert report("purged", [], plugin=quiet, installation=5)[0] == 200
+                assert recorded(purged) == [("set-aside", None), ("delete", None)]
                 assert connection(purged) is None and waiting() == [] and connection(foreign) == ("active", 1)
                 print("PASS an unanswered question stays open, a no and a purge delete the connections, and other applications keep theirs")
 
@@ -610,6 +616,16 @@ def main():
                     if step == "uninstalled":
                         assert answer(False)[0] == 200
                 print("PASS a confirmation at the same time as an uninstallation or an answer ends without a deadlock")
+                # Both applications of a connection were uninstalled. It needs a yes for each of them.
+                partner = "org.example.partner"
+                pair = connect(partner)
+                for plugin in (partner, desk):
+                    assert report("uninstalled", [], plugin=plugin)[0] == 200
+                assert {"pluginId": partner, "count": 1} in waiting() and answer(True, plugin=partner)[0] == 200
+                assert connection(pair) == ("setAside", 2) and partner not in [item["pluginId"] for item in waiting()]
+                assert answer(True, plugin=desk)[0] == 200 and waiting() == []
+                assert connection(pair) == ("active", 2) and connection(foreign) == ("active", 1)
+                print("PASS a connection whose two applications were uninstalled returns only after a yes for both")
                 for statement in ("SELECT apply_permission_event_to_policy(gen_random_uuid(),'o','p','purged',1,'{}','{}','s')",
                                   "SELECT permission_ended_installation('o','p')"):
                     try:
