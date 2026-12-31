@@ -1146,7 +1146,7 @@ mod tests {
                 assert!(!answer.unwrap_or_default().contains("DENIED"), "{question}");
             }
             println!("{fastest:?} {question}");
-            assert!(fastest < Duration::from_millis(100), "{fastest:?} for {question}");
+            assert!(fastest < Duration::from_millis(20), "{fastest:?} for {question}");
         }
     }
 
