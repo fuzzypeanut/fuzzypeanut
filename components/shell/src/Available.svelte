@@ -6,6 +6,7 @@
   import ProviderReview from './ProviderReview.svelte'
   import AccessReview from './AccessReview.svelte'
   import {applyAccessReview, permissionLabel, ReplacementRefused, replacements, setAsideConnections, type ReviewedPermission} from './permissions'
+  import InterfaceChoice from './InterfaceChoice.svelte'
   import Reselection from './Reselection.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
@@ -13,7 +14,7 @@
   import Status from '../../design-system/src/Status.svelte'
   import Table from '../../design-system/src/Table.svelte'
 
-  let {organization}: {organization: string} = $props()
+  let {organization, chooseProvider}: {organization: string; chooseProvider: () => void} = $props()
   let view = $state<AvailablePlugins>()
   let denied = $state(false)
   let error = $state('')
@@ -214,6 +215,8 @@
 <PageHeader title="Available plugins" description="Plugins the enabled sources offer. Each one is verified against its source's signed index and a trusted publisher key before it is installed." />
 {#if error}<Status kind="error">{error}</Status>{/if}
 {#if message}<Status>{message}</Status>{/if}
+<InterfaceChoice {organization} choose={chooseProvider}
+  refresh={JSON.stringify([view?.requests.map(request => request.state), view?.plugins.map(plugin => plugin.installedVersion)])} />
 {#if denied}
   <Status kind="error">Installing plugins requires the platform.plugins.install permission.</Status>
 {:else if view}

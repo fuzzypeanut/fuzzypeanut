@@ -319,7 +319,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     test_switch = os.environ.get("FP_TEST_PROVIDER_SWITCH") == "1"
     manage_providers = "platform.providers.manage"
     provider_routes = (("org.fuzzypeanut.provider","read","calendar"), ("org.fuzzypeanut.mirror","read","calendar"),
-                       ("org.fuzzypeanut.mirror","configure","settings"))
+                       ("org.fuzzypeanut.mirror","configure","settings"), ("org.fuzzypeanut.assistant","read","calendar"),
+                       ("org.fuzzypeanut.assistant","configure","settings"))
     install_actions = ("platform.plugins.install", "platform.plugins.upgrade")
     disable_plugin = "platform.plugins.disable"
     manage_access = "platform.application-access.manage"
@@ -647,7 +648,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     registry = stack.enter_context(subprocess.Popen(["/app/fp-registry", "serve-handoff"], env=dict(os.environ,
         FP_REGISTRY_LISTEN=f"{listen}:8447", FP_DATABASE_URL_FILE=database("registry","third","runtime"),
         FP_REGISTRY_PACKAGE_BLOBS=str(folder/"source-blobs") if test_source_install else
-            str(folder/"blobs") if test_admission or test_actions else "",
+            str(folder/"blobs") if test_admission or test_actions or test_switch else "",
         FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission or test_source_install else "",
         FP_SOURCES_ROOT=str(folder/"sources"), **({"FP_REGISTRY_NATIVE_INSTALL_TARGET":"compose"} if test_source_install else {}),
         FP_AUTHORIZATION_ORIGIN="https://localhost:8445", FP_AUTHORIZATION_CA_FILE="/fixture/ca.crt",
@@ -696,6 +697,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 WHERE a.organization='org-household' AND a.plugin='org.fuzzypeanut.calendar'""").fetchone()
         Path("/fixture-ready/consumer.tmp").write_text(json.dumps(row))
         Path("/fixture-ready/consumer.tmp").replace("/fixture-ready/consumer.json")
+
+    def install_assistant():
+        activate_provider()
+        Path("/fixture-ready/assistant-installed").touch()
 
     def stop_mirror():
         servers[1].shutdown()
@@ -936,7 +941,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                     admin("identity","first","operator","fixture",operation,"fixture-oidc")
                     (state/f"{command}-complete").touch()
         for command, execute in (("enable",enable),("disable",disable),("disable-optional",disable_optional),("revoke-groups",revoke_groups),("revoke-provider",revoke_provider),("activate-provider",install_provider),
-                                 ("record-consumer",record_consumer),("stop-mirror",stop_mirror),
+                                 ("record-consumer",record_consumer),("stop-mirror",stop_mirror),("install-assistant",install_assistant),
                                  ("pause-authorization",pause_authorization),("resume-authorization",restore_authorization)):
             pending = state/command
             if pending.exists():

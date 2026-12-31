@@ -41,6 +41,10 @@ export type CapabilityProviderAdministration = {
   capabilities: ({
     capability: string
     selected: string | null
+    interface?: boolean
+    selectedName?: string | null
+    testedVersion?: string | null
+    selectedServing?: boolean
     providers: CapabilityProvider[]
     consumers: CapabilityConsumer[]
     devicesUnserved?: boolean

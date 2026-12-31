@@ -44,7 +44,8 @@ def encoded(value):
 
 def catalog(*arguments, error=None):
     result = subprocess.run([REGISTRY, "catalog", *map(str, arguments)], capture_output=True, text=True,
-                            env=dict(os.environ, FP_DATABASE_URL_FILE=str(WORK / "migration-url")))
+                            env=dict(os.environ, FP_DATABASE_URL_FILE=str(WORK / "migration-url"),
+                                     FP_REGISTRY_PACKAGE_BLOBS=str(WORK / "blobs")))
     assert result.returncode == int(error is not None), (arguments, result.stdout, result.stderr)
     if error is not None:
         assert result.stderr.strip().splitlines()[-1] == error, (arguments, result.stderr)
@@ -63,13 +64,16 @@ def pem(key, path):
     return path
 
 
-ADMIN, ROUTE, PUBLISHER = (Ed25519PrivateKey.generate() for _ in range(3))
+ADMIN, ROUTE, PUBLISHER, RIVAL_PUBLISHER = (Ed25519PrivateKey.generate() for _ in range(4))
+KEYS = {"net.switch": PUBLISHER, "net.rival": RIVAL_PUBLISHER}
 catalog("controller-key", "admit-admin", "provider-admin", ORG, "default", pem(ADMIN, WORK / "admin.pub"))
 catalog("controller-key", "admit-gateway", "provider-route", ORG, "default", pem(ROUTE, WORK / "route.pub"))
 catalog("controller-key", "admit-activator", "provider-activator", ORG, "default", pem(ROUTE, WORK / "route.pub"))
 (revision, trust), = sql("SELECT generation,trust FROM registry_authority")
-trust["net.switch.release"] = {"publisher": "net.switch", "namespace": "net.switch", "status": "active",
-                               "public_key": encoded(PUBLISHER.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))}
+# Two publishers, which the operator trusts for the same names.
+for publisher, key in KEYS.items():
+    trust[publisher + ".release"] = {"publisher": publisher, "namespace": "net.switch", "status": "active",
+                                     "public_key": encoded(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))}
 (WORK / "trust.json").write_text(json.dumps(trust))
 catalog("trust", revision, WORK / "trust.json")
 
@@ -107,16 +111,16 @@ def consumer(optional, version, wanted=">=1.0.0 <2.0.0"):
     return manifest
 
 
-def signed(manifest):
+def signed(manifest, unpublished=False):
     manifest = copy.deepcopy(manifest)
-    manifest["integrity"] = {**manifest["integrity"], "keyId": "net.switch.release"}
+    manifest["integrity"] = {**manifest["integrity"], "keyId": manifest["publisher"] + ".release"}
     manifest["integrity"].pop("signature", None)
     (WORK / "manifest.json").write_text(json.dumps(manifest))
     canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-    manifest["integrity"]["signature"] = encoded(PUBLISHER.sign(canonical))
+    manifest["integrity"]["signature"] = encoded(KEYS[manifest["publisher"]].sign(canonical))
     (WORK / "manifest.json").write_text(json.dumps(manifest))
     result = subprocess.run([REGISTRY, "validate-local", str(WORK / "manifest.json")], capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
+    assert (result.returncode == 0) != unpublished, result.stderr
     digest = "sha256:" + hashlib.sha256(canonical).hexdigest()
     sql("INSERT INTO registry_candidate VALUES (%s,'amd64',%s,%s,%s,%s) ON CONFLICT DO NOTHING",
         (digest, manifest["id"], manifest["version"], Jsonb(manifest),
@@ -124,16 +128,16 @@ def signed(manifest):
     return digest
 
 
-def approve(manifest):
-    digest = signed(manifest)
+def approve(manifest, unpublished=False):
+    digest = signed(manifest, unpublished)
     grants = [item["id"] for item in manifest["permissions"]["requests"]]
     (WORK / "approval.json").write_text(json.dumps({"grants": grants, "frontend": "frontend" in manifest}))
     generation = (sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,)) or [(0,)])[0][0]
     return digest, catalog("approve", ORG, digest, "amd64", generation, WORK / "approval.json")["generation"]
 
 
-def activate(manifest):
-    digest, generation = approve(manifest)
+def activate(manifest, unpublished=False):
+    digest, generation = approve(manifest, unpublished)
     request = "install-" + uuid.uuid4().hex
     plan = catalog("intent", ORG, digest, "amd64", generation, request)
     with connect(urls["migration"]) as db:
@@ -548,6 +552,160 @@ try:
     assert change("reset")[0] == 200
     assert bound() == OWNER and optional() == {OWNER: "1.0.0"}
     print("PASS a stateful release of the selected provider blocks a change after an uninstall, until its purge completes")
+
+    # An application that offers an interface of the platform is selected without a provider declaration (PRD 0103).
+    TEXT, ASSIST, RIVAL, WRITER = "fp.ai.text-generation", "net.switch.assist", "net.switch.rival", "net.switch.writer"
+    published, = [item["versions"][0] for item in json.loads(Path("/contracts/services/interfaces.json").read_text())["interfaces"]
+                  if item["id"] == TEXT]
+    contract = {"path": "/contracts/text.json", "digest": published["digest"]}
+    # The lookup for services reads the operations from the package store.
+    (WORK / "blobs").mkdir(exist_ok=True)
+    (WORK / "blobs" / published["digest"].removeprefix("sha256:")).write_bytes(
+        (Path("/contracts/services") / published["contract"]).read_bytes())
+
+    def assistant(plugin, version="1.0.0", offered="1.0.0", publisher="net.switch"):
+        manifest = package(plugin, version)
+        # It holds data, which does not matter here.
+        manifest["services"][0]["storage"] = {"database": True}
+        manifest.update(publisher=publisher)
+        if offered:
+            manifest["capabilities"]["provided"] = [{"id": plugin + ".text", "version": offered, "interface": TEXT,
+                "route": manifest["registrations"]["routes"][0]["id"], "contract": contract}]
+        return manifest
+
+    def writer(version="1.0.0", providers="one", wanted=">=1.0.0 <2.0.0", optional=True):
+        manifest = package(WRITER, version)
+        manifest["capabilities"]["consumed"] = [{"id": TEXT, "range": wanted, "contract": contract, "optional": optional,
+                                                 "providers": providers}]
+        return manifest
+
+    def listed():
+        return next((item for item in listing()["capabilities"] if item["capability"] == TEXT), None)
+
+    def serves(expected, status=None):
+        """The page, the lookup by capability, the lookup for services and the optional bindings say the same."""
+        page = listed()
+        assert [item["pluginId"] for item in page["providers"] if item["active"]] == ([expected] if expected else []), page
+        assert [item["status"] for item in page["consumers"]] == [status or ("available" if expected else "unavailable")], page
+        assert bound(capability=TEXT) == (expected or (404, "CAPABILITY_UNAVAILABLE"))
+        found = catalog("service-providers", ORG, WRITER, TEXT, 1)["providers"]
+        assert [item["pluginId"] for item in found if item["selected"]] == ([expected] if expected else []), found
+        rows = [row for row in catalog("optional-capabilities", ORG)["bindings"] if row["capability"] == TEXT]
+        assert [row["pluginId"] for row in rows] == ([expected] if expected and not status else []), rows
+        return page
+
+    def uninstall(plugin, request, replacing=False):
+        withdraw(plugin)
+        sql("INSERT INTO registry_uninstall (organization,request_id,plugin,target,generation,completed_at,replacing) "
+            "SELECT organization,%s,%s,'compose',generation,clock_timestamp(),%s FROM registry_organization "
+            "WHERE organization=%s", (request, plugin, replacing, ORG))
+
+    def pick(operation, plugin=None, candidate=None, error=None):
+        choose(operation, plugin, candidate, error, TEXT)
+
+    signed(writer("0.9.0", optional=False), unpublished=True)
+    first, _ = activate(assistant(ASSIST))
+    activate(writer("0.9.1", providers="many"))
+    assert listed() is None, "an interface that nobody uses with one provider needs no selection"
+    withdraw(WRITER)
+    activate(writer())
+    page = serves(None)
+    assert page["interface"] and page["selected"] is None and [item["pluginId"] for item in page["providers"]] == [ASSIST]
+    pick("select", ASSIST, first, error="TEST_REQUIRED")
+    pick("reset", error="PROVIDER_UNCHANGED")
+    pick("test", ASSIST, first)
+    pick("select", ASSIST, first)
+    page = serves(ASSIST)
+    assert (page["selectedName"], page["testedVersion"], page["selectedServing"]) == (ASSIST, "1.0.0", True)
+    rights = sql("SELECT grants FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, WRITER))
+    print("PASS an application that offers an interface serves a use with one provider only once selected, and then everywhere")
+
+    # An update, a rollback, a pause and a replacement by the platform keep the selection. The test stays that of the release.
+    withdraw(ASSIST)
+    page = serves(None)
+    assert page["selected"] == ASSIST and not page["selectedServing"] and page["providers"] == []
+    newer, _ = activate(assistant(ASSIST, "1.1.0"))
+    page = serves(ASSIST)
+    assert (page["testedVersion"], page["providers"][0]["packageVersion"], page["providers"][0]["test"]["current"]) == ("1.0.0", "1.1.0", False)
+    pick("select", ASSIST, newer, error="PROVIDER_UNCHANGED")
+    withdraw(ASSIST)
+    assert activate(assistant(ASSIST))[0] == first
+    serves(ASSIST)
+    uninstall(ASSIST, "text-replaced", replacing=True)
+    activate(assistant(ASSIST, "1.2.0"))
+    serves(ASSIST)
+    status, upgrades = post("catalog/install", body, ADMIN, "provider-admin", "registry:catalog-admin", "catalog-install",
+                            hashlib.sha256(body).hexdigest())
+    assert status == 200 and all(TEXT not in item["reselection"] for item in upgrades["packages"]), upgrades
+    print("PASS the selection of an application follows updates and rollbacks, and the page names the release that was tested")
+
+    # A release without the interface, or with another major version, serves nobody. A second application does not step in.
+    rival, _ = activate(assistant(RIVAL))
+    for version, offered in (("1.3.0", None), ("2.0.0", "2.0.0")):
+        withdraw(ASSIST)
+        activate(assistant(ASSIST, version, offered), unpublished=offered == "2.0.0")
+        page = serves(None)
+        assert page["selected"] == ASSIST and page["selectedServing"]
+    withdraw(ASSIST)
+    activate(assistant(ASSIST, "1.2.0"))
+    serves(ASSIST)
+    # The range of the application that uses it must fit as well.
+    withdraw(WRITER)
+    activate(writer("1.1.0", wanted=">=1.0.0-dev.1 <1.0.1"))
+    serves(ASSIST)
+    pick("test", RIVAL, rival)
+    pick("select", RIVAL, rival)
+    serves(RIVAL)
+    pick("reset")
+    page = serves(None)
+    assert page["selected"] is None
+    print("PASS a selected application that no longer offers the interface is not replaced by another one, and a reset leaves none")
+
+    # A new installation asks again, also for the same release, and an uninstallation wins over a selection that waits.
+    current, = [item["candidate"] for item in listed()["providers"] if item["pluginId"] == ASSIST]
+    pick("test", ASSIST, current)
+    pick("select", ASSIST, current)
+    serves(ASSIST)
+    uninstall(ASSIST, "text-gone")
+    assert serves(None)["selected"] is None
+    assert activate(assistant(ASSIST, "1.2.0"))[0] == current
+    assert serves(None)["selected"] is None
+    pick("select", ASSIST, current)
+    serves(ASSIST)
+    uninstall(ASSIST, "text-gone-again")
+    pick("select", ASSIST, current, error="PROVIDER_UNAVAILABLE")
+    print("PASS an uninstallation ends the selection, and the same package installed again is not selected")
+
+    # Another publisher ends it for good, also when a rollback brings the first one back.
+    activate(assistant(ASSIST, "1.2.0"))
+    pick("select", ASSIST, current)
+    withdraw(ASSIST)
+    activate(assistant(ASSIST, "1.4.0", publisher="net.rival"))
+    assert serves(None)["selected"] is None
+    withdraw(ASSIST)
+    assert activate(assistant(ASSIST, "1.2.0"))[0] == current
+    assert serves(None)["selected"] is None
+    print("PASS a release of another publisher ends the selection for good")
+
+    # An update that wants to reach more of the network needs its own approval, whatever is selected.
+    pick("select", ASSIST, current)
+    curious = assistant(ASSIST, "1.5.0")
+    curious["services"][0]["egressProfiles"] = ["models"]
+    digest = signed(curious)
+    withdraw(ASSIST)
+    generation, = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0]
+    # As the administration records an approval: with the bindings of the network, here none.
+    approval = json.loads((WORK / "approval.json").read_text())
+    (WORK / "approval.json").write_text(json.dumps({**approval, "inputs": {}}))
+    catalog("approve", ORG, digest, "amd64", generation, WORK / "approval.json", error="EGRESS_BINDING_REQUIRED")
+    assert serves(None)["selected"] == ASSIST
+    activate(assistant(ASSIST, "1.2.0"))
+    serves(ASSIST)
+    # Nor does a selection change what any application may do.
+    assert sql("SELECT grants FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, WRITER)) == rights
+    assert [row[0] for row in sql("SELECT DISTINCT action FROM registry_audit_outbox WHERE target LIKE %s ORDER BY 1", (TEXT + "%",))] \
+        == ["fp.registry.provider.reset", "fp.registry.provider.select", "fp.registry.provider.testpassed"]
+    print("PASS a selection gives no right, and an update with new network access still needs its own approval")
 finally:
     registry.terminate()
     registry.wait()

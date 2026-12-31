@@ -1235,7 +1235,7 @@
           {/if}
           {#if view === 'organization' || singleOrganization}
             {#key singleOrganization}
-              <ManagedApplications {organization} level="organization" single={singleOrganization} />
+              <ManagedApplications {organization} level="organization" single={singleOrganization} chooseProvider={() => view = 'providers'} />
               {#key session.actorId}<MemberSettings {organization} actor={session.actorId} />{/key}
             {/key}
           {/if}
@@ -1252,9 +1252,9 @@
       {#key organization}<ApplicationAccess {organization} />{/key}
     {:else if view === 'plugins' && methods?.pluginAdministration}
       {#key organization}<Plugins {organization} admissionAvailable={methods.pluginAdmission}
-        uninstallAvailable={methods.pluginUninstall} />{/key}
+        uninstallAvailable={methods.pluginUninstall} chooseProvider={() => view = 'providers'} />{/key}
     {:else if view === 'available' && methods?.pluginAdministration && methods.pluginAdmission}
-      {#key organization}<Available {organization} />{/key}
+      {#key organization}<Available {organization} chooseProvider={() => view = 'providers'} />{/key}
     {:else if view === 'sources' && methods?.pluginAdministration}
       {#key organization}<Sources {organization} />{/key}
     {:else if view === 'publishers' && methods?.pluginAdministration}

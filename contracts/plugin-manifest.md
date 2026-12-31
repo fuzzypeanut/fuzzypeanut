@@ -54,18 +54,18 @@ Names that begin with `fp.` belong to the platform. A package defines names only
 | Field | Rule |
 | --- | --- |
 | `capabilities.provided[].interface` | The platform interface that this capability implements. The capability's own `id` stays below the plugin ID, `version` is the version of the interface, and `contract` is the published file, byte for byte. |
-| `capabilities.consumed[].providers` | `one` or `many`. `id` then names an interface or another application's capability. `many` needs an interface and `"optional": true`. |
+| `capabilities.consumed[].providers` | `one` or `many`. `id` then names an interface or another application's capability. `many` needs an interface. A use of an interface needs `"optional": true`. |
 | `capabilities.consumed[].returnRoute` | The route on which this package offers the return operations of the interface. Needs `providers`. |
 
 | Code | Reason |
 | --- | --- |
-| `INVALID_MANIFEST` | `many` without `"optional": true`, or `returnRoute` without `providers` |
+| `INVALID_MANIFEST` | A use of an interface without `"optional": true`, because an application must work without its provider. Or `returnRoute` without `providers` |
 | `INTERFACE_UNKNOWN` | `interface`, or an `id` below `fp.` that has `providers`, is not an interface of this platform, or `many` names something that is no interface |
 | `CONTRACT_MISMATCH` | `providerDeclarations[].implements` names something below `fp.`, which only `interface` can offer. Or the version is not published, the contract is not the published file, or `returnRoute` is set for something without return operations |
 | `DUPLICATE_ID` | Two capabilities of the package offer the same interface with the same major version |
 | `REFERENCE_UNKNOWN` | `returnRoute` names no route of the package |
 
-A use with `one` provider needs an administrator's selection, and only a provider with a `providerDeclarations` entry for the capability can be selected. Without one, a package serves only consumers with `many`. `fp plugin validate` does not refuse that.
+A use with `one` provider needs an administrator's selection, also if only one application offers the interface. An application needs no `providerDeclarations` for that. See [Selecting an application for an interface](#selecting-an-application-for-an-interface).
 
 An entry with `many` is no edge of the dependency graph and appears in no binding. The check of the contract file shows that both sides mean the same text. It does not show that the provider behaves as the text says.
 
@@ -168,7 +168,7 @@ A package always advertises capabilities under its own namespace. A provider dec
 
 `implements` is a signed claim. It grants nothing and changes no binding. An administrator who holds `platform.providers.manage` selects the provider for one organization in **Capability providers** in the administrative Shell. Without a selection, only the package that owns the ID provides it. With one, only the selected release of the selected package does. If that release stops serving, the capability is unavailable. The platform does not return to the owner's package on its own.
 
-A selection names one release. An upgrade or a rollback of the selected package makes the capability unavailable until an administrator tests the release that now serves and selects it, under all the conditions below. Returning to the release that is still selected restores the binding without a new selection.
+A selection by a declaration names one release. An upgrade or a rollback of the selected package makes the capability unavailable until an administrator tests the release that now serves and selects it, under all the conditions below. Returning to the release that is still selected restores the binding without a new selection.
 
 The Registry accepts a selection when all of these hold:
 
@@ -194,3 +194,16 @@ The connection test resolves the provider's route, connects to its workload and 
 `/api/v1/capabilities/{capability}/v{major}/...` reaches the provider that the organization currently binds. The rest of the path is appended to the route that the provider offers. A consumer that uses this address keeps working after a provider switch without a new build. Use `capabilityPath` (TypeScript) or `capability_path` (Python and Rust) to form it.
 
 The Gateway resolves the binding on each request and rechecks it while the response streams. It then authorizes the caller for the provider's own route, exactly as when that route is called directly. Members therefore need access to the new provider's plugin. Only the offered route answers. Its settings and any nested route keep their own addresses.
+
+### Selecting an application for an interface
+
+An application that offers an interface of the platform ([PRD 0103](../prds/Todo/0103-ai-capability.md)) appears under **Capability providers** as soon as an approved plugin uses the interface with `one` provider. The rules differ from those for a declaration, because the Registry has compared the contract file and the application keeps its data for itself:
+
+| Question | Rule |
+| --- | --- |
+| What does it need? | A connection test of the running release within the last hour, and a version in the range of every approved consumer. No declared scope or migration. |
+| What does it follow? | Every update, rollback and disabling within the same installation, by the same publisher, while the running release offers the interface with the same major version. The page names the version that was tested and the one that runs. |
+| When does it pause? | While the application is disabled, or its running release does not offer the interface that way. Nobody serves then, and no other application steps in. |
+| When does it end? | With the uninstallation, and with a release of another publisher. It does not come back by itself, also not for the same package. |
+| What does it allow? | Nothing. The member's permission, a grant between the applications and the approval of new network access stay checks of their own. |
+| What does a reset do? | Nobody serves the interface any more, because an interface has no owner. |

@@ -204,8 +204,11 @@ mod interface_tests {
         assert_eq!(validate_manifest(&schema, twice).err(), Some("DUPLICATE_ID"));
 
         assert_eq!(check("consumed", used.clone()), None);
-        assert_eq!(check("consumed", with(&used, json!({"providers":"one","optional":false}))), None);
-        assert_eq!(check("consumed", with(&used, json!({"optional":false}))), Some("INVALID_MANIFEST"));
+        assert_eq!(check("consumed", with(&used, json!({"providers":"one"}))), None);
+        // An application works without the provider of an interface, so no use of one can be required.
+        for providers in ["one", "many"] {
+            assert_eq!(check("consumed", with(&used, json!({"providers":providers,"optional":false}))), Some("INVALID_MANIFEST"));
+        }
         assert_eq!(check("consumed", with(&used, json!({"id":"fp.unknown"}))), Some("INTERFACE_UNKNOWN"));
         assert_eq!(check("consumed", with(&used, json!({"id":"org.example.mail.submission"}))), Some("INTERFACE_UNKNOWN"));
         assert_eq!(check("consumed", with(&used, json!({"contract":other}))), Some("CONTRACT_MISMATCH"));

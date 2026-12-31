@@ -106,7 +106,7 @@ def check_services(manifest, application):
     release = listed[0]["versions"][0]
     contract = {"path": "/mail-receiver.openapi.json", "digest": release["digest"]}
     use = {"id": listed[0]["id"], "range": ">=1.0.0 <2.0.0", "contract": contract, "optional": True, "providers": "many"}
-    for entry in (use, dict(use, returnRoute="calendar"), dict(use, providers="one", optional=False)):
+    for entry in (use, dict(use, returnRoute="calendar"), dict(use, providers="one")):
         manifest.validate(mutate(application, [["add", "/capabilities/consumed/-", entry]]))
     offer = {"id": "org.fuzzypeanut.calendar.mail-receiver", "version": release["version"], "route": "calendar",
              "interface": listed[0]["id"], "contract": contract}

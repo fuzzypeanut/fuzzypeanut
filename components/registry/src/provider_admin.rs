@@ -107,7 +107,10 @@ fn view(state: &Value) -> Value {
         }).collect();
         let unserved = device_protocol(capability) && !state["selections"][capability].is_null()
             && bound(state, capability).next().is_some() && !items(&state["devices"]).any(|known| known == capability);
-        json!({"capability": capability, "selected": state["selections"][capability]["pluginId"], "providers": providers,
+        let chosen = &state["selections"][capability];
+        json!({"capability": capability, "selected": chosen["pluginId"], "selectedName": chosen["name"],
+            "testedVersion": chosen["testedVersion"], "selectedServing": chosen["serving"] == true,
+            "interface": capability.starts_with("fp."), "providers": providers,
             "consumers": consumers, "devicesUnserved": unserved})
     }).collect();
     json!({"revision": state["revision"], "capabilities": capabilities, "history": state["history"]})

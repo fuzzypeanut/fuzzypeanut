@@ -42,6 +42,8 @@ Two things can be reused. Mail already lets members enter a server and a passwor
 
 An organization uses **one** AI plugin at a time, selected on the existing [providers page](../Done/0054-capability-provider-administration.md). Another publisher can offer a different one. ADR 011 and [specification 18](../../SPECIFICATION.md) get an amendment. It is provisional until the owner approves it.
 
+**Selecting it.** 0054 made the page for packages with a provider declaration, which an application cannot have. The page therefore also offers applications for an [interface of the platform](../../contracts/plugin-manifest.md#selecting-an-application-for-an-interface). An administrator always selects, also if there is only one AI plugin. After its installation and in its settings, a sentence leads to the page. The selection follows updates of the plugin by the same publisher, and ends with the uninstallation.
+
 ## Company model [AC-02]
 
 An administrator opens the AI plugin's settings and adds a connection: name, address, key if the server needs one, and the model. **Test** sends a fixed sentence, never content of the organization. Several connections are possible, and one is the default.
@@ -326,3 +328,4 @@ Provisional since 2026-12-30: the owner ordered the work without answering these
 | 2 | Which feature comes first? | Rewrite in Documents, then Mail |
 | 3 | May the company model be an outside service, or only a server of the organization? | Both. The administrator decides, and members always see which it is. Without outside services, small installations have no AI. |
 | 4 | Does this PRD replace the plan in 0060, and may ADR 011 be changed to match? | Yes |
+| 5 | 0054 ends a selection with every update of the provider. Should the AI plugin stay selected after its updates? | Yes, for the same publisher and the same major version. Otherwise AI would be gone for everybody after each update until an administrator selects it again. |

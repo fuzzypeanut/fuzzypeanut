@@ -39,6 +39,17 @@ def prepare(folder, admin, registry_url):
 
     fixture = b"""
 export async function mount(container, context) {
+  if (context.textRequest) {
+    // PRD 0103 test provider: it answers with the same text in capitals and asks nobody.
+    const given = document.createElement('p');
+    given.textContent = context.textRequest.text;
+    const replace = document.createElement('button');
+    replace.type = 'button';
+    replace.textContent = 'Replace';
+    replace.addEventListener('click', () => context.textRequest.finish({text: context.textRequest.text.toUpperCase()}));
+    container.append(given, replace);
+    return {unmount() { container.replaceChildren(); }};
+  }
   sessionStorage.setItem('fixture.context', JSON.stringify({keys: Object.keys(context).sort(), user: context.user}));
   const label = document.createElement('p');
   // A service that is busy answers 503 for a moment. Only a refusal, or the failure below, may end this mount.
@@ -70,6 +81,24 @@ export async function mount(container, context) {
     if (bindings['org.fuzzypeanut.provider.events']) toolbar.append(optional);
     else optional.remove();
   });
+  if (context.textAssistant && sessionStorage.getItem('fixture.text') === 'yes') {
+    // PRD 0103 test host: a command only if somebody provides the interface.
+    const [provider] = await context.services.providers('fp.ai.text-generation', 1);
+    const note = document.createElement('p');
+    note.className = 'fixture-text';
+    note.textContent = 'text of a member';
+    container.append(note);
+    if (provider) {
+      const rewrite = document.createElement('button');
+      rewrite.type = 'button';
+      rewrite.textContent = 'Rewrite this text';
+      rewrite.addEventListener('click', async () => {
+        const result = await context.textAssistant.open(provider.pluginId, {text: note.textContent, use: 'replace'});
+        if (result) note.textContent = result.text;
+      }, {signal: context.signal});
+      toolbar.append(rewrite);
+    }
+  }
   if (context.action) {
     const received = document.createElement('p');
     received.className = 'fixture-received';
@@ -656,9 +685,30 @@ export async function mount(container, context) {
              "contract":provider["capabilities"]["provided"][0]["contract"]}
         ]
 
+    if test_switch:
+        # PRD 0103. An application that offers an interface of the platform, without a provider declaration.
+        interface = next(item for item in json.loads(Path("/contracts/services/interfaces.json").read_text())["interfaces"]
+                         if item["id"] == "fp.ai.text-generation")
+        release = interface["versions"][0]
+        text = {"path":"/text-generation.openapi.json", "digest":release["digest"]}
+        assert stage((Path("/contracts/services")/release["contract"]).read_bytes())["digest"] == release["digest"]
+        manifest["capabilities"]["consumed"].append({"id":interface["id"], "range":">=1.0.0 <2.0.0", "optional":True,
+                                                     "contract":text, "providers":"one"})
+
     server, activate = publish(manifest, generation, True, 8448)
     servers.append(server)
     generation += 1
+    if test_switch:
+        assistant = json.loads(json.dumps(mirror).replace("org.fuzzypeanut.mirror", "org.fuzzypeanut.assistant"))
+        del assistant["providerDeclarations"]
+        assistant.update(name="Fixture assistant", category="application",
+                         frontend=json.loads(json.dumps(manifest["frontend"]).replace(plugin, "org.fuzzypeanut.assistant")))
+        assistant["capabilities"]["provided"] = [{"id":"org.fuzzypeanut.assistant.text", "version":release["version"],
+            "interface":interface["id"], "route":assistant["registrations"]["routes"][0]["id"], "contract":text}]
+        # The test installs it while the page is open (serve_browser.py, install-assistant).
+        assistant_server, activate_provider = publish(assistant, generation, True, 8454)
+        servers.append(assistant_server)
+        generation += 1
 
     def disable_optional():
         nonlocal generation
@@ -668,4 +718,4 @@ export async function mount(container, context) {
     def disable():
         catalog("revoke-approval",org,plugin,generation)
 
-    return servers, activate, disable, disable_optional, activate_provider if test_actions else None
+    return servers, activate, disable, disable_optional, activate_provider if test_actions or test_switch else None

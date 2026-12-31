@@ -87,7 +87,7 @@ Taken without an owner answer. Each is the restrictive choice.
 
 1. A package states `implements` in its signed declaration, and an administrator's selection makes it bind. A claim alone binds nothing. This resolves the trusted binding policy that the replacement evidence below called for.
 2. The selection is per organization. Installation-wide, namespace and integration selection are not offered.
-3. A selected provider that stops serving, or runs another release than the selected one, leaves the capability unavailable. There is no fallback.
+3. A selected provider that stops serving, or runs another release than the selected one, leaves the capability unavailable. There is no fallback. [PRD 0103](../Todo/0103-ai-capability.md) changes this for an application that offers an interface of the platform: its selection follows its updates.
 4. A provider that does not declare its migration type is treated as stateful and is refused.
 5. A connection test counts for one hour and only for the tested release. It proves reachability and identity, not behavior.
 6. While an approved plugin requires the capability, neither the provider nor its selected release can change. The operator disables that plugin first. An upgrade of a selected provider therefore interrupts a plugin that requires it until it is enabled again.

@@ -176,11 +176,22 @@
               "required": [
                 "providers"
               ],
-              "properties": {
-                "providers": {
-                  "const": "many"
+              "anyOf": [
+                {
+                  "properties": {
+                    "providers": {
+                      "const": "many"
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "id": {
+                      "pattern": "^fp\\."
+                    }
+                  }
                 }
-              }
+              ]
             },
             "then": {
               "properties": {

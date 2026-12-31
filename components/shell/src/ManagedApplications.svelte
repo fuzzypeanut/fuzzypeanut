@@ -4,13 +4,14 @@
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
+  import InterfaceChoice from './InterfaceChoice.svelte'
   import SettingInput from './SettingInput.svelte'
   import {followSettingsList, type SettingsListState} from './settings-list'
   import SettingsListStatus from './SettingsListStatus.svelte'
   import {workspaceLaunchUrl} from './workspace-route'
   import {managedDraft, managedValue, mayLock, sharingNotice, type Draft, type ManagedLevel} from './setting-value'
 
-  let {organization, level, single = false}: {organization:string; level:ManagedLevel; single?:boolean} = $props()
+  let {organization, level, single = false, chooseProvider}: {organization:string; level:ManagedLevel; single?:boolean; chooseProvider?:()=>void} = $props()
   type Application = shell.ListManagedApplicationsResponse['applications'][number]
   const workspace = $derived(single && level==='organization')
   const title = $derived(workspace ? 'Workspace application defaults' : 'Application settings')
@@ -188,6 +189,7 @@
   {#if loading}<Status kind="loading">Loading application settings…</Status>{/if}
   {#if message}<Status kind="success">{message}</Status>{/if}
   {#if error}<Status kind="error">{error}</Status>{/if}
+  {#if application && chooseProvider}<InterfaceChoice {organization} plugin={application.id} choose={chooseProvider} />{/if}
   {#if snapshot && field}
     <p>{level==='server' ? 'These settings apply across the server.' : 'These settings apply only to this workspace.'}</p>
     <label>Setting

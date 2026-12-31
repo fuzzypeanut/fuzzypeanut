@@ -376,9 +376,10 @@ where E: sqlx::Executor<'a, Database = Postgres>
 }
 
 /// The capabilities `plugin` was selected for in another release than `candidate`. Running `candidate` leaves them
-/// unavailable until an administrator tests and selects it.
+/// unavailable until an administrator tests and selects it. The selection for an interface follows the update instead.
 pub(crate) fn reselection<'a>(selections: &'a Selections, plugin: &str, candidate: &str) -> Vec<&'a str> {
-    selections.iter().filter(|(_, chosen)| chosen.plugin_id == plugin && chosen.candidate != candidate)
+    selections.iter().filter(|(capability, chosen)| chosen.plugin_id == plugin && chosen.candidate != candidate
+            && !capability.starts_with("fp."))
         .map(|(capability, _)| capability.as_str()).collect()
 }
 

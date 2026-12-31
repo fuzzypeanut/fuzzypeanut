@@ -194,6 +194,13 @@
     "errorPath": "/capabilities/consumed/0/optional"
   },
   {
+    "id": "one-interface-provider-required",
+    "base": "application",
+    "patch": [["replace", "/capabilities/consumed/0/id", "fp.mail.receiver"], ["add", "/capabilities/consumed/0/providers", "one"],
+      ["replace", "/capabilities/consumed/0/optional", false]],
+    "errorPath": "/capabilities/consumed/0/optional"
+  },
+  {
     "id": "providers-value",
     "base": "application",
     "patch": [["add", "/capabilities/consumed/0/providers", "all"]],

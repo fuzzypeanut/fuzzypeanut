@@ -44,7 +44,8 @@ A **consumer** says that it uses the interface:
 ```
 
 - `contract` is the published file, byte for byte. [interfaces.json](../contracts/services/interfaces.json) lists the files and their digests.
-- `providers` is `many` for every provider of the interface, or `one` for the provider that an administrator selects.
+- `providers` is `many` for every provider of the interface, or `one` for the application that an administrator selects. With `one`, nobody serves the interface until the administrator has selected, also if only one application offers it. See [the rules](../contracts/plugin-manifest.md#selecting-an-application-for-an-interface).
+- `optional` is always `true` for an interface. Your application must work without a provider.
 - `returnRoute` is the route on which the provider may call you back. Leave it out if the interface has no return operations.
 - Your own capability can be called too, without a platform interface. Mark each operation that applications may call in its OpenAPI file with `x-fp-service-call`: `member`, `call` or `return`. Nothing else can be called.
 

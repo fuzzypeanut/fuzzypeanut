@@ -10,10 +10,11 @@
   import RetainedUninstall from './RetainedUninstall.svelte'
   import DependentCheck from './DependentCheck.svelte'
   import PackageAdmission from './PackageAdmission.svelte'
+  import InterfaceChoice from './InterfaceChoice.svelte'
   import PluginInstallations from './PluginInstallations.svelte'
 
-  let {organization,admissionAvailable,uninstallAvailable}:
-    {organization:string;admissionAvailable?:boolean;uninstallAvailable?:boolean} = $props()
+  let {organization,admissionAvailable,uninstallAvailable,chooseProvider}:
+    {organization:string;admissionAvailable?:boolean;uninstallAvailable?:boolean;chooseProvider:()=>void} = $props()
   let revision = $state(0)
   let admissionRevision = $state(0)
   let catalog = $state<PluginAdministrationCatalog>()
@@ -110,6 +111,7 @@
 {/if}
 {#if error && !open}<Status kind="error">{error}</Status>{/if}
 {#if message}<Status kind="success">{message}</Status>{/if}
+{#if organization}<InterfaceChoice {organization} choose={chooseProvider} refresh={JSON.stringify(catalog?.plugins.map(plugin => plugin.candidate))} />{/if}
 {#if catalog?.plugins.length}
   <Table caption="Approved plugins" columns={['Plugin','Publisher','Technical information','Actions']} rows={catalog.plugins}
     key={plugin => JSON.stringify([plugin.pluginId,plugin.architecture])}>

@@ -5,6 +5,7 @@
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import Table from '../../design-system/src/Table.svelte'
+  import {interfaceLabel} from './labels'
 
   type Capability = shell.CapabilityProviderAdministration['capabilities'][number]
   type Pending = {command: CapabilityProviderCommand; revision: number; requestId: string
@@ -44,6 +45,8 @@
     ambiguous: 'Unavailable: several providers match', inactive: 'Plugin not active',
   }
   const operations = {test: 'Tested', select: 'Selected', reset: 'Reset to default'}
+  // An interface of the platform has no package that owns it, so without a choice nobody provides it.
+  const named = (capability: Capability) => capability.interface ? interfaceLabel(capability.capability) : capability.capability
 
   async function load(org: string, signal: AbortSignal) {
     try {
@@ -120,10 +123,26 @@
 
   function confirm() {
     const change = pending
-    if (change) void send(change, () => change.provider ? `${change.provider.name} now provides ${change.capability.capability}.`
+    if (change) void send(change, () => change.capability.interface
+      ? `${named(change.capability)} is ${change.provider ? `now provided by ${change.provider.name}` : 'no longer available to members'}.`
+      : change.provider ? `${change.provider.name} now provides ${change.capability.capability}.`
       : `${change.capability.capability} uses its default provider again.`)
   }
 </script>
+
+{#snippet served(capability: Capability)}
+  {@const label = named(capability)}
+  {@const active = capability.providers.find(provider => provider.active)}
+  {#if active}
+    <p>{label} is provided by <strong>{active.name}</strong>. An administrator tested and selected version {capability.testedVersion}.
+      {#if active.packageVersion !== capability.testedVersion}It runs version {active.packageVersion} now, and the selection followed that change.{/if}</p>
+  {:else if capability.selected}
+    <p><strong>{capability.selectedName ?? capability.selected}</strong> is selected, but {capability.selectedServing
+      ? 'its running release does not offer this, or only in another major version' : 'it is not active'}. {label} is not available to members. No other application takes its place by itself.</p>
+  {:else}
+    <p>{label} is not available to members, because no application is selected. Test the connection to one below, then use it.</p>
+  {/if}
+{/snippet}
 
 {#snippet limits(provider: shell.CapabilityProvider)}
   {#if provider.declaration}
@@ -131,7 +150,7 @@
     <p>Supported features <code>{provider.declaration.supportedFeatures.join(', ') || 'None listed'}</code></p>
     <p>Scopes {provider.declaration.scopes.join(', ')}</p>
     <p>{provider.declaration.migration === 'stateful' ? 'Holds data' : 'Holds configuration only'}</p>
-  {:else}<p>No limits declared</p>{/if}
+  {:else}<p>{provider.native ? 'No limits declared' : 'Keeps its data for itself'}</p>{/if}
 {/snippet}
 
 <PageHeader title="Capability providers" description="Which installed plugin serves each shared capability in this organization." />
@@ -139,17 +158,17 @@
 {#if message}<Status kind="success">{message}</Status>{/if}
 {#if catalog}
   {#each catalog.capabilities as capability (capability.capability)}
-    <section class="fp-panel" aria-label={capability.capability}>
-      <h2><code>{capability.capability}</code></h2>
-      <p>{capability.selected ? 'An administrator selected the provider.' : 'The plugin that owns this capability provides it.'}
+    <section class="fp-panel" aria-label={named(capability)}>
+      <h2>{#if capability.interface}{named(capability)}{:else}<code>{capability.capability}</code>{/if}</h2>
+      {#if capability.interface}{@render served(capability)}{:else}<p>{capability.selected ? 'An administrator selected the provider.' : 'The plugin that owns this capability provides it.'}
         {#if capability.selected && !capability.providers.some(provider => provider.active)}
           {#if capability.providers.some(provider => provider.pluginId === capability.selected)}
             The selected provider <code>{capability.selected}</code> now runs another release, so the capability is unavailable. Test the connection to this release and select it, or use another provider.
-          {:else}The selected provider <code>{capability.selected}</code> is not active, so the capability is unavailable.{/if}{/if}</p>
+          {:else}The selected provider <code>{capability.selected}</code> is not active, so the capability is unavailable.{/if}{/if}</p>{/if}
       {#if capability.devicesUnserved}
         <Status>Connected devices, such as phones, cannot sync through this provider. The platform knows no application that owns this capability. If an application owns it, devices are served once its package has been fetched from a source. Devices cannot use a capability that another kind of plugin owns.</Status>
       {/if}
-      <Table caption={`Providers of ${capability.capability}`} columns={['Provider', 'Limits', 'Connection test', 'Actions']}
+      <Table caption={`Providers of ${named(capability)}`} columns={['Provider', 'Limits', 'Connection test', 'Actions']}
         rows={capability.providers} key={provider => JSON.stringify([provider.pluginId, provider.candidate, provider.version])}>
         {#snippet row(provider)}
           <th scope="row">{provider.name} {provider.packageVersion}{provider.active ? ' (in use)' : ''}<br>
@@ -169,7 +188,7 @@
         {/snippet}
       </Table>
       {#if capability.consumers.length}
-        <Table caption={`Plugins using ${capability.capability}`} columns={['Plugin', 'Accepted versions', 'State']}
+        <Table caption={`Plugins using ${named(capability)}`} columns={['Plugin', 'Accepted versions', 'State']}
           rows={capability.consumers}>
           {#snippet row(consumer)}
             <th scope="row">{consumer.name}<br><code>{consumer.pluginId}</code></th>
@@ -179,7 +198,7 @@
         </Table>
       {:else}<Status kind="empty">No approved plugin uses this capability.</Status>{/if}
       {#if capability.selected}
-        <Button disabled={busy} onclick={() => review(capability)}>Use the default provider</Button>
+        <Button disabled={busy} onclick={() => review(capability)}>{capability.interface ? `Turn off ${named(capability).toLowerCase()}` : 'Use the default provider'}</Button>
       {/if}
     </section>
   {:else}<Status kind="empty">No installed plugin declares a capability provider.</Status>{/each}
@@ -188,7 +207,7 @@
       <h2>Recent changes</h2>
       <Table caption="Recent provider changes" columns={['Change', 'Capability', 'Provider', 'Administrator', 'Time']} rows={catalog.history}>
         {#snippet row(change)}
-          <th scope="row">{operations[change.operation]}{change.operation === 'test' ? (change.code ? ', failed' : ', passed') : ''}</th>
+          <th scope="row">{change.operation === 'reset' && change.capability.startsWith('fp.') ? 'Turned off' : operations[change.operation]}{change.operation === 'test' ? (change.code ? ', failed' : ', passed') : ''}</th>
           <td><code>{change.capability}</code></td>
           <td>{#if change.pluginId}<code>{change.pluginId}</code>{/if}
             {#if change.operation !== 'test' && change.previous && change.previous !== change.pluginId}<br>Replaced <code>{change.previous}</code>{/if}</td>
@@ -202,14 +221,25 @@
   <Status kind={organization ? 'loading' : 'empty'}>{organization ? 'Loading capability providers…' : 'Select an organization.'}</Status>
 {/if}
 
-<Dialog bind:open={opened} title={pending?.provider ? 'Replace provider' : 'Use the default provider'}>
+<Dialog bind:open={opened} title={pending?.capability.interface ? `${pending.provider ? 'Choose who provides' : 'Turn off'} ${named(pending.capability).toLowerCase()}`
+  : pending?.provider ? 'Replace provider' : 'Use the default provider'}>
   {#if pending}
     <div class="fp-form">
+      {#if pending.capability.interface}
+        {@const label = named(pending.capability)}
+        {#if pending.provider}
+          <p>{label} will be provided by <strong>{pending.provider.name} {pending.provider.packageVersion}</strong>. What members hand
+            to it goes to this application, and later updates of it keep the selection.</p>
+        {:else}<p>{label} will no longer be available to members.</p>{/if}
+        <p>The change applies to this organization at once. Data and settings stay with each application. The selection gives
+          nobody a new permission: members also need access to the application.</p>
+      {:else}
       <p>{#if pending.provider}Use <strong>{pending.provider.name} {pending.provider.packageVersion}</strong> for{:else}Return to the default provider of{/if}
         <code>{pending.capability.capability}</code>?</p>
       {#if pending.provider}{@render limits(pending.provider)}{/if}
       <p>The change applies to this organization at once. Data and settings are not copied. Members also need access to
         the new provider's plugin.</p>
+      {/if}
       {#if pending.capability.consumers.length}
         <p>Affected plugins: {pending.capability.consumers.map(consumer => consumer.name).join(', ')}</p>
       {/if}

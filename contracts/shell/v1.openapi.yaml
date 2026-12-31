@@ -1618,7 +1618,7 @@ paths:
     put:
       operationId: changeCapabilityProvider
       security: [{platformSession: []}]
-      description: 'Tests the connection to a provider, selects the provider of a capability for this organization, or resets the capability to the package that owns it. A test connects to the workload and verifies its identity; it calls no provider operation. A selection needs a passed test of the same release within the last hour, a compatible version for every approved consumer, organization scope and configuration-only migration on both sides. It names that release: after an upgrade or rollback of the provider the capability is unavailable until the current release is tested and selected. A reset needs no test; the approved release of the owning package must meet the version and migration conditions. Consumers are neither changed nor reactivated. Every change is audited.'
+      description: 'Tests the connection to a provider, selects the provider of a capability for this organization, or resets the capability to the package that owns it. A test connects to the workload and verifies its identity; it calls no provider operation. A selection needs a passed test of the same release within the last hour, a compatible version for every approved consumer, organization scope and configuration-only migration on both sides. It names that release: after an upgrade or rollback of the provider the capability is unavailable until the current release is tested and selected. An application that offers an interface of the platform needs no declared scope or migration, and its selection follows its updates (PRD 0103). A reset needs no test; the approved release of the owning package must meet the version and migration conditions. Consumers are neither changed nor reactivated. Every change is audited.'
       parameters:
         - $ref: '#/components/parameters/Organization'
         - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
@@ -3142,7 +3142,11 @@ components:
             required: [capability, selected, providers, consumers]
             properties:
               capability: {type: string}
-              selected: {type: [string, 'null'], description: 'Plugin ID an administrator selected. Only the selected release binds; when that plugin runs another release, no provider is active. Null binds the package that owns the capability.'}
+              selected: {type: [string, 'null'], description: 'Plugin ID an administrator selected. Only the selected release binds; when that plugin runs another release, no provider is active. Null binds the package that owns the capability. An interface has no owner, so null means that nobody serves it.'}
+              interface: {type: boolean, description: 'Whether this is an interface of the platform (an ID below fp.) that an application offers. Its selection follows updates and rollbacks of that application by the same publisher while the same major version is offered, and ends with the uninstallation.'}
+              selectedName: {type: [string, 'null'], description: Name of the selected plugin}
+              testedVersion: {type: [string, 'null'], description: Package version that was tested when it was selected}
+              selectedServing: {type: boolean, description: 'Whether the selected plugin runs. If it does and no provider is active, its running release does not offer the capability as it was selected.'}
               providers: {type: array, items: {$ref: '#/components/schemas/CapabilityProvider'}}
               consumers: {type: array, items: {$ref: '#/components/schemas/CapabilityConsumer'}}
               devicesUnserved: {type: boolean, description: 'For a device protocol (carddav, caldav or webdav), whether the selected provider serves but connected devices do not reach it, because the Registry knows no application that owns the capability. Either its package was never fetched, or another kind of plugin owns the capability.'}
