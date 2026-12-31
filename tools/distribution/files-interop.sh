@@ -109,6 +109,9 @@ for role in ("app", "admin"):
     path = Path("/owner", role, "gateway.json")
     text = path.read_text().replace(":18443", ":48443").replace(":18444", ":48444")
     stat = path.stat(); path.write_text(text); os.chown(path, stat.st_uid, stat.st_gid)'
+# The Registry's key for its reports to Authorization (PRD 0102). Without the file the Registry does not start.
+docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/tools/installer/configure.py:/configure.py:ro" \
+    "$python_image" python -B /configure.py permission-events
 mkdir -p "$FP_SECRETS_DIR/application-inputs"
 chmod 0750 "$FP_SECRETS_DIR/application-inputs"
 mail_configure publisher
@@ -136,7 +139,7 @@ operator registry registry catalog migrate
 for key in owner-app owner-admin owner-accounts fp.local.provider fp.authorization; do
     operator identity identity workload-key admit qualification "$key" "/bootstrap/$key.pub" >/dev/null
 done
-for key in owner-app owner-admin owner-delegate; do
+for key in owner-app owner-admin owner-delegate owner-registry-authorization; do
     operator authorization authorization workload-key admit qualification "$key" "/bootstrap/$key.pub" >/dev/null
 done
 operator audit audit workload-key admit qualification owner-admin /bootstrap/owner-admin.pub >/dev/null
