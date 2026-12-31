@@ -150,7 +150,7 @@ No key, environment, tag or publication follows from this entry. S-10 (revoked k
 
 The owner agreed with the recommendation for each of these:
 
-1. **VersityGW:** an image of our own, built from the unchanged source, replaces the upstream one ([review](licenses/versitygw.md)). It must be in the candidate.
+1. **VersityGW:** an image of our own, built from the unchanged source, replaces the upstream one ([review](licenses/versitygw.md)). It must be in the candidate. On 2026-12-31 the owner also agreed to build it with two newer Go modules, `golang.org/x/net` 0.64.0 and `golang.org/x/crypto` 0.60.0, as upstream already does after 1.12.0, because of CVE-2026-97044.
 2. **Open findings of the PostgreSQL, Python and ORAS images:** those of the scan of 2026-12-28 are accepted until fixed images exist, at most until 2027-03-31, and only trusted plugins until then. CVE-2026-159452 was added later and is not part of this ([details](infrastructure-findings.md#decision-of-the-owner)).
 3. **Gate G-6:** the [list](../prds/Todo/0061-foundation-release-qualification.md#security-and-operation-of-contacts-calendar-and-files-g-6) of what must be shown for Contacts, Calendar and Files is accepted.
 4. **Security review:** none by a person is needed for private networks, and the notes say so. A person must review before use on the public internet.

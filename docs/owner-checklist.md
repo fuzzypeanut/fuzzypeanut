@@ -43,7 +43,7 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 ## Owner acceptances and approvals
 
 - [x] *Release.* VersityGW 1.12.0: the owner approved our own image, built from its unchanged source, on 2026-12-30. It must be in the candidate, and the release run publishes it with the other images. [Review](licenses/versitygw.md).
-- [ ] *Release.* Decide on the last advisory in our own VersityGW image: take the two newer Go module versions that upstream already uses (recommended), or grant a time-limited exception. [Review and options](licenses/versitygw.md#decision-for-the-owner).
+- [x] *Release.* The last advisory in our own VersityGW image, CVE-2026-97044: on 2026-12-31 the owner agreed to build it with the two newer Go modules that upstream already uses. [Review](licenses/versitygw.md).
 - [x] *Release.* Security and operation of Contacts, Calendar and Files: on 2026-12-30 the owner accepted the list of what must be shown before 1.0.0. No person has to do a security review for private networks, and the notes say so. A person must do one before use on the public internet. AI agents did [those that exist](security-review-1.0.md). [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md#security-and-operation-of-contacts-calendar-and-files-g-6) (gate G-6).
 - [ ] Accept initial administrator recovery. [PRD 0006](../prds/Done/0006-initial-administrator-recovery.md).
 - [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
