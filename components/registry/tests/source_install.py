@@ -556,7 +556,9 @@ try:
     # Ten mandatory consumers including the two-hop Report. Optional Beta must retain its route.
     readers = [package(f"org.example.reader{i}", "1.0.0", dependencies=[dict(dependency, optional=False)])
                for i in range(8)]
-    current_packages = [notes, notes2, heavy, forged, withdrawn, alpha, beta, reader, report, *readers]
+    # Like Documents: a database alone, no secret and no egress profile.
+    pages = package("org.example.pages", "1.0.0", database=True)
+    current_packages = [notes, notes2, heavy, forged, withdrawn, alpha, beta, reader, report, pages, *readers]
     write_index(current_packages, serial=3,
                 revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
@@ -665,6 +667,34 @@ try:
         return sql("SELECT count(*) FROM registry_intent WHERE organization=%s AND plugin='org.example.notes'",
                    (ORG,))[0][0]
     uninstall("org.example.notes", "notes-retained")
+
+    # The Shell's own Install names no inputs. After an uninstall it is offered for a package that was never provisioned
+    # and not for one that was, whether it ever ran (Ledger) or not (Pages). Those come back from the Available view.
+    def install_named(item):
+        status, view = post("catalog/install", {}, "catalog-install", ORG)
+        assert status == 200, view
+        offered = item.candidate in {entry["candidate"] for entry in view["packages"]}
+        reply = post("catalog/install", {"change": {
+            "requestId": str(uuid.uuid4()), "candidate": item.candidate, "architecture": "amd64",
+            "generation": view["generation"], "frontend": True, "grants": []}}, "catalog-install", ORG)
+        return offered, reply
+
+    # No permission is granted, so this offered package is refused for that and stays uninstalled.
+    assert install_named(notes2) == (True, (409, {"code": "GRANT_REQUIRED"})), "a package without provisioning"
+    confirmed = confirm("install", pages, review(pages)[1])
+    assert call(confirmed) == (200, {"requestId": confirmed["requestId"], "accepted": True})
+    until(lambda: request_state(confirmed["requestId"])["state"] == "pending", "the installation of Pages")
+    generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    s.catalog("revoke-approval", ORG, "org.example.pages", generation)
+    for item, name in ((heavy, "ledger"), (pages, "pages")):
+        plugin = item.manifest["id"]
+        assert sql("SELECT bool_and(snapshot ? 'provisioning') FROM registry_intent WHERE organization=%s AND plugin=%s",
+                   (ORG, plugin)) == [(True,)]
+        uninstall(plugin, name + "-retained")
+        assert install_named(item) == (False, (409, {"code": "CANDIDATE_UNKNOWN"})), plugin
+        assert offer(plugin)["operation"] == "install", plugin
+    print("PASS after an uninstall, a provisioned plugin is offered in the Available view alone, and a package that was "
+          "never provisioned keeps the Shell's own Install")
     before = history()
     retained = reinstall()
     assert history() == before + 1, "the earlier intents stay as history"
