@@ -2775,11 +2775,14 @@ case "${1:-}" in
     [[ "$(installer_revision)" == "$FP_SUITE_TAG" ]] ||
         fail "This is the installer of $(installer_revision), but $FP_SUITE_TAG is installed. Use the installer of $FP_SUITE_TAG. Nothing was changed."
     unpause_writers || fail 'Some services are paused and do not continue.'
+    earlier=$(data_mark)
     # Applications ask for the mark when they start.
     quiesce
-    new_data_mark
+    # Whatever happens to the mark, the suite starts again. The check below then reports the failure.
+    (new_data_mark) || true
     start_platform
     reconcile_applications
+    [[ "$(data_mark)" != "$earlier" ]] || fail 'The mark could not be renewed. The applications have the earlier one and do not know that older data was put back. Run the command again.'
     finish 'The applications know now that older data was put back' .
     ;;
   reissue-certificates)
