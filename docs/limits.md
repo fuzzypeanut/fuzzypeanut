@@ -155,7 +155,7 @@ A copy of a document, workbook or presentation that a member attaches to a messa
 
 ## Processors for the editors
 
-Give the installation at least **4 processors** for itself when up to 18 people have documents, workbooks and presentations open at the same moment. In the test 17 of them edited, each about every 2 to 3 seconds, and one only watched. All three editors were in use at the same time. A processor here is a logical one, as the operating system counts them. This was measured on 30 December 2026 with versions of the three editors that are older than those in 1.0.0. The versions in 1.0.0 were not measured in this way.
+Give the installation at least **4 processors** for itself when up to 18 people have documents, workbooks and presentations open at the same moment. In the test 17 of them edited, each about every 2 to 3 seconds, and one only watched. All three editors were in use at the same time. A processor here is a logical one, as the operating system counts them. This was measured on 30 December 2026 with slightly older versions of the platform and of the three editors than those in 1.0.0. The versions in 1.0.0 were not measured in this way.
 
 | Processors for the servers | People at once in the three editors | Result |
 | --- | --- | --- |
