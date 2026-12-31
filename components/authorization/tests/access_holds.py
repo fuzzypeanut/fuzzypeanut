@@ -277,18 +277,27 @@ def main():
                         lost += state == "ended"
             print(f"PASS a hold opened while the policy changes never outlives the change ({lost} ended)")
             # The events of PRD 0102, as the Registry reports them.
-            def event(kind, identifier=None):
-                identifier = identifier or str(uuid4())
+            def event(kind, installation):
+                identifier = str(uuid4())
                 for _ in range(2):  # The second report changes nothing.
-                    assert db.execute("SELECT apply_permission_event(%s,%s,%s,%s,1,%s,'{}','fixture')",
-                                      (identifier, ORG, PLUGIN, kind, [ACTION])).fetchone() == ("APPLIED",)
+                    assert db.execute("SELECT apply_permission_event(%s,%s,%s,%s,%s,%s,'{}','fixture')",
+                                      (identifier, ORG, PLUGIN, kind, installation, [ACTION])).fetchone() == ("APPLIED",)
 
             before, theirs = hold(member, second), hold(member, name="calendar")
-            event("uninstalled")
+            event("uninstalled", 1)
             assert states(before[member], before[second]) == ["ended"] * 2 and hold(member) == {}
             assert states(theirs[member], name="calendar") == ["standing"]
-            event("purged")
-            assert states(before[member], before[second]) == ["unknown"] * 2
+            # Installed again with its data, and the administrator lets the earlier access return.
+            current = db.execute("SELECT revision FROM organization_policy WHERE organization_id=%s", (ORG,)).fetchone()[0]
+            assert db.execute("SELECT decide_set_aside(%s,%s,%s,%s,%s,%s,%s)", (
+                ORG, outsider, str(uuid4()), json.dumps({"kind": "decideSetAside", "plugin": PLUGIN, "actions": [ACTION], "restore": True}),
+                current, int(time.time()) + 30, current)).fetchone() == (current + 1,)
+            returned = hold(member)
+            assert states(before[member], before[second], returned[member]) == ["ended", "ended", "standing"]
+            print("PASS access that returns after a new installation does not revive a hold of the earlier one")
+            event("uninstalled", 2)
+            event("purged", 2)
+            assert states(before[member], before[second], returned[member]) == ["unknown"] * 3
             assert db.execute("SELECT count(*) FROM access_hold WHERE organization_id=%s AND plugin_id=%s", (ORG, PLUGIN)).fetchone() == (0,)
             assert states(theirs[member], name="calendar") == ["standing"]
             revision = db.execute("SELECT revision FROM organization_policy WHERE organization_id=%s", (ORG,)).fetchone()[0]
@@ -340,6 +349,28 @@ def main():
             assert states(before[member]) == ["ended"]
             assert states(hold(member)[member]) == ["standing"]
         print("PASS a restart ends no hold, but a narrower ceiling and older data do, and without a mark there is no answer")
+        # VACUUM locks a table against every request to give its empty pages back. It must leave them alone.
+        db.execute("TRUNCATE service_call,service_call_rate,service_event,access_hold_policy")
+        filled = {
+            "service_call": "INSERT INTO service_call(call_id,issuer,public_key,jti,organization_id,caller,depth,method,content_digest) "
+                            "SELECT gen_random_uuid(),'fixture','key',gen_random_uuid(),'holding','fixture',1,'GET','digest'",
+            "service_call_rate": "INSERT INTO service_call_rate SELECT 'holding','subject '||number,now(),1",
+            "service_event": "INSERT INTO service_event(organization_id,action,consumer) SELECT 'holding','fixture','fixture'",
+            # Random text, so that PostgreSQL cannot compress it and stores it in the second table.
+            "access_hold_policy": "INSERT INTO access_hold_policy(organization_id,snapshot) SELECT 'holding',(SELECT "
+                                  "jsonb_agg(md5(random()::text||part)) FROM generate_series(1,100) part)"}
+        for table, statement in filled.items():
+            db.execute(f"{statement} FROM generate_series(1,3000) number")
+            db.execute(f"DELETE FROM {table}")
+            main, second = db.execute("SELECT oid,reltoastrelid FROM pg_class WHERE oid=%s::regclass", (table,)).fetchone()
+            parts = [main, second] if table == "access_hold_policy" else [main]
+            sizes = []
+            for options in ("", "(TRUNCATE true) "):
+                db.execute(f"VACUUM {options}{table}")
+                sizes.append([db.execute("SELECT pg_relation_size(%s::oid::regclass)", (part,)).fetchone()[0] for part in parts])
+            # The second one, which gives them back on demand, shows that there was something to give back.
+            assert min(sizes[0]) > 100_000 and max(sizes[1]) == 0, (table, sizes)
+        print("PASS VACUUM leaves the empty pages of the tables that calls and changes of a policy write to")
         db.close()
         server.shutdown()
 
