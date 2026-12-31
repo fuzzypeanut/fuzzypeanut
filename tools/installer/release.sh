@@ -114,7 +114,8 @@ release_compose_images() {
         .images as $images |
         {identity:"identity", "fp-auth":"fp-auth", "admin-auth":"fp-auth",
          authorization:"authorization", audit:"audit", registry:"registry", fetcher:"registry",
-         app:"shell", admin:"shell", controller:"deployment-controller", activator:"deployment-controller"}
+         app:"shell", admin:"shell", controller:"deployment-controller", activator:"deployment-controller",
+         storage:"object-storage"}
         | map_values(. as $name | $images[$name] |
             if type == "string" and startswith("ghcr.io/fuzzypeanut/\($name)@") and
                 test("^[^@]+@sha256:[0-9a-f]{64}\\z") then
@@ -371,21 +372,17 @@ release_fetch() {
     printf '    source index serial %s, verified\n' "$(jq -r .serial <<<"$summary")"
 
     say 'Loading the platform and infrastructure images by digest'
-    for name in identity fp-auth authorization audit shell deployment-controller; do
+    for name in identity fp-auth authorization audit shell deployment-controller object-storage; do
         reference=$(jq -er --arg name "$name" '.images[$name]' "$plan")
         release_load "docker.io/library/fuzzypeanut-$name:$FP_SUITE_TAG" "${reference%@*}" "${reference#*@}" "$arch"
         printf '    %s\n' "$reference"
     done
-    # The same PostgreSQL and object storage the bundle's Compose files and helpers name.
+    # The same PostgreSQL the bundle's Compose files and helpers name.
     [[ "$(jq -r '.images.postgres' "$plan")" == "docker.io/library/$postgres_image" ]] ||
         fail "The release's PostgreSQL image differs from this installer's."
-    [[ "$(jq -r '.images["object-storage"]' "$plan")" == "docker.io/versity/versitygw@$(grep -oPm1 'versitygw@\Ksha256:[a-f0-9]{64}' "$installer/compose.yaml")" ]] ||
-        fail "The release's object storage image differs from this installer's."
-    for name in postgres object-storage; do
-        reference=$(jq -er --arg name "$name" '.images[$name]' "$plan")
-        release_load "$(loaded_name "${reference%@*}" "${reference#*@}")" "${reference%@*}" "${reference#*@}" "$arch"
-        printf '    %s\n' "$reference"
-    done
+    reference=$(jq -er .images.postgres "$plan")
+    release_load "$(loaded_name "${reference%@*}" "${reference#*@}")" "${reference%@*}" "${reference#*@}" "$arch"
+    printf '    %s\n' "$reference"
 
     say 'Fetching the seven applications by digest'
     while read -r entry; do
