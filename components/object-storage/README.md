@@ -16,4 +16,4 @@ The image is `scratch` with two static programs, and runs as 999:999. `object-st
 
 ## Changing a version
 
-The module versions in `go.mod` are upstream's own for 1.12.0. Run `go mod tidy` in the toolchain image after a change, and update the version, commit and time in `Dockerfile` with VersityGW itself. A changed license file stops the image build until it is reviewed in [`go.toml`](../../tools/distribution/notices/go.toml).
+The module versions in `go.mod` are upstream's own for 1.12.0, except `golang.org/x/net` and `golang.org/x/crypto`, which are newer because of a [security finding](../../docs/licenses/versitygw.md#two-newer-modules). Run `go mod tidy` in the toolchain image after a change, and update the version, commit and time in `Dockerfile` with VersityGW itself. A changed license file stops the image build until it is reviewed in [`go.toml`](../../tools/distribution/notices/go.toml).

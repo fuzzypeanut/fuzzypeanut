@@ -82,10 +82,10 @@ require (
 	github.com/versity/versitygw v1.12.0 // indirect
 	github.com/xrash/smetrics v0.0.0-20250705151800-55b8f293f342 // indirect
 	github.com/zeebo/xxh3 v1.1.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	// Not VersityGW 1.12.0's own versions but those of upstream's later commit 3adff5c5, for CVE-2026-97044 (docs/licenses/versitygw.md).
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20260813180055-c1d0aacb2297 // indirect
-	// Upstream's version, with CVE-2026-97044 open. v0.64.0 has the fix and needs golang.org/x/crypto v0.60.0 (docs/licenses/versitygw.md).
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

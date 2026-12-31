@@ -7,20 +7,15 @@ The suite runs version 1.12.0 (upstream commit `830eaa9e09dc69ac2c9305d27bc1682d
 | AMD64 | Upstream image | Our image |
 |---|---|---|
 | Critical findings (Trivy) | 0 | 0 |
-| High | 9, from 6 advisories | 1: CVE-2026-97044 in `golang.org/x/net` 0.63.0 |
+| High | 9, from 6 advisories | 0 |
 | Packages under GPL-2.0 | 9, from Alpine | None |
 | Contents | Alpine, the gateway built with Go 1.27.4 | Two static programs built with Go 1.27.5, and the licence texts |
 
-## What is still open
+## Two newer modules
 
-CVE-2026-97044 is fixed in `golang.org/x/net` 0.64.0. VersityGW 1.12.0 names 0.63.0, and upstream has no newer release. Upstream made the change on 2026-12-11 in commit `3adff5c588869b32c95fc0e64fb322e5c3e5b5b9`, which raises `x/net` to 0.64.0 and, because that needs it, `golang.org/x/crypto` from 0.59.0 to 0.60.0. It changes nothing else.
+VersityGW 1.12.0 names `golang.org/x/net` 0.63.0, which has CVE-2026-97044, and upstream has no newer release. We build with 0.64.0, which has the fix, and with `golang.org/x/crypto` 0.60.0 instead of 0.59.0, because `x/net` 0.64.0 needs it. Upstream made the same change, and no other, on 2026-12-11 in commit `3adff5c588869b32c95fc0e64fb322e5c3e5b5b9`. VersityGW's own source stays unchanged, and every other module has the version that 1.12.0 names. The owner approved the two newer versions on 2026-12-31.
 
-The release refuses an image with a high finding, so it refuses this one until that is decided.
-
-## Decision for the owner
-
-- **Recommended: take the same two module versions as upstream.** VersityGW's own source stays unchanged. It is two lines in `components/object-storage/go.mod` and their checksums in `go.sum`.
-- **Otherwise a time-limited exception** for CVE-2026-97044 in this image, until upstream publishes a release with the fix. The release has no way to apply one yet.
+When a VersityGW release includes both versions, update to it and remove this section.
 
 ## Licences
 
