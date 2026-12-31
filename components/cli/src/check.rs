@@ -49,6 +49,10 @@ fn explain(code: &str) -> &'static str {
              names a declared route; generatedSecrets are also in secretRefs; and the frontend entrypoint is one of \
              the assets"
         }
+        "REPLACEMENT_LIMIT" => {
+            "the package replaces more than 64 permissions in total. Each entry in replaces counts once for each route that \
+             the new permission opens"
+        }
         "MIGRATION_POLICY" => "a service declares a migration but not storage.database: true",
         "ROUTE_CONFLICT" => {
             "a route prefix must be /api/vN/plugins/<plugin ID> or a path below it, without escapes, and two routes \
