@@ -2940,7 +2940,7 @@ try {
   await page.getByText('Signed fixture module in org-household').waitFor()
   // A plugin receives only the canonical actor and its own routing and transport, never provider data (PRD 0019).
   assert.deepEqual(JSON.parse(await page.evaluate(() => sessionStorage.getItem('fixture.context'))),
-    {keys:['actions','location','navigate','organization','request','route','signal','subscribeOptionalCapabilities','user'],
+    {keys:['actions','content','location','navigate','organization','request','route','services','signal','subscribeOptionalCapabilities','textAssistant','user'],
      user:{actorId:credentials.actor}})
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   // Following the link closed the narrow-layout menu; reopen it to inspect the current item.
