@@ -141,6 +141,10 @@ If only one fits, take the first: it is the smaller one and repairs a right that
 
 The rest follows after 1.0.0: PP-02 is medium, PP-03 is large (policy migration, lifecycle, review pages, recovery), and each split in PP-05 is medium in its own application. Before PP-03, the documentation should say that uninstalling keeps the grants.
 
+## Follow-ups after 1.0.0
+
+**Enabling again should show the optional permissions that the plugin had.** The review starts with every optional permission unticked and does not say which ones the plugin had before it was disabled. An administrator who only confirms takes them away. For AI, Calendar and Files, the permission to administer the application is optional, so its administration then answers 403. The review should tick what the plugin had, and mark a permission that is new in this release. The administrator can still untick each one. Found on 31 December 2026 in the joint run of PRD 0103, with AI. For Calendar and Files it follows from their manifests and was not tried. In the code: `select()` in `components/shell/src/PluginInstallations.svelte`. Open: whether the Registry names the earlier permissions in its list of releases, or the Shell reads them from another answer.
+
 ## Acceptance
 
 | ID | Evidence |
