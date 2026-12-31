@@ -11,8 +11,10 @@ Mail `96942a4`), except the three editors, which had these fixes, not pinned at 
 [Presentations #9](https://github.com/fuzzypeanut/presentations/pull/9) at `d5c2561`. Changes merged into those branches
 later, such as personal settings (PRD 0071), were not part of the runs.
 
-On 2026-12-30 the Office and presenter tests passed on both targets with the pinned editors of 1.0 (Documents `4db149f`,
-Spreadsheets `eea6bb0`, Presentations `d940005`). Their results come first in the two sections below. The earlier runs
+On 2026-12-30 the Office and presenter tests passed on both targets with the editors pinned on that day (Documents `4db149f`,
+Spreadsheets `eea6bb0`, Presentations `d940005`). 1.0.0 pins newer versions of all three, so these runs do not count for
+gate G-5: that needs the [full load on the release candidate itself](releases/README.md#the-office-test-at-full-load-g-5).
+Their results come first in the two sections below. The earlier runs
 follow, because they show which defects were found.
 
 ## Shared-calendar CalDAV writes
@@ -49,7 +51,7 @@ three application workloads restart together. Afterwards they are replaced again
 arrive without further input. When the Shell reloads a page, each edit that was not saved is in the local draft. The draft
 key survives the restarts. PostgreSQL does not crash.
 
-**Result: passed on both targets on 2026-12-30 with the pinned editors**, one fresh installation each, on a development host
+**Result: passed on both targets on 2026-12-30 with the editors pinned on that day**, one fresh installation each, on a development host
 with 16 logical processors (output: [Compose](evidence/prd-0061-application/office-presenter-compose.txt),
 [K3s](evidence/prd-0061-application/office-presenter-k3s.txt)). No edit was lost, and no page was loaded again. After the
 workloads were replaced once more, every file opened with its final content.
@@ -91,7 +93,7 @@ the same time. The test script for this run is `c8712ec` on the branch `test/lar
 comparison showed no other difference than that script, one browser test and the API description in `contracts/shell`. The
 images are those that GitHub built, Shell and Gateway for #314 (run 52614193395) and all others for #315 (run 52640985545).
 
-**At full load this step has not passed on GitHub's hosted runner.** With the code of 1.0 (main `bda00a5`) it failed there on both targets on
+**At full load this step has not passed on GitHub's hosted runner.** With the code of that day (main `bda00a5`) it failed there on both targets on
 2026-12-30, in [run 52691731431](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52691731431). No edit was lost, and the presenter windows did not run.
 
 - **Restricted K3s** ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52691731431/job/163080915192)): 626 page reloads in 322 to 330 s, 207, 209 and 210 in Documents, Spreadsheets
@@ -196,7 +198,7 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 
 PRD 0016 left open: signed-in presenter and audience windows, reconnect and session expiry through the Shell.
 
-**Result: all eleven cases passed on Compose and on Restricted K3s on 2026-12-30** with the pinned Presentations `d940005`, in
+**Result: all eleven cases passed on Compose and on Restricted K3s on 2026-12-30** with Presentations `d940005`, pinned on that day, in
 the runs described [above](#sustained-office-collaboration). Time until each window had closed, presenter / audience:
 
 | Case | Compose | K3s |
