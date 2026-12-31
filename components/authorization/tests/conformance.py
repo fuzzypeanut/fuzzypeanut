@@ -123,6 +123,13 @@ def main():
                         JOIN policy_operator_journal j ON j.organization_id=p.organization_id AND j.revision=r.revision
                         WHERE p.organization_id=%s""", (legacy,)).fetchall()
 
+            def nothing_lost():
+                # Later migrations added these columns to the journal. A row from before has nothing in them.
+                added = ("event_id", "detail", "delivered_at", "refused_at", "refusal")
+                after = retained_rows()
+                assert [{name: row[2].pop(name) for name in added} for row in after] == [dict.fromkeys(added)], after
+                assert after == before, (after, before)
+
             subprocess.run([previous, "migrate"], env=admin, check=True)
             with psycopg.connect(urls["migration"], autocommit=True) as db:
                 assert db.execute("SELECT max(version), to_regclass('server_appearance') FROM _sqlx_migrations "
@@ -155,7 +162,7 @@ def main():
         subprocess.run([executable,"workload-key","admit","fixture","caller",str(public)], env=admin, check=True)
 
         if previous:
-            assert retained_rows() == before
+            nothing_lost()
             with psycopg.connect(urls["migration"], autocommit=True) as db:
                 assert db.execute("SELECT scopes, withdrawn_at FROM workload_key_state WHERE issuer=%s", (enrolled,)).fetchone() == (
                     ["authorization:sharing-directory", "authorization:application-access", "authorization:service-call",
@@ -485,7 +492,7 @@ def main():
                     assert appearance_api(tenant=legacy, local=True) == saved_result
                     assert appearance_api(saved, tenant=legacy, local=True) == saved_result
                     assert appearance_api(dict(saved,appearance=base_theme), tenant=legacy, local=True)[0] == 409
-                    assert retained_rows() == before
+                    nothing_lost()
                 assert appearance_api(first, command_digest="unbound")[0] == 403
                 assert appearance_api(first, action=profile)[0] == 403
                 assert appearance_api(first, sub=foreign_actor)[0] == 403
@@ -569,7 +576,7 @@ def main():
                 print("PASS appearance sources distinguish inherited branding and locks without leaking another policy")
                 if previous:
                     assert effective(legacy) == (200, theme)
-                    assert retained_rows() == before
+                    nothing_lost()
                     change_theme = dict(mutation(2, local_theme), organizationId=legacy)
                     assert appearance_api(change_theme, tenant=legacy, local=True) == (
                         200, {"revision":3,"appearance":local_theme})
