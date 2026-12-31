@@ -24,7 +24,8 @@
 </script>
 <dialog class="fp-dialog" bind:this={dialog} aria-labelledby={heading} onclose={() => {
     // The browser reports the closing later. If the dialog is open again by then, the report is about the time before.
-    if (dialog.open) return
+    // If its view is gone by then, onDestroy has returned the focus.
+    if (!dialog || dialog.open) return
     // Restore focus only if nothing else took it meanwhile, such as a view moving focus to its result.
     const active = dialog.ownerDocument.activeElement
     if (!active || active === dialog.ownerDocument.body || dialog.contains(active)) restoreFocus()

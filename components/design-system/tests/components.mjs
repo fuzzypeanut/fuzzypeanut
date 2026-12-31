@@ -67,6 +67,15 @@ async function dialogs() {
   await text.waitFor({state: 'detached'})
   assert.equal(await second.evaluate(button => button === document.activeElement), true, 'the late close event keeps the stored focus target')
   await page.close()
+  // A view that disappears after its dialog closed and before the close event: the event must not fail.
+  const left = await show(300)
+  await left.getByRole('button', {name: 'First', exact: true}).press('Enter')
+  await left.getByLabel('Text').waitFor()
+  await left.keyboard.press('Escape')
+  await left.getByLabel('Text').waitFor({state: 'hidden'})
+  await left.getByRole('button', {name: 'Hide'}).click()
+  await left.waitForTimeout(500)
+  await left.close()
 }
 
 async function tags() {

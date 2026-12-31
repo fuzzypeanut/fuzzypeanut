@@ -27,6 +27,7 @@
 {#each ['First', 'Second'] as name}
   <button onclick={() => { opened = name; open = true }}>{name}</button>
 {/each}
+<button onclick={() => shown = false}>Hide</button>
 {#if shown}<Dialog bind:open title={opened}><input aria-label="Text"><button onclick={() => shown = false}>Leave</button></Dialog>{/if}
 
 <form onsubmit={event => { event.preventDefault(); void save(picker, () => values) }}>
