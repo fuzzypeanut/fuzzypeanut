@@ -619,19 +619,33 @@ def exercise(folder, organization, registry_command, registry_runtime, catalog, 
         assert not [operation for _, operation, _ in desk.seen if operation in ("/lost", "/member/lost")]
         print("PASS live: no call that was made while a service was away has reached the provider")
 
+        # An update by the installer carries access over (PRD 0102). Its record goes to Audit the same way.
+        first, action = plugins["courier"], permissions["courier"]
+        replacements = [{"from": action, "fromRouteId": routes["courier"]["route"]["routeId"], "action": f"{first}.carried",
+                         "routeId": routes["courier"]["route"]["routeId"]}]
+        assert state.execute("SELECT carry_permissions(%s,'fp.installer',%s,%s::jsonb,'1.0.1')", (organization, first, json.dumps(replacements))).fetchone()[0]
+        [(carried, carried_at)] = state.execute("SELECT event_id::text,occurred_at FROM policy_operator_journal WHERE event_id IS NOT NULL").fetchall()
+
         # The records arrive once Audit is back, in the ledger of their organization
         waiting = {row[0] for row in state.execute("SELECT event_id::text FROM service_event WHERE delivered_at IS NULL")}
         of_away = {row[0] for row in state.execute("SELECT event_id::text FROM service_event WHERE grant_id=%s", (away,))}
         assert len(of_away) == 2 and of_away <= waiting, (of_away, waiting)
         audit_service = start_audit()
         limit = time.monotonic() + 30
-        while state.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NULL").fetchone()[0]:
+        while state.execute("SELECT count(*) FROM service_events_waiting()").fetchone()[0]:
             assert time.monotonic() < limit, state.execute("SELECT action,code,refusal FROM service_event WHERE delivered_at IS NULL").fetchall()
             time.sleep(.2)
         proof = signed(keys["reader"], {"iss": "live-reader", "sub": members[0], "aud": "fp.audit", "scope": "audit:read", "organization_id": organization})
         status, page_of = ask(8448, f"/api/v1/audit/records?organizationId={organization}&limit=100", proof, method="GET")
         assert status == 200, page_of
         records = {item["id"]: item for item in page_of["items"]}
+        installer = records.pop(carried)
+        assert [installer.get(name) for name in ("actorId", "action", "outcome", "target", "consumer", "provider", "code")] == [
+            "fp.installer", "fp.permissions.replace", "success", first, None, None, None], installer
+        assert datetime.fromisoformat(installer["occurredAt"]) == carried_at and "carried" not in json.dumps(installer), installer
+        assert not state.execute("SELECT 1 FROM service_event WHERE delivered_at IS NULL").fetchall()
+        assert state.execute("SELECT delivered_at IS NOT NULL FROM policy_operator_journal WHERE event_id=%s", (carried,)).fetchone() == (True,)
+        print("PASS live: Audit has what an update by the installer carried over, without the permissions themselves")
         stored = state.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code,occurred_at FROM service_event").fetchall()
         assert set(records) == {row[0] for row in stored}, (len(records), len(stored))
         for event, action, found_grant, consumer, provider, actor, code, occurred in stored:

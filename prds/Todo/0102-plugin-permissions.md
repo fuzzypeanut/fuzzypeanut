@@ -23,7 +23,7 @@ Known limits:
 - Application access answers with at most 500 members and all groups. If the answer exceeds 1 MiB, the page does not load, and access can be withdrawn only by the operator.
 - A replacement gives nothing if another plugin, whose ID continues the ID of the first, also uses the earlier permission. Nobody gets access then.
 - If an application is disabled while its replacement is offered, giving the access is refused with `409` and a general message.
-- A change of connections alone does not raise the revision of the policy. So a page that was open before a later uninstallation can answer the later question, if that uninstallation changed no access of people. Only confirmed connections return.
+- A change of connections alone does not raise the revision of the policy. So a page that was open before a later uninstallation can answer the later question, if that uninstallation changed no access of people. A yes returns only confirmed connections. A no deletes them for good.
 - When an administrator declines a replacement, only the receipt of the access change records it, not the policy journal.
 
 The release notes of the version with this PRD must say the first and the second.
