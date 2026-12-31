@@ -294,6 +294,8 @@ Both are drafts on the branch. The file of the interface can still change there,
 
 Tests use a small server that answers in a fixed way. In addition, each supported server is tested for real, and the record names version and model. Tests in CI need no paid account.
 
+**Unsaved text in Documents.** `components/shell/tests/document-draft-browser.mjs` runs the built Shell with the real module of Documents, first with its commit `a9b3bf2fc678dd370832748fa4d485cd1b6bafba`. The required checks do not run it, because it needs a build of Documents. So it is a run of its own on the final commit, with the Documents commit that ships then: `run-connections.sh` with `FP_TEST_DOCUMENTS_DIST`. The Gateway and the service are simulated in it, and it does not cover a page whose script stands still. It shows one limit: if storing the draft takes longer than the second that the Shell waits before it loads the page again, the last edit before a withdrawal is lost. The edits before it stay.
+
 | ID | Evidence |
 | --- | --- |
 | AC-01 | A signed AI plugin and a second one from another publisher: the administrator selects one, and Documents works with both unchanged. Plugin absent, disabled and stopped: no command or a clear message, and all other functions work. |

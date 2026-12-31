@@ -26,4 +26,6 @@ if [[ -n "${FP_TEST_DOCUMENTS_DIST:-}" ]]; then
     for browser in chromium firefox; do
         run document-draft-browser.mjs -e "FP_BROWSER=$browser" -v "$FP_TEST_DOCUMENTS_DIST:/documents:ro"
     done
+else
+    echo 'SKIP document-draft-browser.mjs: FP_TEST_DOCUMENTS_DIST is not set'
 fi
