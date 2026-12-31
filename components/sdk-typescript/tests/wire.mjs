@@ -523,7 +523,7 @@ test('settings limit writes and impact match the shared vectors', async () => {
 test('Work with AI follows exact optional bindings and releases each contribution', async () => {
   const {registerWorkWithAI, aiCapabilities} = await import('../dist/index.js')
   const contract = readFileSync(new URL('../../../contracts/ai/v1.md', import.meta.url), 'utf8')
-  assert.deepEqual(aiCapabilities, [...new Set(contract.match(/fp\.ai\.[a-z-]+/g))])
+  assert.deepEqual(aiCapabilities, [...new Set(contract.match(/fp\.ai\.[a-z]+(?:-[a-z]+)*/g))])
   const host = new AbortController()
   const required = {'fp.ai.translation':'1.0.0', 'fp.ai.ocr':'1.0.0'}
   const signals = []
