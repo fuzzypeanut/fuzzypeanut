@@ -1978,6 +1978,10 @@ try {
         await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
         const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
         await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+        // With an optional permission the approval names several, in the Shell's order.
+        const optional = await dialog.locator(`input[type=checkbox][value^="${plugin}."]`).all()
+        assert.ok(optional.length || name !== 'Calendar', name + ' offers no optional permission')
+        for (const box of optional) await box.check()
         await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
         await dialog.waitFor({state: 'hidden'})
         if (await tab.getByText('The release change was rejected. Review the available packages.').count())
