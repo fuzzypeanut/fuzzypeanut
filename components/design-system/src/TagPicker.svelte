@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tick} from 'svelte'
   import Button from './Button.svelte'
 
   let {label, values, onchange, suggest, create = false, maximum = 20}: {
@@ -16,7 +17,12 @@
   let loading = $state(false)
   let failed = $state(false)
   let input = $state<HTMLInputElement>()
+  // Enter was pressed before the search ended. It takes effect when the search ends.
+  let entered = false
+  let issue = $state('')
+  let attempt = $state(0)
   const id = $props.id()
+  const issueId = id + '-issue'
 
   $effect(() => {
     if (!open) return
@@ -26,6 +32,7 @@
     loading = true
     failed = false
     suggestions = []
+    entered = false
     const timer = window.setTimeout(async () => {
       try {
         const result = await lookup(term)
@@ -33,17 +40,72 @@
       } catch {
         if (active) failed = true
       } finally {
-        if (active) loading = false
+        if (active) {
+          loading = false
+          // The member may have moved on meanwhile.
+          if (entered && !failed) enter(false)
+          entered = false
+        }
       }
     }, 180)
     return () => { active = false; window.clearTimeout(timer) }
   })
 
-  function add(value: string) {
+  function add(value: string, focus = true) {
     if (values.includes(value) || values.length >= maximum) return
     onchange([...values, value])
     query = ''
+    issue = ''
+    if (focus) input?.focus()
+  }
+
+  const same = (one: string, other: string) => one.toLowerCase() === other.toLowerCase()
+
+  // The value that a typed name stands for: the listed one, also in other capitals, or a new one if nothing matches.
+  function meant(name: string, listed: string[]) {
+    const equal = listed.filter(value => same(value, name))
+    if (listed.includes(name)) return name
+    if (equal.length === 1) return equal[0]
+    return create && !name.includes(',') && !listed.some(value => !values.includes(value)) ? name : undefined
+  }
+
+  function enter(focus = true) {
+    const name = query.trim()
+    if (!name) return
+    const matches = suggestions.filter(value => !values.includes(value))
+    const value = meant(name, suggestions) ?? (matches.length === 1 ? matches[0] : undefined)
+    if (value !== undefined) add(value, focus)
+  }
+
+  // A form calls this before it saves. Text left in the field is either taken over, or it stops the save: the answer
+  // is false, and the field says why. Text that is only a part of listed names is never made a name of its own.
+  export async function takeOpenText(): Promise<boolean> {
+    const name = query.trim()
+    issue = ''
+    if (!name || values.some(value => same(value, name))) {
+      query = ''
+      return true
+    }
+    let reason = ''
+    if (name.includes(',')) reason = 'A name cannot contain a comma. Add the names one by one'
+    else if (values.length >= maximum) reason = `No more than ${maximum} can be selected. Remove one`
+    else try {
+      const value = meant(name, await suggest(name))
+      // The field was changed during the search.
+      if (query.trim() !== name) return takeOpenText()
+      if (value !== undefined) {
+        if (!values.includes(value)) onchange([...values, value])
+        query = ''
+        return true
+      }
+      reason = create ? 'Other names contain this text. Choose one of them or “Create”' : 'There is no such name. Choose a listed one'
+    } catch { reason = 'The names could not be checked. Try again' }
+    issue = `Not saved yet: “${name}” is not added to ${label}. ${reason}, or empty this field, then save again.`
+    attempt++
+    open = true
+    await tick()
     input?.focus()
+    return false
   }
 </script>
 
@@ -61,14 +123,16 @@
       <div class="options">
         <label for={id}>Find {label.toLowerCase()}</label>
         <input id={id} bind:this={input} bind:value={query} type="search" maxlength="60"
+          aria-invalid={issue ? 'true' : undefined} aria-describedby={issue ? issueId : undefined}
+          oninput={() => issue = ''}
           onkeydown={event => {
             if (event.key === 'Enter') {
               event.preventDefault()
-              const matches = suggestions.filter(value => !values.includes(value))
-              if (matches.length === 1) add(matches[0])
-              else if (create && !loading && !failed && !matches.length && query.trim() && !query.includes(',')) add(query.trim())
+              if (loading) entered = true
+              else if (!failed) enter()
             }
           }}>
+        {#key attempt}{#if issue}<p id={issueId} class="issue" role="alert">{issue}</p>{/if}{/key}
         {#if loading}<p role="status">Searching…</p>
         {:else if failed}<p role="status">Values could not be loaded.</p>
         {:else}
@@ -98,4 +162,5 @@
   .choices { display:grid; gap:.25rem; max-height:10rem; overflow:auto; }
   .options { padding-block-end:.4rem; }
   p { margin:.15rem 0; color:var(--muted); }
+  .issue { color:var(--text); overflow-wrap:anywhere; }
 </style>
