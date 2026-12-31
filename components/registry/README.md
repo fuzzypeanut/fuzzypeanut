@@ -72,6 +72,15 @@ installer that installs the provider again in the same update passes
 staged, trusted release that is not older the one that enabling the
 disabled PLUGIN starts. It approves nothing.
 
+`catalog carried-permissions ORG PLUGIN CANDIDATE ARCHITECTURE` says what a suite
+update may carry over from the approved release to a staged one that replaces a
+permission ([PRD 0102](../../prds/Todo/0102-plugin-permissions.md#updates-by-the-installer)).
+`carried-permissions RUNNING GRANTS_JSON RELEASE` answers the same from two
+manifest files. Both change nothing. `catalog check-replacement` returns as
+`grants` what the installation then approves: what was approved before, and a
+permission that replaces such a one and that the approved release does not
+define.
+
 An enabled plugin whose required provider is disabled or uninstalled stays
 enabled without serving, and serves again when the provider returns. It
 does not stop the installation of other plugins. A plugin that requires the
@@ -101,6 +110,14 @@ removes what it finds under that fence and reports the cleanup. The command
 exits with `HANDOFF_DENIED`, which is expected here. Use `compose` for the
 opposite direction. A supported installation uses one adapter for its life, so
 only an operator who moved an organization by hand meets this case.
+
+### Permission events
+
+Access to a plugin's permissions belongs to Authorization. The Registry reports there when a plugin was uninstalled, purged, upgraded or rolled back ([contract](../../contracts/registry/handoff-v1.md#permission-events)). Set all four or none of `FP_AUTHORIZATION_ORIGIN`, `FP_AUTHORIZATION_CA_FILE`, `FP_AUTHORIZATION_ISSUER` and `FP_AUTHORIZATION_KEY_FILE`. The key needs the scope `authorization:permission-lifecycle` and no other.
+
+Reports are kept and repeated until Authorization confirms them. Until then an uninstalled plugin cannot be approved again (`PERMISSIONS_PENDING`), so nobody gets old access without a question. Without this configuration the Registry says so when it starts, and an uninstalled plugin stays blocked. An answer about earlier access or replaced permissions gets `409` for as long as a report about that plugin waits. If this lasts, the Registry's log names the cause.
+
+An uninstallation that an operator made with `catalog uninstall-retain` before this version is not reported afterwards. If that plugin is installed again, its earlier access works again without a question. Withdraw it in the Shell under Application access first.
 
 ### Native disablement
 

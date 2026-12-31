@@ -131,7 +131,7 @@ install_files() {
     for (( index=${#unified_apps[@]}-1; index>=0; index-- )); do
         read -r plugin marker fence request old old_candidate image_ref < <(sed -n "$((index+1))p" "$state/applications")
         generation=$(registry revoke-approval "$files_org" "$plugin" "$generation" | jq -er .generation)
-        registry uninstall-retain "$files_org" "$plugin" "$request" compose "$generation" >/dev/null
+        registry uninstall-retain "$files_org" "$plugin" "$request" compose "$generation" --replacing >/dev/null
         # The withdrawn handoff makes the controller remove the old runtime and record its cleanup.
         dc exec -T controller /usr/local/bin/fp-deployment-controller reconcile-connected compose "$files_org" "$request" "$fence" >/dev/null 2>&1 || true
     done
@@ -149,7 +149,7 @@ activate_unified() {
     while read -r plugin marker fence request old old_candidate image_ref <&3; do
         retired=$(dc exec -T postgres sh -ec 'PGPASSWORD="$(cat /run/fp/admin-password)" psql -X -Atq -U postgres -d fp_registry \
             -c "SELECT generation FROM registry_uninstall WHERE organization='"'$files_org'"' AND request_id='"'$request'"'"' | tr -d '\r')
-        if [[ -n "$retired" ]]; then registry uninstall-retain "$files_org" "$plugin" "$request" compose "$retired" >/dev/null; fi
+        if [[ -n "$retired" ]]; then registry uninstall-retain "$files_org" "$plugin" "$request" compose "$retired" --replacing >/dev/null; fi
     done 3<"$state/applications"
 
     # Every retirement must have completed its runtime cleanup before the set is approved again.

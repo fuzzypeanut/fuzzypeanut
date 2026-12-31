@@ -289,7 +289,19 @@ export interface AuditRecord {
 }
 export interface AuditPage { items: AuditRecord[]; nextSequence: number | null }
 /** Application roles under the caller's application-access grant. Editing an assigned role affects its holders. */
-export interface ApplicationAccessCatalog { revision: number; roles: string[]; editableRoles?: string[]; assignedRoles?: string[] }
+export interface HeldAccess { action: string; owner: string; resourceId: string }
+export interface ApplicationAccessCatalog {
+  revision: number
+  roles: string[]
+  editableRoles?: string[]
+  assignedRoles?: string[]
+  memberCount?: number
+  /** At most the first 500 members. The name is absent while Identity does not answer. */
+  members?: {memberId: string; displayName?: string; access: HeldAccess[]}[]
+  /** `own`: the caller is in this group. */
+  groups?: {groupId: string; own: boolean; access: HeldAccess[]}[]
+}
+export type PermissionCatalog = shell.PermissionCatalog
 
 export function auditAccess(organization: string, signal?: AbortSignal) {
   return shell.inspectAuditAccess({organization}, {signal})
@@ -388,7 +400,7 @@ export interface InstallablePackage {
   reselection?: string[]
   providers?: shell.ProviderReview[]
   architecture: 'amd64' | 'arm64'
-  permissions: {id:string; optional:boolean; description:string | null}[]
+  permissions: {id:string; optional:boolean; description:string | null; name?:string | null; replaces?:string[]; routes?:string[]}[]
   frontend: boolean
   /** A signed service writes to the organization audit log. */
   audit: boolean
@@ -408,6 +420,7 @@ export type ApplicationAccessChange =
   | {kind:'role'; memberId:string; groupId:string; assigned:boolean}
   | {kind:'grant'; memberId:string; action:string; resource:ResourceReference; assigned:boolean}
   | {kind:'rule'; groupId:string; action:string; effect:'allow'|'deny'; assigned:boolean}
+  | {kind:'access'; memberId?:string; groupId?:string; action:string; owner:string; routeIds?:string[]; assigned:boolean}
 
 export type RetainedPurgeScope = {plugin:string; uninstall:string; scope:string}
 export type RetainedPurgeCatalog = {
@@ -503,7 +516,7 @@ export interface InstallReview {
   name?: string | null
   publisher?: string | null
   description?: string | null
-  permissions: {id: string; optional: boolean; description?: string | null}[]
+  permissions: {id: string; optional: boolean; description?: string | null; name?: string | null; replaces?: string[]}[]
   providers?: shell.ChangeAvailablePluginsResponse['providers']
   frontend: boolean
   routes: {routeId: string; action: string}[]
@@ -522,7 +535,14 @@ export type AvailableConfirmation = AvailableSelection & {
   /** Administrator-entered secret values; the Gateway seals them to the deployment controller. */
   values?: Record<string, string>
 }
-export interface ApplicationActions { revision: number; administratorApproved: boolean; groups: string[] }
+export interface ApplicationActions {
+  revision: number
+  administratorApproved: boolean
+  groups: string[]
+  /** Access that an uninstallation set aside and nobody answered for yet. */
+  setAside: {pluginId: string; action: string; groups: string[]; groupCount: number; memberCount: number}[]
+  replaceable: {pluginId: string; action: string; declined: boolean}[]
+}
 
 /** One deployment-approved OIDC profile. `changed`: the disabled registration must be staged again. */
 export interface ConfiguredProviderProfile {
@@ -598,6 +618,16 @@ export const administration = {
     groupId: string | null, revision: number, requestId: string, signal?: AbortSignal) =>
     shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
       body: {kind: 'admitActions', plugin, routes, groupId}}, {signal}),
+  /** Answers once for the access that the uninstallation of a plugin set aside. candidate is the reviewed release. */
+  decideSetAside: (organization: string, plugin: string, candidate: string, restore: boolean, revision: number,
+    requestId: string, signal?: AbortSignal) =>
+    shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {kind: 'decideSetAside', plugin, candidate, restore}}, {signal}),
+  /** Gives permissions of a new release to exactly the groups and members that have the earlier one, or declines that. */
+  replaceActions: (organization: string, plugin: string, candidate: string, revision: number, requestId: string,
+    signal?: AbortSignal, decline = false) =>
+    shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {kind: 'replaceActions', plugin, candidate, ...(decline ? {decline} : {})}}, {signal}),
   configuredProviders: async (organization:string, signal?:AbortSignal): Promise<ConfiguredProviderProfile[]> =>
     (await shell.listConfiguredProviderProfiles({organization}, {signal})).providers as ConfiguredProviderProfile[],
   changeConfiguredProvider: (organization:string, providerId:string, operation:'stage'|'activate', generation:number,
@@ -668,10 +698,17 @@ export const administration = {
     shell.lookupManagedAccount({body: {accountId}}, {signal}),
   setAccountStatus: (accountId: string, enabled: boolean, revision: number, requestId: string, signal?: AbortSignal): Promise<AccountStatus> =>
     shell.setManagedAccountStatus({ifMatch: etag(revision), idempotencyKey: requestId, body: {accountId, enabled}}, {signal}),
+  /** The permissions of the installed plugins, for the page that manages access. */
+  accessPermissions: (organization: string, signal?: AbortSignal) =>
+    shell.readAccessPermissionCatalog({organization}, {signal}),
+  /** The same list, for the page that reviews groups. */
+  groupPermissionCatalog: (organization: string, signal?: AbortSignal) =>
+    shell.readGroupPermissionCatalog({organization}, {signal}),
   permissionGroups: (organization: string, signal?: AbortSignal) =>
     shell.reviewGroupPermissions({organization}, {signal}) as Promise<{groups: string[]; revision: number}>,
   groupPermissions: (organization: string, groupId: string, signal?: AbortSignal) =>
-    shell.reviewGroupPermissions({organization, groupId}, {signal}) as Promise<{groupId: string; allow: string[]; deny: string[]; revision: number}>,
+    shell.reviewGroupPermissions({organization, groupId}, {signal}) as Promise<{groupId: string; allow: string[]; deny: string[];
+      access: HeldAccess[]; revision: number}>,
   memberAddition: (organization: string, signal?: AbortSignal) =>
     shell.readOrganizationMemberAdditionRevision({organization}, {signal}),
   addOrganizationMember: (organization: string, memberId: string, revision: number,

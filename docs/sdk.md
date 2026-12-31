@@ -24,7 +24,7 @@ Every contract below is at version 1.0.0. The coverage column shows generated op
 | Python 0.1.2 | Models | 5 of 5 | 11 of 11 | Models | Not in scope | Not in scope |
 | TypeScript 0.1.0 | Models | `checkAuthorization` | Not in scope | Not in scope | Hand-written subset | None |
 | TypeScript 0.1.1 | Models | `checkAuthorization` | Not in scope | Not in scope | 64 of 64 | 5 of 5 |
-| TypeScript 0.1.2 | Models | `checkAuthorization`, `checkSettingsPermission` and `checkDiagnosisGroupAccess` | Not in scope | Not in scope | 91 of 91 | 9 of 9 |
+| TypeScript 0.1.2 | Models | `checkAuthorization`, `checkSettingsPermission` and `checkDiagnosisGroupAccess` | Not in scope | Not in scope | 93 of 93 | 9 of 9 |
 
 TypeScript 0.1.1 also covered application configuration v1 (2 of 2). TypeScript 0.1.2 covers [Settings v1](../contracts/settings/README.md) (9 of 9) instead. Counts for 0.1.1 are those of the commit that introduced it (`903b3cd8`); the contracts then grew without a new version until 0.1.2.
 

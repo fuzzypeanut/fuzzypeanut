@@ -34,7 +34,7 @@ def canonical(document):
 
 
 class Package:
-    def __init__(self, version, key, plugin=PLUGIN):
+    def __init__(self, version, key, plugin=PLUGIN, name=None, renamed=None):
         self.blobs = {}
         self.version = version
         asset = self.put(f"export async function mount(container) {{ container.textContent = 'Notes {version}' }}".encode())
@@ -49,10 +49,16 @@ class Package:
         # Every identifier sits under the plugin ID, as manifest validation requires.
         text = (Path("/contracts/fixtures/application.json").read_text().replace("Read calendars", "Read notes")
                 .replace("org.fuzzypeanut.calendar", plugin).replace("calendar", plugin.rsplit(".", 1)[1]))
+        if renamed:
+            text = text.replace(f"{plugin}.read", f"{plugin}.{renamed}")
         manifest = json.loads(text)
+        if renamed:
+            manifest["permissions"]["definitions"][0]["replaces"] = [f"{plugin}.read"]
         manifest["id"], manifest["name"], manifest["version"] = plugin, "Notes", version
         manifest["publisher"] = "org.example"
         manifest["integrity"]["keyId"] = KEY_ID
+        if name:
+            manifest["permissions"]["definitions"][0]["name"] = name
         repository = "registry.example.org/notes/app"
         for service in manifest["services"]:
             service["storage"]["database"] = False
@@ -106,7 +112,10 @@ def prepare(folder, admin, registry_url, sources_root):
                      "public_key": encoded(publisher.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))}
     (folder / "source-trust.json").write_text(json.dumps(trust))
     admin("registry", "third", "catalog", "trust", str(generation), str(folder / "source-trust.json"))
-    first, second = Package("1.0.0", publisher), Package("1.1.0", publisher)
+    # PRD 0102: the second version gives its permission a short name.
+    first, second = Package("1.0.0", publisher), Package("1.1.0", publisher, name="Open Notes")
+    # The third calls the permission differently, so nobody has the new one by itself.
+    third = Package("1.2.0", publisher, name="View Notes", renamed="view")
     # Signed by a key nobody trusts: its review is refused.
     forged = Package("1.0.0", Ed25519PrivateKey.generate(), plugin="org.example.forged")
     provider = Package("1.0.0", publisher, plugin=PROVIDER)
@@ -158,7 +167,13 @@ def prepare(folder, admin, registry_url, sources_root):
             Path(f"/fixture-ready/{name}-manifest.json").write_text(json.dumps(manifest))
 
     def publish_second():
-        write([first, second, provider, forged], 2, revoked={"1.0.0"})
+        publish([first, second], 2)
+
+    def publish_third():
+        publish([first, second, third], 3)
+
+    def publish(versions, serial):
+        write([*versions, provider, forged], serial, revoked={"1.0.0"})
         # Harness marker: move the hourly refresh limit back instead of waiting an hour.
         with connect(registry_url) as db:
             db.execute("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
@@ -169,12 +184,26 @@ def prepare(folder, admin, registry_url, sources_root):
             request, fence = db.execute("""SELECT s.request_id::text,f.nonce::text FROM registry_source_install s
                 JOIN registry_execution_fence f ON f.organization=s.organization AND f.request_id=s.request_id::text
                 WHERE s.organization='org-household' AND s.state='approved' ORDER BY s.created_at DESC LIMIT 1""").fetchone()
+        # As the controller does in an upgrade, report the end of the earlier release's workloads first.
+        clean(keep=request)
+        with connect(registry_url) as db:
             db.execute("INSERT INTO registry_execution_observation (organization,request_id,target,state) "
                        "VALUES ('org-household',%s,'compose','running')", (request,))
             public = db.execute("SELECT public_key FROM registry_controller_key WHERE issuer='fixture-activator' "
                                 "AND organization='org-household'").fetchone()[0]
             assert db.execute("SELECT registry_activate_runtime('org-household',%s,%s,'compose','fixture-activator',"
                               "'default',%s,%s)", (request, fence, public, int(time.time()) + 5)).fetchone()[0]
+
+    def clean(keep=None):
+        # TEST ADAPTER: the controller reports that no workload of the plugin remains.
+        with connect(registry_url) as db:
+            executions = db.execute("""SELECT i.request_id,f.nonce::text FROM registry_intent i
+                JOIN registry_execution_fence f USING (organization,request_id)
+                WHERE i.organization='org-household' AND i.plugin=%s AND i.request_id IS DISTINCT FROM %s
+                AND NOT EXISTS (SELECT FROM registry_execution_observation o WHERE o.organization=i.organization
+                    AND o.request_id=i.request_id AND o.state='cleaned')""", (PLUGIN, keep)).fetchall()
+        for request, fence in executions:
+            admin("registry", "third", "catalog", "observe-execution", "org-household", request, fence, "compose", "cleaned")
 
     def unstaged():
         """What a refused confirmation must not have touched."""
@@ -183,4 +212,4 @@ def prepare(folder, admin, registry_url, sources_root):
                 (SELECT count(*) FROM registry_fetch_job), (SELECT count(*) FROM registry_candidate
                 WHERE plugin LIKE 'org.example.notes%%')""").fetchone()
 
-    return publish_second, activate, unstaged, prepare_admission
+    return publish_second, activate, unstaged, prepare_admission, clean, publish_third

@@ -126,6 +126,11 @@ services:
       FP_AUDIT_CA_FILE: /run/fp/ca.crt
       FP_AUDIT_ISSUER: owner-registry-audit
       FP_AUDIT_KEY_FILE: /run/fp/audit.key
+      # What happens to a plugin's permissions is reported to Authorization (PRD 0102).
+      FP_AUTHORIZATION_ORIGIN: https://authorization:8443
+      FP_AUTHORIZATION_CA_FILE: /run/fp/ca.crt
+      FP_AUTHORIZATION_ISSUER: owner-registry-authorization
+      FP_AUTHORIZATION_KEY_FILE: /run/fp/authorization.key
       FP_REGISTRY_PACKAGE_BLOBS: /packages
       FP_REGISTRY_PACKAGE_ARCH: amd64
       FP_REGISTRY_NATIVE_INSTALL_TARGET: compose

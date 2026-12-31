@@ -62,8 +62,9 @@ async fn end(db: impl sqlx::PgExecutor<'_>, holds: &[Uuid]) -> Result<()> {
     Ok(())
 }
 
-/// The policy, locked by the transaction, with nothing kept left. Take `place` apart first, so that it is given back last.
-struct Settled<'a> { place: tokio::sync::SemaphorePermit<'a>, tx: Transaction<'static, Postgres>, policy: Policy }
+/// The policy, locked by the transaction, with nothing kept left. The place comes last, because the fields end in this
+/// order. Whoever takes this apart names the place first, because variables end in the reverse order.
+struct Settled<'a> { tx: Transaction<'static, Postgres>, policy: Policy, place: tokio::sync::SemaphorePermit<'a> }
 
 /// Compares what is kept. This waits for the lock on the policy with a connection in hand, so only one does it at a
 /// time and the others wait without one. Otherwise they could take all that members' ordinary requests need.
@@ -80,7 +81,7 @@ async fn settled<'a>(app: &'a App, organization: &str) -> Result<Option<Settled<
         let Some((id, DbJson(kept))) = kept else {
             let policy: Policy = serde_json::from_value(policy)?;
             ensure!(policy.valid(organization), "invalid policy");
-            return Ok(Some(Settled { place, tx, policy }));
+            return Ok(Some(Settled { tx, policy, place }));
         };
         // While an invalid policy was in force, nobody was decided about. It must not go unnoticed, because one that
         // only this release cannot read would look the same.

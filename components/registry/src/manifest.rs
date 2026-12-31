@@ -54,6 +54,87 @@ pub fn approved_routes(value: &Value, grants: &BTreeSet<String>) -> Vec<Value> {
         .collect()
 }
 
+/// PRD 0102: the replacements that an update by the installer carries over without an administrator. Each names the earlier
+/// permission and its route, and the new permission and its route: `from`, `fromRouteId`, `action`, `routeId`. None if
+/// RELEASE replaces a permission of RUNNING in a way that could allow more than before. Then nothing is carried over: once a
+/// part is confirmed, the Shell does not propose the rest.
+///
+/// A new permission takes the place of an earlier one if RUNNING does not know it, so nobody decided about it yet, and if one
+/// route with the earlier one served all that each of its routes accepts. Only approved routes count, because only they are
+/// served. What the application itself does with a permission is not visible here.
+fn carried_replacements(running: &Value, grants: &BTreeSet<String>, release: &Value, next: &BTreeSet<String>) -> Option<Vec<Value>> {
+    let (before, after) = (approved_routes(running, grants), approved_routes(release, next));
+    let accepts = |route: &Value, method: &Value| items(&route["methods"]).any(|accepted| accepted == method);
+    let defined: BTreeSet<_> = items(&running["permissions"]["definitions"]).map(|definition| text(definition, "id")).collect();
+    let mut carried = Vec::new();
+    for definition in items(&release["permissions"]["definitions"]) {
+        let action = text(definition, "id");
+        // An earlier one that RUNNING does not have either was a matter for the update to RUNNING.
+        for from in items(&definition["replaces"]).filter_map(Value::as_str).filter(|from| defined.contains(from)) {
+            let opened: Vec<_> = after.iter().filter(|route| text(route, "permission") == action).collect();
+            if defined.contains(action) || opened.is_empty() || !named_alike(running, from, release, action) {
+                return None;
+            }
+            for route in opened {
+                let prefix = text(route, "prefix");
+                let mut source = None;
+                for method in items(&route["methods"]) {
+                    // The Registry resolves a request to the longest matching prefix.
+                    let served = before.iter().filter(|other| accepts(other, method) && nested(prefix, text(other, "prefix")))
+                        .max_by_key(|other| text(other, "prefix").len())?;
+                    let id = text(served, "routeId");
+                    // A rule can be for one route, so two of them do not become one.
+                    if text(served, "permission") != from || source.is_some_and(|source| source != id) {
+                        return None;
+                    }
+                    source = Some(id);
+                    // A route below must still be there, or this one would take its requests.
+                    if before.iter().any(|other| accepts(other, method) && text(other, "routeId") != id
+                        && nested(text(other, "prefix"), prefix)
+                        && !after.iter().any(|now| accepts(now, method) && text(now, "prefix") == text(other, "prefix")))
+                    {
+                        return None;
+                    }
+                }
+                carried.push(serde_json::json!({"from":from, "fromRouteId":source?, "action":action, "routeId":text(route, "routeId")}));
+            }
+        }
+    }
+    Some(carried)
+}
+
+/// Whether everything else in RELEASE that names the permission ACTION, such as an AI tool or a provider, named FROM in RUNNING.
+fn named_alike(running: &Value, from: &str, release: &Value, action: &str) -> bool {
+    fn entries(manifest: &Value) -> impl Iterator<Item = (&str, &Value)> {
+        manifest["registrations"].as_object().into_iter().flatten().filter(|(list, _)| *list != "routes")
+            .map(|(list, entries)| (list.as_str(), entries))
+            .chain([("providerDeclarations", &manifest["providerDeclarations"])])
+            .flat_map(|(list, entries)| items(entries).map(move |entry| (list, entry)))
+    }
+    let names = |entry: &Value, permission: &str|
+        entry["permission"] == permission || items(&entry["permissions"]).any(|named| named == permission);
+    entries(release).filter(|(_, entry)| names(entry, action)).all(|(list, entry)| entries(running)
+        .any(|(earlier, known)| earlier == list && known["id"] == entry["id"] && names(known, from)))
+}
+
+/// That decision as the installer reads it, with the approval GRANTS of RUNNING. `review`: the release replaces a permission
+/// and an administrator has to decide.
+pub fn carry_over(running: &Value, grants: &BTreeSet<String>, release: &Value) -> Value {
+    let carried = carried_replacements(running, grants, release, &succeeding_grants(running, release, grants));
+    serde_json::json!({"review":carried.is_none(), "replacements":carried.unwrap_or_default()})
+}
+
+/// What an update approves of RELEASE: the requests that were APPROVED before, and those for a permission of the plugin itself
+/// that replaces an approved one. That opens its routes and gives nobody access: Authorization decides that for each person.
+/// One that RUNNING defines already is not new: if it was not approved, an administrator left it out, and people may have it.
+pub fn succeeding_grants(running: &Value, release: &Value, approved: &BTreeSet<String>) -> BTreeSet<String> {
+    let known = |id: &str| items(&running["permissions"]["definitions"]).any(|definition| text(definition, "id") == id);
+    let replaces = |id: &str| !known(id) && items(&release["permissions"]["definitions"]).filter(|definition| text(definition, "id") == id)
+        .any(|definition| items(&definition["replaces"]).filter_map(Value::as_str).any(|earlier| approved.contains(earlier)));
+    items(&release["permissions"]["requests"]).map(|request| text(request, "id"))
+        .filter(|id| approved.contains(*id) || replaces(id)).map(str::to_owned).collect()
+}
+
 /// PRD 0066 S-2 and S-3: a package newly verified for admission declares its settings, `[]` if it has none, does not
 /// use the withdrawn configuration contract, and as an infrastructure provider has no personal settings. `validate`
 /// accepts all three so that packages admitted earlier keep running and can be upgraded or removed.
@@ -97,6 +178,23 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
         if unique(definitions, "id")?.iter().any(|name| !name.starts_with(&owned)) {
             return Err("NAMESPACE_VIOLATION");
         }
+    }
+    // A permission can take the place of earlier ones of this plugin. One that the package still defines is not replaced.
+    let defined = unique(&permissions["definitions"], "id")?;
+    for replaced in items(&permissions["definitions"]).flat_map(|definition| items(&definition["replaces"])) {
+        let replaced = replaced.as_str().unwrap_or_default();
+        if !replaced.starts_with(&owned) {
+            return Err("NAMESPACE_VIOLATION");
+        }
+        if defined.contains(replaced) {
+            return Err("DUPLICATE_ID");
+        }
+    }
+    // Authorization takes at most 64 replacements, one for each route that a replacing permission opens, in one change.
+    let replacements: usize = items(&permissions["definitions"]).map(|definition| items(&definition["replaces"]).count()
+        * items(&value["registrations"]["routes"]).filter(|route| route["permission"] == definition["id"]).count()).sum();
+    if replacements > 64 {
+        return Err("REPLACEMENT_LIMIT");
     }
     // Settings can refer to private application records without publishing a resource capability.
     for setting in items(&value["settings"]) {
@@ -215,8 +313,9 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate;
+    use super::{carry_over, succeeding_grants, validate};
     use serde_json::json;
+    use std::collections::BTreeSet;
 
     #[test]
     fn provider_range_applies_to_the_named_capability() {
@@ -287,6 +386,124 @@ mod tests {
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app", json!(["HEAD"]))), Err("ROUTE_CONFLICT"));
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app", json!(["POST"]))), Ok(()));
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.other/admin", json!(["GET"]))), Err("ROUTE_CONFLICT"));
+    }
+
+    #[test]
+    fn a_permission_replaces_only_earlier_ones_of_its_plugin() {
+        let manifest = |replaced: &str| json!({"id":"org.example.app","permissions":{"definitions":[
+            {"id":"org.example.app.read","replaces":[replaced]},{"id":"org.example.app.send","replaces":[replaced]}]}});
+        assert_eq!(validate(&manifest("org.example.app.use")), Ok(()));
+        assert_eq!(validate(&manifest("org.example.other.use")), Err("NAMESPACE_VIOLATION"));
+        assert_eq!(validate(&manifest("org.example.app.send")), Err("DUPLICATE_ID"));
+    }
+
+    #[test]
+    fn a_release_replaces_at_most_64_permissions() {
+        let manifest = |count: usize| json!({"id":"org.example.app","permissions":{"definitions":[{"id":"org.example.app.read",
+                "replaces":(0..count).map(|number| format!("org.example.app.old{number}")).collect::<Vec<_>>()}]},
+            "registrations":{"routes":[{"id":"main","prefix":"/api/v1/plugins/org.example.app","methods":["GET"],
+                "permission":"org.example.app.read"}]}});
+        assert_ne!(validate(&manifest(64)), Err("REPLACEMENT_LIMIT"));
+        assert_eq!(validate(&manifest(65)), Err("REPLACEMENT_LIMIT"));
+    }
+
+    #[test]
+    fn an_update_carries_over_only_what_the_earlier_permission_opened() {
+        const BASE: &str = "/api/v1/plugins/org.example.mail";
+        type Permissions<'a> = &'a [(&'a str, &'a [&'a str])];
+        type Route<'a> = (&'a str, &'a [&'a str], &'a str);
+        fn id(name: &str) -> String { format!("org.example.mail.{name}") }
+        // Permissions as (name, the ones it replaces), routes as (path below BASE, methods, permission).
+        fn release(permissions: Permissions, routes: &[Route]) -> serde_json::Value {
+            json!({"id":"org.example.mail",
+                "permissions":{"requests":permissions.iter().map(|(name, _)| json!({"id":id(name)})).collect::<Vec<_>>(),
+                    "definitions":permissions.iter().map(|(name, replaces)|
+                        json!({"id":id(name),"replaces":replaces.iter().map(|name| id(name)).collect::<Vec<_>>()})).collect::<Vec<_>>()},
+                "registrations":{"routes":routes.iter().enumerate().map(|(number, (path, methods, permission))|
+                    json!({"id":format!("route{number}"),"prefix":format!("{BASE}{path}"),"methods":methods,
+                        "permission":id(permission)})).collect::<Vec<_>>()}})
+        }
+        fn grants(names: &[&str]) -> BTreeSet<String> { names.iter().map(|name| id(name)).collect() }
+        // The replacements as (the earlier route, the new permission, its route), all of `use`.
+        fn decision(running: &serde_json::Value, approved: &[&str], release: &serde_json::Value) -> Option<Vec<[String; 3]>> {
+            let answer = carry_over(running, &grants(approved), release);
+            (answer["review"] == false).then(|| answer["replacements"].as_array().unwrap().iter().map(|item| {
+                assert_eq!(item["from"], id("use"));
+                ["fromRouteId", "action", "routeId"].map(|field| item[field].as_str().unwrap().replace("org.example.mail.", ""))
+            }).collect())
+        }
+        const ALL: &[&str] = &["GET", "POST"];
+        const OLD: &[&str] = &["use"];
+        const SPLIT: Permissions = &[("read", OLD), ("send", OLD), ("administer", &[])];
+        const ADMIN: Route = ("/admin", ALL, "administer");
+        const APPROVED: &[&str] = &["use", "administer"];
+        let running = release(&[("use", &[]), ("administer", &[])], &[("", ALL, "use"), ADMIN]);
+        let carried = |permissions: Permissions, routes: &[Route]| decision(&running, APPROVED, &release(permissions, routes));
+        let split = Some(vec![["route0", "read", "route0"].map(String::from), ["route0", "send", "route1"].map(String::from)]);
+        assert_eq!(carried(SPLIT, &[("", ALL, "read"), ("/send", &["POST"], "send"), ADMIN]), split);
+        // HEAD belongs to GET.
+        assert_eq!(carried(SPLIT, &[("", &["HEAD"], "read"), ("/send", &["POST"], "send"), ADMIN]), split);
+        assert_eq!(carried(&[("use", &[]), ("administer", &[]), ("more", &[])], &[("", ALL, "use")]), Some(vec![]));
+        // The running release does not have the replaced one.
+        assert_eq!(carried(&[("use", &["before"])], &[("", ALL, "use"), ADMIN]), Some(vec![]));
+        let refused: &[(&str, Permissions, &[Route])] = &[
+            ("a method that was closed", SPLIT, &[("", &["GET", "DELETE"], "read"), ("/send", ALL, "send"), ADMIN]),
+            ("a path of another permission", SPLIT, &[("", ALL, "read"), ("/admin/log", ALL, "send"), ADMIN]),
+            ("the route of another permission is gone", SPLIT, &[("", ALL, "read"), ("/send", ALL, "send")]),
+            ("it is gone for one method", SPLIT, &[("", ALL, "read"), ("/send", ALL, "send"), ("/admin", &["GET"], "administer")]),
+            ("one of the new ones opens nothing", SPLIT, &[("", ALL, "read"), ADMIN]),
+            ("the new one existed", &[("administer", OLD)], &[("", ALL, "administer")]),
+            ("two become one", &[("all", &["use", "administer"])], &[("", ALL, "all"), ("/admin", ALL, "all")]),
+        ];
+        for (reason, permissions, routes) in refused {
+            assert_eq!(carried(permissions, routes), None, "{reason}");
+        }
+        // Only what was approved is served. The new route would take over the path of one that is not.
+        let next = release(SPLIT, &[("", ALL, "read"), ("/send", ALL, "send"), ADMIN]);
+        assert_eq!(decision(&running, &["administer"], &next), None, "the earlier one was not approved");
+        let withdrawn = release(&[("read", OLD), ("log", &[])], &[("", ALL, "read"), ("/admin", ALL, "log")]);
+        assert_eq!(decision(&running, APPROVED, &withdrawn), None, "the route below is not approved any more");
+        let from = |routes: &[Route], next: &[Route]| decision(&release(&[("use", &[]), ("write", &[])], routes), &["use", "write"],
+            &release(&[("read", OLD)], next));
+        assert_eq!(from(&[("/a", ALL, "use")], &[("", ALL, "read")]), None, "a wider path");
+        assert_eq!(from(&[("", &["GET"], "use"), ("", &["POST"], "write")], &[("", ALL, "read")]), None, "another one's method");
+        assert_eq!(from(&[("/mail", ALL, "use")], &[("/mailing", ALL, "read")]), None, "a name that only begins alike");
+        // Somebody can have the earlier permission for one of its routes only.
+        let two: &[Route] = &[("", ALL, "use"), ("/lists", ALL, "use")];
+        assert_eq!(from(two, &[("", ALL, "read"), ("/lists/new", ALL, "read"), ("/lists", ALL, "read")]), Some(vec![
+            ["route0", "read", "route0"].map(String::from), ["route1", "read", "route1"].map(String::from),
+            ["route1", "read", "route2"].map(String::from)]));
+        assert_eq!(from(two, &[("", ALL, "read")]), None, "one route takes the place of two");
+        assert_eq!(from(&[("", &["GET"], "use"), ("", &["POST"], "use")], &[("", ALL, "read")]), None, "one for each method");
+        // What else names a permission must have named the earlier one.
+        let tool = |mut manifest: serde_json::Value, name: &str, permission: &str| {
+            manifest["registrations"]["aiTools"] = json!([{"id":id(name),"route":"route0","permissions":[id(permission)]}]);
+            manifest
+        };
+        let provider = |mut manifest: serde_json::Value, permission: &str| {
+            manifest["providerDeclarations"] = json!([{"id":id("provider"),"permissions":[id(permission)]}]);
+            manifest
+        };
+        let known = tool(running.clone(), "summary", "use");
+        assert!(decision(&known, APPROVED, &tool(next.clone(), "summary", "read")).is_some());
+        assert_eq!(decision(&known, APPROVED, &tool(next.clone(), "other", "read")), None);
+        assert_eq!(decision(&tool(running.clone(), "summary", "administer"), APPROVED, &tool(next.clone(), "summary", "read")), None);
+        assert!(decision(&provider(running.clone(), "use"), APPROVED, &provider(next.clone(), "send")).is_some());
+        assert_eq!(decision(&running, APPROVED, &provider(next.clone(), "send")), None);
+    }
+
+    #[test]
+    fn an_update_approves_the_successors_of_approved_permissions_only() {
+        let release = json!({"id":"org.example.mail","permissions":{
+            "requests":[{"id":"org.example.mail.read"},{"id":"org.example.mail.log"},{"id":"org.example.mail.new"},{"id":"org.example.files.use"}],
+            "definitions":[{"id":"org.example.mail.read","replaces":["org.example.mail.use"]},
+                {"id":"org.example.mail.log","replaces":["org.example.mail.audit"]},{"id":"org.example.mail.new"}]}});
+        let running = |defined: &str| json!({"permissions":{"definitions":[{"id":"org.example.mail.use"},{"id":defined}]}});
+        let approved = ["org.example.mail.use", "org.example.files.use", "org.example.gone.use"].map(String::from).into();
+        assert_eq!(succeeding_grants(&running("org.example.mail.audit"), &release, &approved),
+            ["org.example.mail.read", "org.example.files.use"].map(String::from).into());
+        // The administrator left it out of the approval of the running release.
+        assert_eq!(succeeding_grants(&running("org.example.mail.read"), &release, &approved), ["org.example.files.use"].map(String::from).into());
     }
 
     #[test]
