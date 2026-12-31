@@ -714,6 +714,23 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     status = Path(f"/proc/{gateway.pid}/status").read_text().splitlines()
     rss = next(line for line in status if line.startswith("VmRSS:")).split()[1]
     print(f"MEASURE Shell Gateway idle RSS {rss} KiB, CPU {elapsed_cpu:.3f}s over {idle_seconds}s")
+    def connect_source():
+        """A confirmed connection of Notes to another application (PRD 0100). The second time it must have returned with the
+        second installation, and it ends."""
+        from psycopg import connect
+        with connect(Path(database("authorization","second","migration")).read_text()) as db:
+            found = db.execute("""SELECT service_grant_status(g),consumer_installation FROM service_grant g
+                WHERE organization_id='org-household' AND consumer='org.example.notes'""").fetchall()
+            if found:
+                assert found == [("active",2)], found
+                db.execute("DELETE FROM service_grant WHERE organization_id='org-household' AND consumer='org.example.notes'")
+                print("PASS the connection of the uninstalled plugin returned with the same answer", flush=True)
+            else:
+                db.execute("""INSERT INTO service_grant(grant_id,organization_id,created_by,request_id,consumer,provider,interface,
+                    major,destination_id,directions,consumer_installation,provider_installation,state,confirmed_at,confirmed_by)
+                    SELECT gen_random_uuid(),'org-household',who,gen_random_uuid(),'org.example.notes','org.example.desk',
+                        'fp.mail.receiver',1,'queue',ARRAY['call'],1,1,'active',clock_timestamp(),who
+                    FROM gen_random_uuid() who""")
     def revoke_groups():
         from psycopg import connect
         with connect(Path(database("authorization","second","migration")).read_text()) as db:
@@ -927,7 +944,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 execute()
         if test_source_install:
             for command, execute in (("source-second-index", publish_second), ("source-third-index", publish_third), ("source-activate", activate_source),
-                                     ("source-prepare-provider", prepare_admission), ("source-clean", clean_source)):
+                                     ("source-prepare-provider", prepare_admission), ("source-clean", clean_source),
+                                     ("source-connection", connect_source)):
                 if (state/command).exists():
                     (state/command).unlink()
                     execute()

@@ -5,7 +5,7 @@
     type InstallReview} from '../../sdk-typescript/src/index'
   import ProviderReview from './ProviderReview.svelte'
   import AccessReview from './AccessReview.svelte'
-  import {applyAccessReview, permissionLabel, ReplacementRefused, replacements, type ReviewedPermission} from './permissions'
+  import {applyAccessReview, permissionLabel, ReplacementRefused, replacements, setAsideConnections, type ReviewedPermission} from './permissions'
   import Reselection from './Reselection.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
@@ -150,6 +150,7 @@
   let permissions = $derived<ReviewedPermission[]>((review?.permissions ?? []).map(permission => ({...permission,
     routes: review!.routes.filter(route => route.action === permission.id).map(route => route.routeId)})))
   let waiting = $derived((actions?.setAside ?? []).filter(item => item.pluginId === selected?.plugin.pluginId))
+  let connections = $derived(selected ? setAsideConnections(actions, selected.plugin.pluginId) : 0)
   let blocked = $derived(!!review && review.provisioning.required && !review.provisioning.available)
   let administratorSecrets = $derived(review?.provisioning.available ? review.secrets.filter(item => !item.generated) : [])
 
@@ -168,7 +169,7 @@
         ...(review.provisioning.available ? {egress: Object.fromEntries(review.egress.map(item => [item.profile, item.binding])),
           secrets, values} : {})}, confirmation.revision, confirmation.requestId, scope.signal)
       const changing = replace && replacements(permissions).length > 0
-      if (actions && (changing || waiting.length)) {
+      if (actions && (changing || waiting.length || connections)) {
         try {
           await applyAccessReview(organization, plugin.pluginId, review.candidate, {replace: changing, restore}, scope.signal)
           actions = await administration.applicationActions(organization, scope.signal)
@@ -328,7 +329,7 @@
           <label class="consent"><input type="checkbox" bind:checked={frontend} disabled={busy || !!confirmation}>
             <span>Allow the signed frontend to run in the application Shell</span></label>
         {/if}
-        <AccessReview plugin={review.pluginId} name={review.name ?? review.pluginId} {permissions} {waiting}
+        <AccessReview plugin={review.pluginId} name={review.name ?? review.pluginId} {permissions} {waiting} {connections}
           disabled={busy || !!confirmation} bind:restore bind:replace />
         {#if actions?.administratorApproved && memberRoutes.length}
           <label class="consent"><input type="checkbox" bind:checked={allowMembers} disabled={busy || !!confirmation}>
@@ -352,7 +353,7 @@
       {#if reviewError}<Status kind="error">{reviewError}</Status>{/if}
       <div class="fp-actions">
         <Button primary onclick={confirm} disabled={busy || !review || blocked || (review.frontend && !frontend)
-          || (waiting.length > 0 && restore === null) || administratorSecrets.some(item => !values[item.reference])}>
+          || ((waiting.length > 0 || connections > 0) && restore === null) || administratorSecrets.some(item => !values[item.reference])}>
           {selected.operation === 'upgrade' ? 'Confirm upgrade' : 'Confirm installation'}</Button>
       </div>
     </div>

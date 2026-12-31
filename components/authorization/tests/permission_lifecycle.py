@@ -127,9 +127,9 @@ def main():
             except HTTPError as response:
                 return response.status, json.load(response)
 
-        def report(kind, withdrawn, defined=(), *, event=None, organization=ORG, plugin=PLUGIN, **claims):
+        def report(kind, withdrawn, defined=(), *, event=None, organization=ORG, plugin=PLUGIN, installation=1, **claims):
             raw = json.dumps({"eventId": event or str(uuid4()), "organizationId": organization, "pluginId": plugin,
-                              "kind": kind, "installation": 1, "withdrawn": list(withdrawn), "defined": list(defined)}).encode()
+                              "kind": kind, "installation": installation, "withdrawn": list(withdrawn), "defined": list(defined)}).encode()
             return call(EVENTS, "registry", raw=raw, **{"organization_id": organization,
                         "command_digest": encode(sha256(raw).digest()).decode(), **claims})
 
@@ -508,6 +508,117 @@ def main():
                               if rule.get("actorId") == ben and rule["action"] == READ) == [
                     ("allow", f"{PLUGIN}.book", "7"), ("deny", f"{PLUGIN}.book", "8")]
                 print("PASS a replaced permission for one record stays limited to that record")
+
+                # Connections to other applications (PRD 0100). The first plugin has no permission of its own.
+                reset()
+                quiet, desk = "org.example.relay", "org.example.desk"
+
+                def connect(consumer, state="active", now=(1, 1)):
+                    [(grant,)] = stored(
+                        "INSERT INTO service_grant(grant_id,organization_id,created_by,request_id,consumer,provider,interface,major,"
+                        "destination_id,directions,consumer_installation,provider_installation,state,confirmed_at,confirmed_by,withdrawn_at) "
+                        "VALUES (gen_random_uuid(),%s,%s,gen_random_uuid(),%s,%s,'fp.mail.receiver',1,'queue',ARRAY['call'],%s,%s,%s,"
+                        "clock_timestamp(),%s,CASE WHEN %s='withdrawn' THEN clock_timestamp() END) RETURNING grant_id",
+                        ORG, admin, consumer, desk, *now, state, admin, state)
+                    return grant
+
+                def connection(grant):
+                    """Its state and the consumer's installation, or None once it is deleted."""
+                    found = stored("SELECT service_grant_status(g),consumer_installation FROM service_grant g WHERE grant_id=%s", grant)
+                    return found[0] if found else None
+
+                def answer(restore, plugin=quiet, actions=(), **options):
+                    return change({"kind": "decideSetAside", "plugin": plugin, "actions": list(actions), "restore": restore}, **options)
+
+                waiting = lambda: review()["setAsideConnections"]
+                kept, asked, withdrawn, foreign = connect(quiet), connect(quiet, "requested"), connect(quiet, "withdrawn"), connect(NEIGHBOUR)
+                assert waiting() == [] and answer(True)[0] == 409, "nothing was uninstalled"
+                ended, unchanged = str(uuid4()), snapshot()
+                for _ in range(2):
+                    assert report("uninstalled", [], plugin=quiet, event=ended)[0] == 200
+                assert (connection(kept), connection(asked), connection(withdrawn)) == (("setAside", 1), ("withdrawn", 1), ("withdrawn", 1))
+                assert connection(foreign) == ("active", 1)
+                assert review()["setAside"] == [] and waiting() == [{"pluginId": quiet, "count": 1}]
+                assert answer(True, actor=anna)[0] == 403 and answer(True, plugin=desk)[0] == 409
+                revision, request = review()["revision"], str(uuid4())
+                for _ in range(2):
+                    assert answer(True, revision=revision, request=request) == (200, {"revision": revision})
+                assert (connection(kept), connection(asked), connection(withdrawn)) == (("active", 2), ("withdrawn", 1), ("withdrawn", 1))
+                assert stored("SELECT actor::text FROM access_change_receipt WHERE request_id=%s", request) == [(admin,)]
+                assert waiting() == [] and answer(True)[0] == 409, "the question is asked once"
+                assert snapshot() == unchanged
+                for event in (ended, str(uuid4())):
+                    assert report("uninstalled", [], plugin=quiet, event=event)[0] == 200
+                assert connection(kept) == ("active", 2), "a repeated and a late event of the earlier installation"
+                print("PASS an uninstallation ends the connections of a plugin without permissions, and one yes returns the confirmed ones")
+
+                # Nobody answered at installation 3, and it was uninstalled as well.
+                assert report("uninstalled", [], plugin=quiet, installation=2)[0] == 200
+                later = connect(quiet, now=(3, 1))
+                assert waiting() == [{"pluginId": quiet, "count": 1}] and connection(later) == ("active", 3)
+                assert report("uninstalled", [], plugin=quiet, installation=3)[0] == 200
+                assert waiting() == [{"pluginId": quiet, "count": 2}]
+                assert answer(True, revision=revision, request=request) == (200, {"revision": revision})
+                assert waiting() == [{"pluginId": quiet, "count": 2}], "an earlier yes says nothing about a later question"
+                assert answer(True)[0] == 200 and connection(kept) == connection(later) == ("active", 4)
+                assert report("uninstalled", [], plugin=quiet, installation=4)[0] == 200
+                assert answer(False)[0] == 200 and connection(kept) is None and connection(later) is None
+                assert waiting() == [] and answer(True)[0] == 409
+                purged = connect(quiet, now=(5, 1))
+                assert report("uninstalled", [], plugin=quiet, installation=5)[0] == 200
+                assert report("purged", [], plugin=quiet, installation=5)[0] == 200
+                assert connection(purged) is None and waiting() == [] and connection(foreign) == ("active", 1)
+                print("PASS an unanswered question stays open, a no and a purge delete the connections, and other applications keep theirs")
+
+                # Access and connections have one answer. Without room for the access nothing returns.
+                both = connect(PLUGIN)
+                assert report("uninstalled", [USE, SHARE])[0] == 200 and connection(both) == ("setAside", 1)
+                policy_now = snapshot()
+                full = {**policy_now, "application_actions": {**policy_now["application_actions"], PLUGIN: [f"{PLUGIN}.n{n}" for n in range(64)]}}
+                for state, status in ((full, 409), (policy_now, 200)):
+                    stored("UPDATE organization_policy SET snapshot=%s::jsonb,revision=revision+1 WHERE organization_id=%s RETURNING 1",
+                           json.dumps(state), ORG)
+                    assert answer(True, PLUGIN, [USE, SHARE])[0] == status
+                    assert (connection(both), held()) == ((("active", 2), before) if status == 200 else (("setAside", 1), set()))
+                # Only the connections wait, and an upgrade withdrew a permission meanwhile. That is not part of the answer.
+                assert report("uninstalled", [], installation=2)[0] == 200 and report("released", [SHARE], installation=3)[0] == 200
+                assert review()["setAside"] == [] and waiting() == [{"pluginId": PLUGIN, "count": 1}]
+                assert answer(False, PLUGIN, [USE])[0] == 200 and connection(both) is None
+                assert report("rolledBack", [], [USE, SHARE], installation=3)[0] == 200 and held() == before
+                print("PASS one answer decides about access and connections together, or about nothing")
+
+                # An administrator confirms a connection while the plugin is uninstalled, and while another one answers.
+                for step in ("uninstalled", "answered"):
+                    if step == "answered":
+                        assert connection(connect(quiet, now=(6, 1))) == ("active", 6)
+                        assert report("uninstalled", [], plugin=quiet, installation=6)[0] == 200
+                    requested = connect(quiet, "requested", now=(6 if step == "uninstalled" else 7, 1))
+                    now = review()["revision"]
+                    with psycopg.connect(urls["migration"]) as confirming, ThreadPoolExecutor(1) as pool:
+                        confirming.execute("SELECT service_grants_lock(%s)", (ORG,))
+                        other = pool.submit(report, "uninstalled", [], plugin=quiet, installation=6) if step == "uninstalled" \
+                            else pool.submit(answer, True, revision=now)
+                        started = time.monotonic()
+                        while not stored("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted"):
+                            assert time.monotonic() - started < 1, "the other change does not wait"
+                        [(confirmed,)] = confirming.execute("SELECT service_grant_confirm(%s,%s,%s,1,%s,1,%s,%s)", (
+                            ORG, admin, requested, 6 if step == "uninstalled" else 7, int(time.time()) + 30, now)).fetchall()
+                        assert "grant" in confirmed, confirmed
+                        confirming.commit()
+                        assert other.result()[0] == 200, other.result()
+                    assert connection(requested) == (("setAside", 6) if step == "uninstalled" else ("active", 7))
+                    if step == "uninstalled":
+                        assert answer(False)[0] == 200
+                print("PASS a confirmation at the same time as an uninstallation or an answer ends without a deadlock")
+                for statement in ("SELECT apply_permission_event_to_policy(gen_random_uuid(),'o','p','purged',1,'{}','{}','s')",
+                                  "SELECT permission_ended_installation('o','p')"):
+                    try:
+                        with psycopg.connect(urls["runtime"], autocommit=True) as db:
+                            db.execute(statement)
+                        raise AssertionError(statement)
+                    except psycopg.errors.InsufficientPrivilege:
+                        pass
+                print("PASS the running service cannot apply an event without its effect on the connections")
 
                 # PP-02, while a member works.
                 reset()

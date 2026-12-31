@@ -56,7 +56,7 @@ class Audit(BaseHTTPRequestHandler):
         assert 0 < claims["exp"] - claims["iat"] <= 5
         assert [claims[name] for name in ("organization_id", "sub", "action", "target", "event_id")] == [
             event[name] for name in ("organizationId", "actorId", "action", "target", "id")]
-        disliked = event["id"] == type(self).disliked
+        disliked = type(self).disliked in (event["id"], "every")
         if type(self).away:
             type(self).refused += 1
         elif disliked:
@@ -489,15 +489,22 @@ def main():
                 # A minute can end between two of them.
                 assert db.execute("SELECT count(*) FROM service_event").fetchone()[0] - before <= 2
                 assert Audit.refused > 0 and db.execute("SELECT count(*) FROM service_event WHERE delivered_at IS NOT NULL").fetchone() == (0,)
+                # What the installer changed (PRD 0102) goes the same way. The row of the installed policy has no ID for Audit.
+                journal = lambda revision: db.execute(
+                    "INSERT INTO policy_operator_journal(organization_id,revision,actor,event_id,detail) VALUES (%s,%s,'fp.installer',"
+                    "gen_random_uuid(),%s::jsonb) RETURNING event_id::text", (ORG, revision, json.dumps({"action": "fp.permissions.replace",
+                    "target": MAIL, "release": "sha256:1", "replacements": [{"from": f"{MAIL}.use", "action": f"{MAIL}.read"}]}))).fetchone()[0]
+                carried = journal(1_000_001)
                 # A record that Audit refuses does not hold up the others.
                 Audit.disliked = db.execute("SELECT event_id::text FROM service_events_waiting() LIMIT 1").fetchone()[0]
                 waiting = lambda: db.execute("SELECT array_agg(event_id::text) FROM service_event WHERE delivered_at IS NULL").fetchone()[0]
                 Audit.away = False
                 for _ in range(200):
-                    if waiting() == [Audit.disliked]:
+                    if waiting() == [Audit.disliked] and carried in Audit.records:
                         break
                     time.sleep(0.2)
                 assert waiting() == [Audit.disliked], waiting()
+                time.sleep(0.5)  # The last answer of Audit is recorded after it.
                 assert db.execute("SELECT refusal FROM service_event WHERE refused_at IS NOT NULL").fetchall() == [(400,)]
                 assert db.execute("SELECT count(*) FROM service_events_waiting()").fetchone() == (0,)
                 Audit.disliked = None
@@ -509,7 +516,9 @@ def main():
                 # Also the record of an application in another organization, which goes to the ledger of that one.
                 stored = db.execute("SELECT event_id::text,action,grant_id::text,consumer,provider,actor::text,code,organization_id FROM service_event").fetchall()
                 assert {row[7] for row in stored} == {ORG, "elsewhere"}
-                assert {row[0] for row in stored} == set(Audit.records), (len(stored), len(Audit.records))
+                assert {row[0] for row in stored} | {carried} == set(Audit.records), (len(stored), len(Audit.records))
+                assert Audit.records[carried] == {"id": carried, "requestId": carried, "organizationId": ORG, "actorId": "fp.installer",
+                    "action": "fp.permissions.replace", "outcome": "success", "target": MAIL, "occurredAt": Audit.records[carried]["occurredAt"]}
                 for event, action, target, consumer, provider, actor, code, organization in stored:
                     call, record = action == "fp.services.call", Audit.records[event]
                     wanted = {"id": event, "requestId": event, "organizationId": organization, "action": action, "target": target or consumer,
@@ -517,6 +526,20 @@ def main():
                               "occurredAt": record["occurredAt"], **({"code": code} if call else {"consumer": consumer, "provider": provider})}
                     assert record == wanted, (record, wanted)
                 print("PASS Audit gets every record once it is back, with the actor, the grant, both applications and the code")
+
+                Audit.disliked = "every"
+                refused = journal(1_000_002)
+                delivery = lambda: db.execute("SELECT refusal,delivered_at IS NOT NULL FROM policy_operator_journal WHERE event_id=%s", (refused,)).fetchone()
+                for wanted in ((400, False), (400, True)):
+                    for _ in range(100):
+                        if delivery() == wanted:
+                            break
+                        time.sleep(0.2)
+                    assert delivery() == wanted, (delivery(), wanted)
+                    assert db.execute("SELECT service_event_refused(gen_random_uuid(),400)").fetchone() == (0 if wanted[1] else 1,)
+                    Audit.disliked = None
+                    db.execute("UPDATE policy_operator_journal SET refused_at=refused_at-interval '1 day' WHERE event_id=%s", (refused,))
+                print("PASS Audit gets what the installer changed, also after it refused the record once, and nothing about other changes")
 
                 # Old records end, and what Audit does not have stays
                 old = granted("old")
@@ -532,6 +555,7 @@ def main():
                     assert runtime.execute("SELECT service_records_prune()").fetchone() == (0,)
                 assert db.execute("SELECT array_agg(DISTINCT grant_id::text) FROM service_event").fetchone() == ([old],)
                 assert db.execute("SELECT count(*) FROM service_grant").fetchone() == kept
+                assert db.execute("SELECT count(*) FROM policy_operator_journal WHERE event_id IS NOT NULL").fetchone() == (2,)
                 Audit.away = False
                 print("PASS delivered records end after 7 days and withdrawn grants after 90, and an undelivered record stays")
 

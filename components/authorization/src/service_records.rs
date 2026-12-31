@@ -1,5 +1,5 @@
-//! Delivers the records about grants and refused calls to the Audit ledger of their organization, and deletes old ones
-//! (PRD 0100).
+//! Delivers the records about grants, refused calls and the installer's changes of permissions (PRD 0102) to the Audit
+//! ledger of their organization, and deletes old ones about grants and calls (PRD 0100).
 //!
 //! Configuration (all or none): FP_AUDIT_ORIGIN, FP_AUDIT_CA_FILE, FP_AUDIT_ISSUER and FP_AUDIT_KEY_FILE (Ed25519 PKCS#8
 //! PEM). Without it the records wait in the database.
@@ -64,7 +64,7 @@ impl Delivery {
                 Ok(BATCH) => continue,
                 Ok(_) => sleep(Duration::from_secs(2)).await,
                 Err(error) => {
-                    eprintln!("Audit delivery of grant records pending: {error}");
+                    eprintln!("Audit delivery of records pending: {error}");
                     sleep(Duration::from_secs(10)).await;
                 }
             }
@@ -79,7 +79,7 @@ impl Delivery {
             if refused(status) {
                 let aside: i64 = sqlx::query_scalar("SELECT service_event_refused($1::text::uuid,$2)").bind(&event.event_id)
                     .bind(i32::from(status.as_u16())).fetch_one(db).await?;
-                eprintln!("Audit refused the grant record {} with HTTP {status}. It is kept and sent again in a day. \
+                eprintln!("Audit refused the record {} with HTTP {status}. It is kept and sent again in a day. \
                     Records set aside now: {aside}", event.event_id);
                 continue;
             }

@@ -31,6 +31,16 @@ export function replacements(permissions: ReviewedPermission[]) {
 /** The earlier access was given again, but the new permissions that take its place were not. */
 export class ReplacementRefused extends Error {}
 
+/** How many connections to other applications wait for the answer about this plugin. */
+export function setAsideConnections(actions: ApplicationActions | undefined, plugin: string): number {
+  return actions?.setAsideConnections?.find(item => item.pluginId === plugin)?.count ?? 0
+}
+
+/** The plugins whose uninstallation set something aside that nobody answered for yet: access of people or connections. */
+export function unanswered(actions: ApplicationActions | undefined): string[] {
+  return [...new Set([...(actions?.setAside ?? []), ...(actions?.setAsideConnections ?? [])].map(item => item.pluginId))]
+}
+
 /**
  * The plugins that have permissions for people who lost an earlier one without getting the one that replaces it.
  * declined: an administrator decided not to give them.
@@ -52,10 +62,11 @@ export function unreplaced<T extends {pluginId: string; permissions: ReviewedPer
  */
 export async function applyAccessReview(organization: string, plugin: string, candidate: string,
   answer: {replace: boolean; restore: boolean | null}, signal: AbortSignal): Promise<void> {
-  let {revision, setAside} = await administration.applicationActions(organization, signal)
+  const current = await administration.applicationActions(organization, signal)
+  let {revision} = current
   const {restore} = answer
   const decide = async () => {
-    if (restore === null || !setAside.some(item => item.pluginId === plugin)) return false
+    if (restore === null || !unanswered(current).includes(plugin)) return false
     ;({revision} = await administration.decideSetAside(organization, plugin, candidate, restore, revision, crypto.randomUUID(), signal))
     return true
   }
