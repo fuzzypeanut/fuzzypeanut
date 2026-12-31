@@ -26,7 +26,10 @@ async fn pool(settings: PgPoolOptions) -> Result<PgPool> {
         .ssl_mode(PgSslMode::VerifyFull)
         // Planning the serving views takes 30 to 70 ms and running them 1 to 2 ms. By default PostgreSQL plans a
         // statement again for each of its first five uses on a connection, which every Shell catalog refresh waits for.
-        .options([("statement_timeout", "2500"), ("lock_timeout", "1500"), ("plan_cache_mode", "force_generic_plan")]);
+        // PostgreSQL expects 100 elements in every JSON array, so the questions of the administrative pages look expensive
+        // enough to be compiled first. That takes about 100 ms for an answer of 1 ms, again on every call, and more than a
+        // second above an expected cost of 500,000. They reach 440,000.
+        .options([("statement_timeout", "2500"), ("lock_timeout", "1500"), ("plan_cache_mode", "force_generic_plan"), ("jit", "off")]);
     settings.max_connections(SERVING_CONNECTIONS).acquire_timeout(Duration::from_secs(2))
         .after_release(|connection, _| Box::pin(tidy(connection)))
         .connect_with(options).await.map_err(unavailable)
@@ -1076,6 +1079,39 @@ mod tests {
             sqlx::query("DELETE FROM given_up").execute(&observer).await.unwrap();
         }
         sqlx::query("DROP TABLE given_up").execute(&observer).await.unwrap();
+    }
+
+    /// What the administrative pages ask, on a new database without statistics. One answer takes about 1 ms, and
+    /// about 100 ms if PostgreSQL compiles it first. The fastest of five calls counts, so that a busy host does not matter.
+    #[tokio::test]
+    #[ignore = "needs a PostgreSQL over TLS, see tests/run-pool.sh"]
+    async fn the_administrative_pages_get_their_answers_at_once() {
+        let pool = connect_serving().await.unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO registry_controller_key(issuer,organization,key_id,public_key,allow_catalog_admin)
+            VALUES ('gateway','org','key','pem',true)").execute(&pool).await.unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        let state = |operation| format!("SELECT registry_browser_install_state('org',gen_random_uuid(),'gateway','key','pem',
+            now()+interval '1 minute','{{\"operation\":\"{operation}\"}}',false)::text");
+        let signed = "'gateway','key','pem',now()+interval '1 minute'";
+        let mut questions: Vec<String> = ["install", "upgrade", "rollback", "enable"].map(state).into();
+        questions.extend([
+            format!("SELECT registry_browser_providers('org',{signed})::text"),
+            format!("SELECT registry_browser_sources('org',{signed})::text"),
+            format!("SELECT registry_browser_trust('org',{signed})::text"),
+            format!("SELECT plugins::text FROM registry_browser_approved_plugins('org',{signed})"),
+        ]);
+        for question in questions {
+            let mut fastest = Duration::MAX;
+            for _ in 0..5 {
+                let start = std::time::Instant::now();
+                let answer: Option<String> = sqlx::query_scalar(&question).fetch_one(&mut *connection).await.unwrap();
+                fastest = fastest.min(start.elapsed());
+                assert!(!answer.unwrap_or_default().contains("DENIED"), "{question}");
+            }
+            println!("{fastest:?} {question}");
+            assert!(fastest < Duration::from_millis(20), "{fastest:?} for {question}");
+        }
     }
 
     fn manifest() -> serde_json::Value {
