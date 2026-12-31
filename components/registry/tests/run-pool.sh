@@ -33,4 +33,4 @@ timeout 300 docker run --rm --name "$project-test" --network "${project}_postgre
     -w /src/components/registry "$rust" cargo test --locked --offline -j 4 -- --ignored | tee "$root/result"
 # A filter or a renamed attribute must not turn this into a run without tests.
 grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$root/result"
-echo 'PASS the Registry pool returns no connection inside a transaction'
+echo 'PASS the Registry pool returns no connection inside a transaction, and the administrative pages get their answers at once'
