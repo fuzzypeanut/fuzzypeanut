@@ -19,7 +19,7 @@ pub fn bounded(value: &str, length: usize) -> bool {
     !value.is_empty() && value.len() <= length && !value.chars().any(char::is_control)
 }
 
-fn permission(value: &str) -> bool {
+pub(crate) fn permission(value: &str) -> bool {
     bounded(value, 128) && value.contains(['.', '-'])
         && value.split(['.', '-']).all(|part| !part.is_empty()
             && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))
@@ -140,6 +140,29 @@ pub enum AccessChange {
     /// Admits an installed plugin's route actions into the organization (PRD 0031 increment 6) and, with a group,
     /// lets that group's current members open each route. Only `admit_actions` accepts it.
     AdmitActions { plugin: String, routes: Vec<RouteAction>, group_id: Option<String> },
+    /// One permission of a plugin for one member or one group, on the routes that need it (PRD 0102). Withdrawing it
+    /// ends every allow rule through which the member or group itself holds it.
+    Access { member_id: Option<Uuid>, group_id: Option<String>, action: String, owner: String,
+        #[serde(default)] route_ids: Vec<String>, assigned: bool },
+    /// The answer, given once, whether access that an uninstallation set aside returns. Only `admit_actions` accepts it.
+    DecideSetAside { plugin: String, actions: Vec<String>, restore: bool },
+    /// A release that splits or renames permissions: the holders of each old one get the new ones. Only
+    /// `admit_actions` accepts it.
+    ReplaceActions {
+        plugin: String,
+        replacements: Vec<Replacement>,
+        /// Changes no access: the replacement is only not proposed any more.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        decline: bool,
+    },
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Replacement {
+    pub from: String,
+    pub action: String,
+    pub route_id: String,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -326,8 +349,40 @@ impl Policy {
                 if !check.valid() { return false; }
                 !assigned || (self.entitlements.len()<20000 && self.permits(actor,&check,ceiling))
             }
-            // Admitted through `admit_actions` by plugin installers, never through application access.
-            AccessChange::AdmitActions {..} => false,
+            AccessChange::Access {member_id,group_id,action,owner,route_ids,assigned} => {
+                if !permission(action) || !permission(owner) || owner.starts_with("platform.")
+                    || !action.starts_with(&format!("{owner}.")) { return false; }
+                let known = match (member_id, group_id) {
+                    (Some(member), None) => *member != actor && self.members.contains_key(member),
+                    (None, Some(group)) => self.groups.contains_key(group),
+                    _ => false,
+                };
+                if !known || !assigned { return known; }
+                let checks: Vec<Check> = route_ids.iter().map(|route| Check {organization_id:org.into(),
+                    action:action.clone(),resource:self.route_resource(org,owner,route)}).collect();
+                if checks.is_empty() || checks.len()>MAX_PLUGIN_ACTIONS || !checks.iter().all(Check::valid)
+                    || !self.in_ceiling(action,ceiling) || !self.organization.allow.contains(action)
+                    || ceiling.deny.contains(action) || self.organization.deny.contains(action) { return false; }
+                // Whoever may install plugins may already give a group any admitted permission of a plugin
+                // (`admit_actions`), so that also returns a permission that the administrator has withdrawn from the
+                // own group. Everybody else gives only what they hold.
+                let holds = |policy: &Self, check: &Check| policy.permits(actor,check,ceiling);
+                let installs = || self.permits(actor,&crate::admin::organization_check(org,"platform.plugins.install"),ceiling)
+                    && ceiling.approves_application_actions()
+                    && self.application_actions.get(owner).is_some_and(|actions| actions.contains(action));
+                match (member_id, group_id) {
+                    (_, Some(group)) => self.application_scope(group).is_some()
+                        && (checks.iter().all(|check| holds(self,check)) || installs()),
+                    // The member's own scope also brings to life the member's other rules for this permission.
+                    (Some(member), _) => checks.iter().all(|check| holds(self,check))
+                        && self.entitlements.iter().filter(|rule| rule.actor_id==Some(*member) && rule.action==*action
+                            && rule.effect==Effect::Allow).all(|rule| holds(self,&Check {organization_id:org.into(),
+                                action:action.clone(),resource:rule.resource.clone()})),
+                    _ => false,
+                }
+            }
+            // Through `admit_actions` by plugin installers, never through application access.
+            AccessChange::AdmitActions {..} | AccessChange::DecideSetAside {..} | AccessChange::ReplaceActions {..} => false,
         }
     }
 
@@ -355,6 +410,62 @@ impl Policy {
             && (self.application_actions.len() < 256 || self.application_actions.contains_key(plugin))
             && group_id.as_deref().is_none_or(|group| self.application_scope(group).is_some()
                 && self.entitlements.len() + routes.len() <= 20000)
+    }
+
+    /// Whether an administrator who holds `platform.plugins.install` (checked by the caller) may answer for access that
+    /// was set aside. It returns only what administrators had given before, inside the present ceilings.
+    pub fn allows_set_aside_decision(plugin: &str, actions: &[String]) -> bool {
+        let prefix = format!("{plugin}.");
+        permission(plugin) && !plugin.starts_with("platform.") && actions.len() <= 128
+            && actions.iter().all(|action| permission(action) && action.starts_with(&prefix))
+    }
+
+    /// Whether these permissions may take the place of earlier ones: the new ones under the rules of an admission,
+    /// the old ones of the same plugin.
+    pub fn allows_replacement(&self, org: &str, plugin: &str, replacements: &[Replacement], ceiling: &Scope) -> bool {
+        let prefix = format!("{plugin}.");
+        let admission = AccessChange::AdmitActions {plugin: plugin.into(), group_id: None,
+            routes: replacements.iter().map(|item| RouteAction {action: item.action.clone(), route_id: item.route_id.clone()})
+                .collect()};
+        self.allows_action_admission(org, &admission, ceiling) && replacements.iter().all(|item|
+            permission(&item.from) && item.from.starts_with(&prefix) && item.from != item.action)
+    }
+
+    /// Whether an update by the installer may make these replacements without an administrator: also the earlier permissions
+    /// can be used now. Where the operator or the organization closed one, the new one stays closed until somebody decides.
+    pub fn allows_carry_over(&self, org: &str, plugin: &str, replacements: &[Replacement], ceiling: &Scope) -> bool {
+        self.allows_replacement(org, plugin, replacements, ceiling) && replacements.iter().all(|item|
+            self.in_ceiling(&item.from, ceiling) && !ceiling.deny.contains(&item.from)
+                && self.organization.allow.contains(&item.from) && !self.organization.deny.contains(&item.from))
+    }
+
+    pub fn holds_group(&self, actor: Uuid, group: &str) -> bool {
+        self.members.get(&actor).is_some_and(|member| member.group_ids.contains(group))
+    }
+
+    /// The members in a fixed order.
+    pub fn member_ids(&self) -> Vec<Uuid> {
+        let mut members: Vec<_> = self.members.keys().copied().collect();
+        members.sort_unstable();
+        members
+    }
+
+    /// The exact application permissions the group itself gives: permission, plugin and route or other resource.
+    pub fn group_access(&self, id: &str) -> Vec<(&str, &str, &str)> {
+        self.access(|rule| rule.group_id.as_deref() == Some(id))
+    }
+
+    /// The exact application permissions the member has without a group.
+    pub fn member_access(&self, id: Uuid) -> Vec<(&str, &str, &str)> {
+        self.access(|rule| rule.actor_id == Some(id) && !rule.action.starts_with("platform."))
+    }
+
+    fn access(&self, holder: impl Fn(&Entitlement) -> bool) -> Vec<(&str, &str, &str)> {
+        let mut access: Vec<_> = self.entitlements.iter()
+            .filter(|rule| holder(rule) && rule.effect == Effect::Allow)
+            .map(|rule| (rule.action.as_str(), rule.resource.owner.as_str(), rule.resource.id.as_str())).collect();
+        access.sort_unstable();
+        access
     }
 
     fn route_resource(&self, org: &str, plugin: &str, route: &str) -> Resource {
@@ -909,6 +1020,86 @@ mod tests {
         assert!(!allowed(&mut group, rule("readers", READ, "deny", false)), "group entitlement behind a deny");
         let mut shared = assigned(json!({}), "shared");
         assert!(allowed(&mut shared, rule("readers", READ, "allow", true)), "the actor already reaches it");
+    }
+
+    fn access(holder: Value, owner: &str, action: &str, routes: Value, assigned: bool) -> AccessChange {
+        let mut change = json!({"kind":"access","action":action,"owner":owner,"routeIds":routes,"assigned":assigned});
+        change.as_object_mut().unwrap().extend(holder.as_object().unwrap().clone());
+        serde_json::from_value(change).unwrap()
+    }
+
+    #[test]
+    fn access_is_given_only_by_who_holds_it_and_withdrawn_from_any_group() {
+        let calendar = "org.fuzzypeanut.calendar";
+        let mut policy = assigned(json!({}), "shared");
+        let group = |id: &str, action: &str, routes: Value, on: bool| access(json!({"groupId":id}), calendar, action, routes, on);
+        let member = |id: &str, action: &str, routes: Value, on: bool| access(json!({"memberId":id}), calendar, action, routes, on);
+        // MEMBER holds `read` on the route `shared` only.
+        assert!(allowed(&mut policy, group("readers", READ, json!(["shared"]), true)));
+        assert!(allowed(&mut policy, member(OTHER, READ, json!(["shared"]), true)));
+        for (change, reason) in [
+            (group("readers", READ, json!(["shared","private"]), true), "a route the actor does not reach"),
+            (group("readers", WRITE, json!(["shared"]), true), "a permission the actor does not hold"),
+            (group("readers", READ, json!([]), true), "no route"),
+            (group("ops", READ, json!(["shared"]), true), "group with reserved rules"),
+            (group("missing", READ, json!(["shared"]), true), "missing group"),
+            (group("missing", READ, json!([]), false), "missing group"),
+            (member(MEMBER, READ, json!(["shared"]), true), "the actor's own access"),
+            (member(MEMBER, READ, json!([]), false), "the actor's own access"),
+            (access(json!({"groupId":"readers"}), "org.example.notes", READ, json!(["shared"]), true), "another plugin's permission"),
+            (access(json!({"groupId":"ops"}), "platform.audit", "platform.audit.read", json!([]), false), "reserved permission"),
+            (access(json!({"groupId":"readers","memberId":OTHER}), calendar, READ, json!(["shared"]), true), "two holders"),
+            (access(json!({}), calendar, READ, json!(["shared"]), true), "no holder"),
+        ] {
+            assert!(!allowed(&mut policy, change), "{reason}");
+        }
+        for id in ["readers", "own", "ops"] {
+            assert!(allowed(&mut policy, group(id, READ, json!([]), false)), "{id}");
+        }
+        // The member's own scope would also bring this other rule to life.
+        let mut private = assigned(json!({}), "private");
+        assert!(!allowed(&mut private, member(OTHER, READ, json!(["shared"]), true)));
+    }
+
+    #[test]
+    fn an_installer_returns_a_permission_withdrawn_from_the_own_group() {
+        let actor = Uuid::parse_str(MEMBER).unwrap();
+        let organization = json!({"organizationId":"home","owner":"fp.authorization","type":"platform.organization",
+            "id":"home","capabilityVersion":"1.0.0"});
+        let mut policy: Policy = serde_json::from_value(json!({
+            "organization":{"allow":[READ,"platform.plugins.install"]},"groups":{"members":{}},
+            "members":{MEMBER:{"scopes":{"allow":["platform.plugins.install"]},"groupIds":["members"]}},
+            "application_actions":{"org.fuzzypeanut.calendar":[READ]},
+            "entitlements":[{"actorId":MEMBER,"effect":"allow","action":"platform.plugins.install","resource":organization}]
+        })).unwrap();
+        let give = || access(json!({"groupId":"members"}), "org.fuzzypeanut.calendar", READ, json!(["shared"]), true);
+        assert!(policy.allows_access_change(actor, "home", &give(), &approved_ceiling()));
+        policy.application_actions.clear();
+        assert!(!policy.allows_access_change(actor, "home", &give(), &approved_ceiling()), "not admitted");
+        policy.application_actions.insert("org.fuzzypeanut.calendar".into(), [READ.to_owned()].into());
+        policy.entitlements.clear();
+        assert!(!policy.allows_access_change(actor, "home", &give(), &approved_ceiling()), "no installer");
+    }
+
+    #[test]
+    fn set_aside_decisions_and_replacements_stay_inside_the_plugin() {
+        let notes = "org.example.notes";
+        let own = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        assert!(Policy::allows_set_aside_decision(notes, &own(&["org.example.notes.use"])));
+        assert!(!Policy::allows_set_aside_decision(notes, &own(&["org.example.notesx.use"])));
+        assert!(!Policy::allows_set_aside_decision("platform.audit", &own(&["platform.audit.read"])));
+        let policy = household(json!(["members"]), json!([]));
+        let replace = |from: &str, action: &str| policy.allows_replacement("home", notes,
+            &[Replacement {from: from.into(), action: action.into(), route_id: "workspace".into()}], &approved_ceiling());
+        assert!(replace("org.example.notes.use", "org.example.notes.read"));
+        assert!(!replace("org.example.notes.use", "org.example.notes.use"));
+        assert!(!replace("org.fuzzypeanut.calendar.personal", "org.example.notes.read"));
+        assert!(!replace("org.example.notes.use", "org.fuzzypeanut.calendar.personal"));
+        for change in [AccessChange::DecideSetAside {plugin: notes.into(), actions: vec![], restore: true},
+            AccessChange::ReplaceActions {plugin: notes.into(), replacements: vec![], decline: false}] {
+            let mut policy = household(json!(["members"]), json!([]));
+            assert!(!policy.allows_access_change(Uuid::parse_str(MEMBER).unwrap(), "home", &change, &approved_ceiling()));
+        }
     }
 
     fn approved_ceiling() -> Scope {

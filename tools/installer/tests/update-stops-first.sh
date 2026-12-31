@@ -42,7 +42,7 @@ step() { echo "$*" >>"$work/log"; }
 say() { :; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 for name in refuse_unfinished_restore require_images import_images secure_packages index_fingerprint secure_sources \
-    configure_source directory release_trust release_py administration_notice unpause_writers sync_secrets \
+    configure_source directory release_trust release_py administration_notice plan_access unpause_writers sync_secrets \
     installed_apps unapproved_notice operator; do eval "$name() { :; }"; done
 architecture() { echo amd64; }
 installer_revision() { echo 1.0.0; }

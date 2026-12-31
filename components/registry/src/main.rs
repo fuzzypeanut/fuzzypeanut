@@ -11,6 +11,8 @@ mod handoff;
 mod dependency;
 mod fetch;
 mod manifest;
+mod outbox;
+mod permission_events;
 mod services;
 mod signature;
 mod source;
@@ -109,6 +111,12 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             Ok(())
         }
         ["validate-local", path] => manifest::check_settings(&validate(&validator()?, path)?),
+        // For the plan of an update, before it stops anything. `catalog carried-permissions` decides by the same rule.
+        ["carried-permissions", running, grants, release] => {
+            let grants = serde_json::from_str(grants).map_err(|_| "INVALID_REQUEST")?;
+            println!("{}", manifest::carry_over(&read_json(running)?, &grants, &read_json(release)?));
+            Ok(())
+        }
         ["resolve-dependencies", paths @ ..] if (1..=128).contains(&paths.len()) => {
             let validator = validator()?;
             let manifests = paths.iter().map(|path| validate(&validator, path)).collect::<Result<Vec<_>, _>>()?;
@@ -141,7 +149,7 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             }
             Ok(())
         }
-        _ => Err("USAGE: fp-registry serve-handoff | watch-fetches | catalog ... | validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
+        _ => Err("USAGE: fp-registry serve-handoff | watch-fetches | catalog ... | validate-local MANIFEST | carried-permissions RUNNING GRANTS_JSON RELEASE | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
     }
 }
 

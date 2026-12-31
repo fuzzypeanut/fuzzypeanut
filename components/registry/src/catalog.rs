@@ -327,6 +327,9 @@ async fn approve(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64
         WHERE organization=$1 AND plugin=$2 AND confirmed_at IS NOT NULL AND completed_at IS NULL)")
         .bind(org).bind(&plugin).fetch_one(&mut *tx).await.map_err(unavailable)?;
     if purging { return Err("PURGE_PENDING"); }
+    let permissions: bool = sqlx::query_scalar("SELECT registry_permissions_pending($1,$2)")
+        .bind(org).bind(&plugin).fetch_one(&mut *tx).await.map_err(unavailable)?;
+    if permissions { return Err("PERMISSIONS_PENDING"); }
     check_release_change(&mut tx, org, &plugin, digest, arch, &manifest, operation).await?;
     if !matches!(operation, ReleaseApproval::Install) {
         sqlx::query("INSERT INTO registry_release_transition VALUES ($1,$2) ON CONFLICT DO NOTHING")
@@ -831,9 +834,10 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
     id(org)?;
     id(plugin)?;
     let accepted = serde_json::from_str(accepted).map_err(|_| "INVALID_REQUEST")?;
-    let (generation, manifest, approval, trust) = sqlx::query_as::<_, (i64, Value, sqlx::types::Json<Approval>, Value)>("
-        SELECT o.generation,c.manifest,jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs),a.trust
+    let (generation, running, manifest, approval, trust) = sqlx::query_as::<_, (i64, Value, Value, sqlx::types::Json<Approval>, Value)>("
+        SELECT o.generation,r.manifest,c.manifest,jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs),a.trust
         FROM registry_approval p JOIN registry_organization o USING (organization)
+        JOIN registry_candidate r ON r.digest=p.candidate AND r.architecture=p.architecture
         JOIN registry_candidate c ON c.plugin=p.plugin AND c.architecture=p.architecture
         CROSS JOIN registry_authority a
         WHERE p.organization=$1 AND p.plugin=$2 AND c.digest=$3 AND c.architecture=$4 AND NOT pg_is_in_recovery()")
@@ -842,7 +846,7 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
     if generation != expected { return Err("STALE_GENERATION"); }
     if signature::verify(manifest.clone(), trust)? != digest { return Err("ARTIFACT_MISMATCH"); }
     version::check_sdks(&manifest)?;
-    crate::source_install::check_replacement(&manifest, approval.0, &accepted)?;
+    let grants = crate::source_install::check_replacement(&running, &manifest, approval.0, &accepted)?;
     // The candidate cannot run without these. `missing` are those that are disabled or not installed now.
     let requires: Vec<&str> = items(&manifest["dependencies"]).filter(|dependency| dependency["optional"] == false)
         .filter_map(|dependency| dependency["id"].as_str()).collect();
@@ -850,7 +854,25 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
         SELECT required FROM unnest($2::text[]) required WHERE NOT EXISTS (
             SELECT FROM registry_approval p WHERE p.organization=$1 AND p.plugin=required)")
         .bind(org).bind(&requires).fetch_all(db).await.map_err(unavailable)?;
-    Ok(json!({"candidate":digest, "requires":requires, "missing":missing}))
+    Ok(json!({"candidate":digest, "grants":grants, "requires":requires, "missing":missing}))
+}
+
+/// PRD 0102: what an update carries over from the release of PLUGIN that ORG approved to the staged candidate DIGEST. The
+/// read changes no access. PERMISSIONS_PENDING: Authorization has not confirmed every event of the plugin yet, and a late
+/// one could undo the answer.
+async fn carried_permissions(db: &PgPool, org: &str, plugin: &str, digest: &str, arch: &str) -> Result<Value> {
+    id(org)?;
+    id(plugin)?;
+    let (running, grants, release, pending) = sqlx::query_as::<_, (Value, sqlx::types::Json<BTreeSet<String>>, Value, bool)>("
+        SELECT r.manifest,p.grants,c.manifest,EXISTS (SELECT FROM registry_permission_event e
+            WHERE e.organization=p.organization AND e.plugin=p.plugin AND e.delivered_at IS NULL)
+        FROM registry_approval p JOIN registry_candidate r ON r.digest=p.candidate AND r.architecture=p.architecture
+        JOIN registry_candidate c ON c.plugin=p.plugin AND c.architecture=p.architecture
+        WHERE p.organization=$1 AND p.plugin=$2 AND c.digest=$3 AND c.architecture=$4 AND NOT pg_is_in_recovery()")
+        .bind(org).bind(plugin).bind(digest).bind(arch).fetch_optional(db).await.map_err(unavailable)?
+        .ok_or("CANDIDATE_UNKNOWN")?;
+    if pending { return Err("PERMISSIONS_PENDING"); }
+    Ok(crate::manifest::carry_over(&running, &grants.0, &release))
 }
 
 /// PRD 0095 R-20: enabling the disabled PLUGIN will start the staged candidate DIGEST instead of its last release. It
@@ -1043,13 +1065,14 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             check_replacement(&db, org, plugin, digest, arch, generation(expected)?, accepted.first().unwrap_or(&"[]")).await,
         ["check-replacement-selections", org, arch, expected, staged @ ..] =>
             check_replacement_selections(&db, org, arch, generation(expected)?, staged).await,
+        ["carried-permissions", org, plugin, digest, arch] => carried_permissions(&db, org, plugin, digest, arch).await,
         ["replace-disabled", org, plugin, digest, arch] => replace_disabled(&db, org, plugin, digest, arch).await,
         ["replacement-plan", org, target, arch, changes @ ..] => replacement_plan(&db, org, target, arch, changes).await,
         ["native-installs", org, target] => native_installs(&db, org, target).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|service-providers|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|check-replacement-selections|replace-disabled|generation"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|service-providers|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|check-replacement-selections|carried-permissions|replace-disabled|generation"),
     }
 }
 

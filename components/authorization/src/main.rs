@@ -1,7 +1,9 @@
 mod appearance;
 mod admin;
+mod carry_over;
 mod connections;
 mod group_membership;
+mod lifecycle;
 mod policy;
 mod pool;
 mod settings;
@@ -217,6 +219,8 @@ async fn main() -> Result<()> {
         ["workload-key", action, actor, issuer, key] =>
             trust::manage(&db, action, actor, issuer, Path::new(key)).await?,
         ["install-policy", args @ ..] => install(&db, args).await?,
+        ["carry-permissions", actor, org, plugin, release, replacements] =>
+            carry_over::run(&db, actor, org, plugin, release, replacements).await?,
         [] | ["serve"] => {
             let trust_file = env::var("FP_WORKLOAD_TRUST_FILE").context("FP_WORKLOAD_TRUST_FILE required")?;
             let trust = Trust::load(Path::new(&trust_file))?;
@@ -245,7 +249,9 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/groups", get(admin::groups).post(admin::create).put(admin::set_membership).delete(admin::remove))
                 .route("/internal/v1/authorization/group-permissions", get(admin::group_rules))
                 .route("/internal/v1/authorization/application-access", get(admin::application_access).put(admin::change_access))
-                .route("/internal/v1/authorization/application-actions", get(admin::application_actions).put(admin::admit_actions))
+                .route("/internal/v1/authorization/application-actions", get(admin::application_actions).put(admin::admit_actions)
+                    // Up to 64 replacements, each with two permissions and a route.
+                    .layer(DefaultBodyLimit::max(32 * 1024)))
                 .route("/internal/v1/authorization/appearance", get(appearance::current))
                 .route("/internal/v1/authorization/server-sign-in-access", post(admin::server_sign_in_access)
                     .layer(axum::extract::DefaultBodyLimit::max(24*1024)))
@@ -266,6 +272,8 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/service-grants", get(service_grants::list).post(service_grants::request))
                 .route("/internal/v1/authorization/service-grants/confirm", post(service_grants::confirm))
                 .route("/internal/v1/authorization/service-grants/withdraw", post(service_grants::withdraw))
+                .route("/internal/v1/authorization/permission-events", post(lifecycle::report)
+                    .layer(DefaultBodyLimit::max(320 * 1024)))
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), application_access: tokio::sync::Semaphore::new(application_access::QUESTIONS), application_access_workloads: Default::default(), service_gateway: tokio::sync::Semaphore::new(service_calls::GATEWAY), service_questions: tokio::sync::Semaphore::new(service_calls::QUESTIONS), service_workloads: Default::default(), sharing_broker: sharing::Broker::configured()? }));
             // The service answers without Audit. What it has to tell waits in the database.
@@ -277,7 +285,7 @@ async fn main() -> Result<()> {
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             connections::bind(addr, tls).serve(app.into_make_service()).await?;
         }
-        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
+        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]|carry-permissions ACTOR ORG PLUGIN RELEASE REPLACEMENTS]"),
     }
     Ok(())
 }

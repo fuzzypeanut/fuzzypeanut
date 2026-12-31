@@ -323,6 +323,57 @@ pub async fn administration(State(db): State<PgPool>, headers: HeaderMap, bytes:
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reader {
+    organization: String,
+    actor: String,
+    /// The plugin whose confirmed release is asked for, instead of all installed plugins.
+    #[serde(default)]
+    release: Option<String>,
+}
+
+/// The installed plugins of the organization, also disabled ones, with the permissions that they define and the routes
+/// that each opens. The Gateway asks after Authorization allowed the administrator to manage or review access.
+pub async fn permissions(State(db): State<PgPool>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let denied = || reply(StatusCode::FORBIDDEN,json!({"code":"ACCESS_DENIED"}));
+    let unavailable = || reply(StatusCode::SERVICE_UNAVAILABLE,json!({"code":"CATALOG_UNAVAILABLE"}));
+    let command = match serde_json::from_slice::<Reader>(&bytes) {
+        Ok(command) if id(&command.organization).is_ok() && uuid(&command.actor)
+            && command.release.as_deref().is_none_or(|plugin| id(plugin).is_ok()) => command,
+        _ => return reply(StatusCode::BAD_REQUEST,json!({"code":"INVALID_REQUEST"})),
+    };
+    let hash = digest(&SHA256,&bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    let signed = Request {organization:command.organization.clone(),request:"permission-catalog".into(),fence:hash};
+    let signer = match authenticate(&db,&headers,&signed,"registry:catalog-admin").await {
+        Ok(Some(signer)) => signer,
+        Ok(None) => return denied(),
+        Err(_) => return unavailable(),
+    };
+    let Ok(expiry) = i64::try_from(signer.expires) else { return denied(); };
+    if let Some(plugin) = command.release {
+        let release: Result<Option<Value>,_> = sqlx::query_scalar(
+            "SELECT registry_permission_release($1,$2,$3,$4,$5,to_timestamp($6::bigint))")
+            .bind(command.organization).bind(plugin).bind(signer.issuer).bind(signer.key_id).bind(signer.public_key).bind(expiry)
+            .fetch_one(&db).await;
+        return match release {
+            Ok(Some(release)) if release.get("defined").is_some() => reply(StatusCode::OK,release),
+            Ok(Some(_)) => reply(StatusCode::NOT_FOUND,json!({"code":"NO_RELEASE"})),
+            Ok(None) => denied(),
+            Err(_) => unavailable(),
+        };
+    }
+    let plugins: Result<Option<Value>,_> = sqlx::query_scalar(
+        "SELECT registry_permission_catalog($1,$2,$3,$4,to_timestamp($5::bigint))")
+        .bind(command.organization).bind(signer.issuer).bind(signer.key_id).bind(signer.public_key).bind(expiry)
+        .fetch_one(&db).await;
+    match plugins {
+        Ok(Some(plugins)) => reply(StatusCode::OK,json!({"plugins":plugins})),
+        Ok(None) => denied(),
+        Err(_) => unavailable(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::approved_inputs;

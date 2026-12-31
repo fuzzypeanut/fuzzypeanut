@@ -79,6 +79,18 @@ impl Broker {
         Ok(self.accounts(ids, None, false, false).await?.into_iter().map(|entry| (entry.id, entry.display_name)).collect())
     }
 
+    /// The display names of these accounts, as far as Identity gives them within its time limit.
+    pub(crate) async fn member_names(&self, ids: &[Uuid]) -> HashMap<Uuid, String> {
+        let mut names = HashMap::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        for part in ids.chunks(100) {
+            let Ok(Ok(accounts)) = tokio::time::timeout_at(deadline, self.accounts(part, None, false, false)).await
+                else { break };
+            names.extend(accounts.into_iter().map(|entry| (entry.id, entry.display_name)));
+        }
+        names
+    }
+
     async fn accounts(&self, ids: &[Uuid], query: Option<&str>, email: bool, username: bool) -> Result<Vec<AccountName>> {
         if ids.is_empty() { return Ok(Vec::new()); }
         let body = json!({"accountIds":ids,"query":query,"email":email,"username":username});

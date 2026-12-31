@@ -11,7 +11,9 @@ controller's provisioning does (live_provisioning.sh opens them). Run by run-sou
 import base64
 import copy
 import hashlib
+import http.server
 import json
+import ssl
 import subprocess
 import sys
 import threading
@@ -27,8 +29,10 @@ sys.path.insert(0, "/tests")
 import sources as s  # noqa: E402  (the shared package and index helpers; the `install` phase runs no checks)
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat  # noqa: E402
+from cryptography.hazmat.primitives.serialization import (  # noqa: E402
+    Encoding, NoEncryption, PrivateFormat, PublicFormat)
 from psycopg import connect  # noqa: E402
+from psycopg.errors import RaiseException  # noqa: E402
 
 ORG = "org-install"
 ACTOR = str(uuid.uuid4())
@@ -56,8 +60,15 @@ def pem(key, path):
 
 
 def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False,
-            key_id=KEY_ID, settings=(), configuration=False):
+            key_id=KEY_ID, settings=(), configuration=False, defines=(), named=None, renamed=None):
     def mutate(manifest):
+        if renamed:
+            changed = json.loads(json.dumps(manifest).replace(f'"{plugin}.read"', f'"{plugin}.{renamed}"'))
+            manifest.clear()
+            manifest.update(changed)
+        manifest["permissions"]["definitions"][0].update(named or {})
+        manifest["permissions"]["definitions"] += [
+            {"id": f"{plugin}.{name}", "description": f"Fixture permission {name}"} for name in defines]
         if settings is None:
             manifest.pop("settings", None)
         else:
@@ -317,9 +328,50 @@ withdrawn = package("org.example.withdrawn", "1.0.0")
 write_index([notes, heavy, forged, withdrawn], serial=1, revoked={("org.example.withdrawn", "1.0.0")})
 s.catalog("source", "add", SOURCE, f"file://{s.SOURCES}/{SOURCE}/", s.FINGERPRINT)
 
+REPORTER = Ed25519PrivateKey.generate()
+(WORK / "reporter.pem").write_bytes(REPORTER.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+
+
+class Authorization(http.server.BaseHTTPRequestHandler):
+    """Takes a report with the proof that Authorization requires for exactly this body, unless it is stopped."""
+    events = []
+    stopped = refusing = None
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        header, claims, signature = self.headers["Authorization"].removeprefix("Bearer ").split(".")
+        REPORTER.public_key().verify(base64.urlsafe_b64decode(signature + "=="), f"{header}.{claims}".encode())
+        claims, event = json.loads(base64.urlsafe_b64decode(claims + "==")), json.loads(body)
+        now = int(time.time())
+        valid = (self.path == "/internal/v1/authorization/permission-events" and claims["aud"] == "fp.authorization"
+                 and claims["iss"] == claims["sub"] == "fixture-registry-permissions"
+                 and claims["scope"] == "authorization:permission-lifecycle"
+                 and claims["organization_id"] == event["organizationId"]
+                 and claims["command_digest"] == s.encoded(hashlib.sha256(body).digest())
+                 and claims["iat"] <= now < claims["exp"] <= claims["iat"] + 5)
+        status = 503 if Authorization.stopped else 409 if event["pluginId"] == Authorization.refusing else 200
+        if valid and status == 200:
+            Authorization.events.append(event)
+        self.send_response(status if valid else 401)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
+
+
+authorization = http.server.ThreadingHTTPServer(("127.0.0.1", 8451), Authorization)
+receiver_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+receiver_tls.load_cert_chain("/run/fp/tls.crt", "/run/fp/tls.key")
+authorization.socket = receiver_tls.wrap_socket(authorization.socket, server_side=True)
+threading.Thread(target=authorization.serve_forever, daemon=True).start()
+
+
 def serve():
     return subprocess.Popen([s.REGISTRY, "serve-handoff"], env=dict(s.ENVIRONMENT["runtime"],
-        FP_REGISTRY_LISTEN="127.0.0.1:8448", FP_REGISTRY_NATIVE_INSTALL_TARGET="compose", FP_REGISTRY_PACKAGE_ARCH="amd64"),
+        FP_REGISTRY_LISTEN="127.0.0.1:8448", FP_REGISTRY_NATIVE_INSTALL_TARGET="compose", FP_REGISTRY_PACKAGE_ARCH="amd64",
+        FP_AUTHORIZATION_ORIGIN="https://localhost:8451", FP_AUTHORIZATION_CA_FILE="/fixture/ca.crt",
+        FP_AUTHORIZATION_ISSUER="fixture-registry-permissions", FP_AUTHORIZATION_KEY_FILE=str(WORK / "reporter.pem")),
         stdout=open(WORK / "registry.log", "a"), stderr=subprocess.STDOUT)
 
 
@@ -380,7 +432,7 @@ try:
     assert summary["state"] == "ready" and summary["candidate"] == notes.candidate, summary
     assert summary["manifestDigest"] == notes.entry["manifest"]["digest"] and summary["frontend"] is True
     assert summary["permissions"] == [{"id": "org.example.notes.read", "optional": False,
-                                       "description": "Read calendars"}], summary["permissions"]
+                                       "description": "Read calendars", "name": None, "replaces": []}], summary["permissions"]
     assert summary["providers"] == []
     assert summary["provisioning"] == {"required": False, "available": True}
     assert summary["routes"] and summary["egress"] == [] and summary["secrets"] == []
@@ -456,7 +508,7 @@ try:
     print("PASS progress is read by request ID and reaches active after the (test adapter) activation")
 
     # Upgrade: a new index revokes the installed version and offers 1.1.0.
-    notes2 = package("org.example.notes", "1.1.0")
+    notes2 = package("org.example.notes", "1.1.0", named={"name": "Read notes", "replaces": ["org.example.notes.use"]})
     write_index([notes, notes2, heavy, forged, withdrawn], serial=2,
                 revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
     # Harness marker: the hourly refresh limit is moved back instead of waiting an hour.
@@ -634,11 +686,21 @@ try:
             "JOIN registry_intent i USING (organization,request_id) WHERE i.organization=%s AND i.plugin=%s "
             "ON CONFLICT (organization,request_id,target) DO UPDATE SET state='cleaned'", (ORG, plugin))
 
+    def reported(plugin):
+        """What Authorization learned about the plugin, once nothing is waiting, without releases that withdraw nothing."""
+        until(lambda: not sql("SELECT 1 FROM registry_permission_event WHERE plugin=%s AND delivered_at IS NULL", (plugin,)),
+              f"the delivery of the permission events of {plugin}", timeout=20)
+        return [(event["kind"], event["installation"], event["withdrawn"], event["defined"])
+                for event in Authorization.events if event["pluginId"] == plugin
+                and (event["kind"] != "released" or event["withdrawn"])]
+
     def uninstall(plugin, request, *options):
         cleaned(plugin)
         generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
         assert s.catalog("uninstall-retain", ORG, plugin, request, "compose", generation, *options) == \
             {"state": "uninstalled", "data": "retained"}
+        if not Authorization.stopped:
+            reported(plugin)
 
     def reinstall(refused=False):
         item = offer("org.example.notes")
@@ -662,7 +724,33 @@ try:
     def history():
         return sql("SELECT count(*) FROM registry_intent WHERE organization=%s AND plugin='org.example.notes'",
                    (ORG,))[0][0]
+    # PRD 0102: with Authorization stopped, the uninstallation completes and nothing can be installed until it knows.
+    Authorization.stopped = True
     uninstall("org.example.notes", "notes-retained")
+    item = offer("org.example.notes")
+    assert (item["installedVersion"], item["operation"]) == (None, None), item
+    status, reviewed = review(notes2)
+    assert call(confirm("install", notes2, reviewed)) == (409, {"code": "OPERATION_CONFLICT"})
+    (WORK / "early.json").write_text(json.dumps({"grants": ["org.example.notes.read"], "frontend": True}))
+    s.catalog("approve", ORG, notes2.candidate, "amd64",
+              sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0],
+              WORK / "early.json", error="PERMISSIONS_PENDING")
+    try:
+        sql("INSERT INTO registry_intent SELECT organization,'early',plugin,candidate,architecture,organization_generation+1,"
+            "trust_generation,snapshot FROM registry_intent WHERE organization=%s AND plugin='org.example.notes' LIMIT 1", (ORG,))
+        raise AssertionError("an intent was written before Authorization knew of the uninstallation")
+    except RaiseException:
+        pass
+    assert not [event for event in Authorization.events if event["pluginId"] == "org.example.notes"]
+    # A plugin whose report is refused holds back only itself.
+    Authorization.stopped, Authorization.refusing = None, "org.example.notes"
+    sql("INSERT INTO registry_permission_event(organization,plugin,kind,installation,withdrawn,defined) "
+        "VALUES(%s,'org.example.other','purged',1,'{org.example.other.read}','{}')", (ORG,))
+    assert reported("org.example.other") == [("purged", 1, ["org.example.other.read"], [])]
+    Authorization.refusing = None
+    assert reported("org.example.notes") == [("uninstalled", 1, ["org.example.notes.read"], [])]
+    print("PASS an uninstallation is reported to Authorization, also after it was stopped, and until then every way to "
+          "install the plugin again is refused")
     before = history()
     retained = reinstall()
     assert history() == before + 1, "the earlier intents stay as history"
@@ -671,9 +759,42 @@ try:
     print("PASS after a retained uninstall, the Available view offers the plugin again and its reinstallation is "
           "approved, given an intent and activated; the earlier intents stay")
 
+    # PRD 0102 PP-01: the permissions of the installed plugins, also of a disabled one, and of no uninstalled one.
+    def permissions(plugin):
+        status, answer = post("catalog/permissions", {}, "permission-catalog", ORG)
+        assert status == 200, answer
+        return next((item for item in answer["plugins"] if item["pluginId"] == plugin), None)
+    described = {"pluginId": "org.example.notes", "name": notes2.manifest["name"], "version": "1.1.0", "state": "active",
+                 "candidate": notes2.candidate,
+                 "permissions": [{"id": "org.example.notes.read", "name": "Read notes", "description": "Read calendars",
+                                  "replaces": ["org.example.notes.use"], "routes": [route["id"] for route in notes2.manifest["registrations"]["routes"]]}]}
+    assert permissions("org.example.notes") == described, permissions("org.example.notes")
+    assert post("catalog/permissions", {}, "catalog-admin", ORG)[0] == 403
+    assert post("catalog/permissions", {}, "permission-catalog", "another-org")[0] == 403
+    # The confirmed release says from its signed package which permission replaces which.
+    reported("org.example.notes")
+    status, release = post("catalog/permissions", {"release": "org.example.notes"}, "permission-catalog", ORG)
+    assert (status, release) == (200, {"candidate": notes2.candidate, "reported": True, "defined": ["org.example.notes.read"], "replacements": [
+        {"from": "org.example.notes.use", "action": "org.example.notes.read", "routeId": route}
+        for route in described["permissions"][0]["routes"]]}), release
+    # While Authorization has yet to learn an event, the release says so.
+    Authorization.stopped = True
+    late = sql("UPDATE registry_permission_event SET delivered_at=NULL WHERE plugin='org.example.notes' RETURNING id")
+    assert late and post("catalog/permissions", {"release": "org.example.notes"}, "permission-catalog", ORG)[1]["reported"] is False
+    sql("UPDATE registry_permission_event SET delivered_at=clock_timestamp() WHERE plugin='org.example.notes'")
+    Authorization.stopped = None
+    assert post("catalog/permissions", {"release": "org.example.absent"}, "permission-catalog", ORG)[0] == 404
+    assert post("catalog/permissions", {"release": "org.example.notes"}, "catalog-admin", ORG)[0] == 403
     generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
     s.catalog("revoke-approval", ORG, "org.example.notes", generation)
+    assert permissions("org.example.notes") == {**described, "state": "disabled"}
+    status, view = post("catalog/install", {"operation": "enable"}, "catalog-install", ORG)
+    [listed_] = [item["permissions"] for item in view["packages"] if item["pluginId"] == "org.example.notes"]
+    assert listed_ == [{"id": "org.example.notes.read", "optional": False, "description": "Read calendars", "name": "Read notes",
+                        "replaces": ["org.example.notes.use"], "routes": described["permissions"][0]["routes"]}], listed_
+    print("PASS the permissions of installed and disabled plugins are listed with their names and routes, for one organization")
     uninstall("org.example.notes", "notes-purged")
+    assert permissions("org.example.notes") is None
     owner = Ed25519PrivateKey.generate()
     public = s.encoded(owner.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
     assert s.catalog("purge", "bind-owner", ORG, "registration", "org.example.notes", "notes-scope", public) == \
@@ -681,6 +802,8 @@ try:
     prepared = s.catalog("purge", "prepare", ORG, "notes-purge", "org.example.notes", "notes-purged", "notes-scope")
     (WORK / "purge.json").write_text(json.dumps(prepared))
     assert s.catalog("purge", "confirm", ORG, "notes-purge", WORK / "purge.json")["state"] == "confirmed"
+    assert reported("org.example.notes")[1:] == [("uninstalled", 2, ["org.example.notes.read"], []),
+                                                 ("purged", 2, ["org.example.notes.read"], [])]
     assert reinstall(refused=True) == (409, {"code": "OPERATION_CONFLICT"}), "a confirmed purge holds the plugin"
     signature = owner.sign(f"fp.retained-purge.v1/deleted/{prepared['planHash']}".encode())
     (WORK / "receipt.json").write_text(json.dumps({"planHash": prepared["planHash"], "signature": s.encoded(signature)}))
@@ -929,7 +1052,7 @@ try:
     # also holds in the emergency of R-18, when the publisher key of the earlier release was revoked after the disablement.
     third_key = Ed25519PrivateKey.generate()
     third = {"key": third_key, "key_id": "org.example.install-key-3"}
-    vault3 = package("org.example.vault", "1.0.2", **third)
+    vault3 = package("org.example.vault", "1.0.2", **third, renamed="open", named={"replaces": ["org.example.vault.read"]})
     vault_reader3 = package("org.example.vaultreader", "1.0.2", dependencies=needs_vault, secrets=["api-token"], **third)
     vault_early = package("org.example.vault", "0.9.0", **third)
     unrelated = package("org.example.unrelated", "1.0.0", **third)
@@ -983,19 +1106,39 @@ try:
     assert (plan["absent"], plan["generation"]) == ([dependent, "org.example.never"], revision), plan
     for item in (vault3, vault_reader3, vault_early):
         assert stage(item) == item.candidate
-    assert s.catalog("check-replacement", ORG, vault_id, vault3.candidate, "amd64", revision) == \
-        {"candidate": vault3.candidate, "requires": [], "missing": []}
+    # The permission that replaces an approved one is approved with it.
+    checked = s.catalog("check-replacement", ORG, vault_id, vault3.candidate, "amd64", revision)
+    assert checked == {"candidate": vault3.candidate, "grants": [f"{vault_id}.open"], "requires": [], "missing": []}, checked
+    # PRD 0102: what the update may carry over, once Authorization knows every earlier event of the plugin.
+    routes = [route["id"] for route in vault3.manifest["registrations"]["routes"]]
+    carried = {"review": False, "replacements": [{"from": f"{vault_id}.read", "fromRouteId": route,
+                                                  "action": f"{vault_id}.open", "routeId": route} for route in routes]}
+    reported(vault_id)
+    assert s.catalog("carried-permissions", ORG, vault_id, vault3.candidate, "amd64") == carried
+    s.catalog("carried-permissions", ORG, vault_id, vault_reader3.candidate, "amd64", error="CANDIDATE_UNKNOWN")
+    Authorization.stopped = True
+    assert sql("UPDATE registry_permission_event SET delivered_at=NULL WHERE plugin=%s RETURNING id", (vault_id,))
+    s.catalog("carried-permissions", ORG, vault_id, vault3.candidate, "amd64", error="PERMISSIONS_PENDING")
+    sql("UPDATE registry_permission_event SET delivered_at=clock_timestamp() WHERE plugin=%s", (vault_id,))
+    Authorization.stopped = None
     s.catalog("replace-disabled", ORG, vault_id, vault3.candidate, "amd64", error="DISABLE_REQUIRED")
     s.catalog("replace-disabled", ORG, dependent, vault3.candidate, "amd64", error="OPERATION_UNKNOWN")
     s.catalog("replace-disabled", ORG, reader_id, vault3.candidate, "amd64", error="CANDIDATE_UNKNOWN")
     assert s.catalog("replace-disabled", ORG, reader_id, vault_reader3.candidate, "amd64") == \
         {"candidate": vault_reader3.candidate}
     # The disabled consumer requires the provider, which this update replaces.
-    grants = {item["pluginId"]: json.dumps(item["grants"]) for item in plan["retire"]}
     revision = s.catalog("revoke-approval", ORG, vault_id, revision)["generation"]
     s.catalog("uninstall-retain", ORG, vault_id, "update-vault", "compose", revision, error="DEPENDENCY_IN_USE")
+    known = reported(vault_id)
     uninstall(vault_id, "update-vault", "--replacing")
-    operator_install(vault3, "--replacement", vault3.candidate, grants[vault_id])
+    assert reported(vault_id) == known, "nobody loses access by a platform update"
+    operator_install(vault3, "--replacement", vault3.candidate, json.dumps(checked["grants"]))
+    # The Shell can still offer the replacement.
+    assert sql("SELECT grants FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, vault_id)) == \
+        [([f"{vault_id}.open"],)]
+    status, offered = post("catalog/permissions", {"release": vault_id}, "permission-catalog", ORG)
+    assert status == 200 and offered["replacements"] == [
+        {key: item[key] for key in ("from", "action", "routeId")} for item in carried["replacements"]], offered
     assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id)), \
         "the update does not switch a disabled application on"
     assert offer(reader_id)["disabled"] is True
@@ -1024,7 +1167,7 @@ try:
     # The other way round: with its required provider disabled, a consumer cannot be installed again.
     revision = disable(vault_id)
     assert s.catalog("check-replacement", ORG, reader_id, vault_reader3.candidate, "amd64", revision) == \
-        {"candidate": vault_reader3.candidate, "requires": [vault_id], "missing": [vault_id]}
+        {"candidate": vault_reader3.candidate, "grants": [f"{reader_id}.read"], "requires": [vault_id], "missing": [vault_id]}
     s.catalog("replace-disabled", ORG, vault_id, vault_early.candidate, "amd64", error="INCOMPATIBLE_UPGRADE")
     s.catalog("replace-disabled", ORG, vault_id, vault2.candidate, "amd64", error="PUBLISHER_UNTRUSTED")
     # The consumer stays enabled without serving. That stops neither an unrelated installation nor its provider.
@@ -1112,7 +1255,7 @@ try:
     # PRD 0066 S-2 and S-3: a package admitted without a settings declaration and with a route on the withdrawn
     # configuration contract keeps its whole life cycle, while no route admits another one with either. Only the third
     # key is still trusted here.
-    legacy = package("org.example.legacy", "1.0.0", settings=None, configuration=True, **third)
+    legacy = package("org.example.legacy", "1.0.0", settings=None, configuration=True, defines=["share"], **third)
     declaring = package("org.example.legacy", "1.1.0", **third)
     silent = package("org.example.legacy", "1.2.0", settings=None, **third)
     configured = package("org.example.legacy", "1.3.0", configuration=True, **third)
@@ -1227,6 +1370,18 @@ try:
     assert status == 200 and reply["candidate"] == declaring.candidate, reply
     running = run_change("upgrade", declaring, running)
     running = run_change("rollback", legacy, running)
+    read, share = "org.example.legacy.read", "org.example.legacy.share"
+    assert reported("org.example.legacy") == [("released", 1, [share], [read]), ("rolledBack", 1, [], [read, share])]
+    # An upgrade that withdraws nothing says what the new release defines.
+    assert any(event["kind"] == "released" and event["withdrawn"] == [] and event["defined"] == [f"{reader_id}.read"]
+               for event in Authorization.events if event["pluginId"] == reader_id), Authorization.events
+    # Upgrade or rollback is told by the precedence of the versions, not by their text.
+    ascending = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11",
+                 "1.0.0-dev.9", "1.0.0-dev.10", "1.0.0-rc.1", "1.0.0-rc-1", "1.0.0", "1.8.0", "1.9.0", "1.10.0", "2.0.0-1", "2.0.0"]
+    order = sql("SELECT a,b,registry_version_newer(a,b) FROM unnest(%s::text[]) a, unnest(%s::text[]) b", (ascending, ascending))
+    assert len(order) == len(ascending) ** 2
+    assert all(newer == (ascending.index(a) > ascending.index(b)) for a, b, newer in order), order
+    print("PASS a change of the release is an upgrade or a rollback by the precedence of Semantic Versioning")
     unaffected()
     disable_legacy()
     run_change("enable", legacy, running)
@@ -1240,6 +1395,8 @@ try:
             (s.STORE / hex_).write_bytes(other.blobs[hex_])
     disable_legacy()
     uninstall("org.example.legacy", "remove-legacy")
+    assert reported("org.example.legacy")[2:] == [("uninstalled", 1, [read, share], [])]
+    print("PASS an upgrade reports the permissions that it drops, a rollback those that return, and disabling nothing")
 
     def offered_again(item, serial):
         write_index([vault, vault_reader, vault2, vault_reader2, vault_early, vault3, vault_reader3, item], serial=serial)

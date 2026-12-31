@@ -13,7 +13,7 @@ source <(for name in administration_notice grant_administration organization_pol
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # shellcheck disable=SC2034
-checkout=/checkout installer=tools/installer FP_ORGANIZATION=household source_name=local state=$work
+checkout=/checkout installer=tools/installer FP_ORGANIZATION=household source_name=local state=$work home=$work
 echo account >"$work/administrator"
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 installed_workloads() { printf 'request fence org.fuzzypeanut.%s\n' calendar notes; }
@@ -25,9 +25,13 @@ notice=$(administration_notice)
 [[ "$notice" == *"suite.sh grant-administration calendar"* ]]
 [[ "$notice" == *"Notes needs the permission org.fuzzypeanut.notes.tag for its route tags"* && "$notice" == *INSTALL.md* ]]
 [[ "$notice" != *ontacts* ]]
+echo notes >"$work/.undecided-access"
+notice=$(administration_notice)
+[[ "$notice" == *'Notes has a new permission in place of an earlier one'*'under Manage plugins'* && "$notice" != *'Notes needs the permission'* ]]
+[[ "$notice" == *"suite.sh grant-administration calendar"* && ! -e "$work/.undecided-access" ]]
 administration() { :; }
 [[ -z "$(administration_notice)" ]]
-echo 'PASS the notice names both kinds of permission, for installed applications only'
+echo 'PASS the notice names both kinds of permission, for installed applications only, and once what an administrator has to decide'
 
 administration() { echo 7; }
 operator() { echo 'Error: connection refused' >&2; return 1; }

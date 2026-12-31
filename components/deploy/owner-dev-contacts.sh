@@ -118,14 +118,14 @@ refresh_contacts() {
     fi
     generation=$(operator registry registry catalog revoke-approval "$org" "$plugin" "$generation" | jq -er .generation)
     local retirement="contacts-retire-$version"
-    operator registry registry catalog uninstall-retain "$org" "$plugin" "$retirement" compose "$generation"
+    operator registry registry catalog uninstall-retain "$org" "$plugin" "$retirement" compose "$generation" --replacing
     local outcome
     if outcome=$(dc exec -T controller /usr/local/bin/fp-deployment-controller reconcile-connected compose "$org" "$old_request" "${installed[0]}" 2>&1); then
         echo 'Expected the withdrawn Contacts fence to deny reconciliation.' >&2
         return 1
     fi
     [[ "$outcome" == HANDOFF_DENIED ]]
-    operator registry registry catalog uninstall-retain "$org" "$plugin" "$retirement" compose "$generation" |
+    operator registry registry catalog uninstall-retain "$org" "$plugin" "$retirement" compose "$generation" --replacing |
         jq -e '.state=="uninstalled" and .data=="retained"' >/dev/null
     if [[ "$previous_image" != "$image" ]]; then
         docker run --rm --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges \
