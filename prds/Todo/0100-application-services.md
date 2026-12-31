@@ -251,14 +251,14 @@ Out of scope: a message broker, shared retries, events for many applications, ca
 
 ## When 0100 and 0102 are joined
 
-Two migrations of Authorization join them. They are on the joint branch of 0100, 0102 and 0103 only.
+Two migrations of Authorization join them. They need both PRDs, so they come with the joint pull request.
 
 | Migration | What it does |
 | --- | --- |
 | 0033 | An uninstallation sets the grants of the application aside, and a purge deletes them, in the transaction that records the event of the Registry. The administrator's one answer at the next installation returns or deletes them together with the access of people. The rules are in the [contract](../../contracts/services/v1.md#uninstall-restore-and-purge). |
 | 0034 | Audit also receives what the installer carried over (0102, migration 0029), by the delivery of 0021. A row of `policy_operator_journal` without an `event_id` is not delivered. The pairs of permissions stay in Authorization. `service_records_prune` never deletes from that table: it is the operators' record. |
 
-Tests: `permission_lifecycle.py`, `service_calls.py` and `carry_permissions.py` in `components/authorization/tests`, and `components/shell/tests/source-install.mjs`. Open: the whole suites on the joint branch, the live test with the real Audit, and Compose and Kubernetes.
+Tests: `permission_lifecycle.py`, `service_calls.py` and `carry_permissions.py` in `components/authorization/tests`, and `components/shell/tests/source-install.mjs`. Open on the branch with only these two PRDs: the whole suites, the live test with the real Audit, and Compose and Kubernetes.
 
 ## Before 1.0.0
 
