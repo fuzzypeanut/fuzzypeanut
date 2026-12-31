@@ -113,8 +113,9 @@ disconnection, with a limit of 45 s.
 `kubectl port-forward`, through which the test reaches K3s, is not the cause. GitHub therefore runs this step at reduced load, and
 the full load runs [outside GitHub](releases/README.md#the-office-test-at-full-load-g-5).
 
-**How many processors the editors need.** With only the servers limited, and the browsers on other processors as with members on
-their own computers:
+**How many processors the editors need.** Measured on 2026-12-30 with Documents `4db149f`, Spreadsheets `eea6bb0` and
+Presentations `d940005`, which are older than the versions in 1.0.0. With only the servers limited, and the browsers on other
+processors as with members on their own computers:
 
 - **4 processors, 18 people at once** (17 editing, one watching): passed in three runs on Compose, with 1, 2 and 1 reloads, all
   during the restart of the applications. On Restricted K3s it passed in three runs without a reload; there the browsers
