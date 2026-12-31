@@ -1322,7 +1322,9 @@ try:
     print("PASS a package without a settings declaration, with the withdrawn configuration contract, or of a provider "
           "with a personal setting, is refused by upload, command line, review and source fetch, and nothing is stored")
 
-    # The database as it was before settings v1 replaced configuration v1.
+    # The database as it was before settings v1 replaced configuration v1. Migration 0046 runs again below, after later
+    # ones that replaced the same function (0050, 0058), so the current one is put back then.
+    current = sql("SELECT pg_get_functiondef('registry_browser_providers'::regproc)")[0][0]
     migrations = Path("/migrations")
     before = (migrations / "0042_provider_administration.sql").read_text()
     start = before.index("CREATE FUNCTION registry_browser_providers(")
@@ -1393,6 +1395,7 @@ try:
     running = run_change("install", legacy)
     # The platform update: the migration runs beside the serving Registry, which then restarts.
     s.catalog("migrate")
+    sql(current, None)
     registry.terminate()
     registry.wait()
     registry = serve()
