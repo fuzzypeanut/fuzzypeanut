@@ -22,6 +22,9 @@ Known limits:
 - What an update by the installer carries over is recorded in Authorization, not on the **Audit** page yet ([updates](#updates-by-the-installer)).
 - If what a rollback returns would exceed the limits of the policy, nothing returns and no page says so.
 - Application access answers with at most 500 members and all groups. If the answer exceeds 1 MiB, the page does not load, and access can be withdrawn only by the operator.
+- A replacement gives nothing if another plugin, whose ID continues the ID of the first, also uses the earlier permission. Nobody gets access then.
+- If an application is disabled while its replacement is offered, giving the access is refused with `409` and a general message.
+- When an administrator declines a replacement, only the receipt of the access change records it, not the policy journal.
 
 The release notes of the version with this PRD must say the first and the third.
 
