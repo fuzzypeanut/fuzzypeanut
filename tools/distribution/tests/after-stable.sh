@@ -77,8 +77,7 @@ for app in sorted(DEPENDENCIES):
         {"version": versions[app], "manifest": {"digest": "sha256:" + sha(data), "size": len(data)}, "images": [],
          "frontend": [], "revoked": False}]})
 images = {name: f"ghcr.io/fuzzypeanut/{name}@{digest}" for name in CORE | DEPENDENCIES.keys()}
-images |= {"registry": f"ghcr.io/fuzzypeanut/registry@{registry}", "postgres": f"docker.io/library/postgres@{digest}",
-           "object-storage": f"docker.io/versity/versitygw@{digest}"}
+images |= {"registry": f"ghcr.io/fuzzypeanut/registry@{registry}", "postgres": f"docker.io/library/postgres@{digest}"}
 suite = {"schemaVersion": 1, "version": version, "channel": channel, "revision": "c" * 40,
          "installer": {name: "sha256:" + sha((out / "site" / name).read_bytes()) for name in ("fuzzypeanut-installer.tar.gz", "install.sh")},
          "platforms": {"amd64": {"images": images, "packages": {app: {"version": versions[app], "digest": digest} for app in DEPENDENCIES}}}}

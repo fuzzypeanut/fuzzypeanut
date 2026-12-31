@@ -29,6 +29,7 @@ on:
       # PRD 0041: the FP_IDENTITY=oidc jobs install these.
       - 'components/oidc-wrapper/**'
       - 'components/identity/**'
+      - 'components/object-storage/**'
 concurrency:
   group: installer-${{ github.ref }}
   cancel-in-progress: true

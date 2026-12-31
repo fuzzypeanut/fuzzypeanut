@@ -439,7 +439,7 @@ Content that was deleted during the backup can come back in the storage, where n
 
 ### Updating and rolling back
 
-To update a source installation, bring the checkout to the new release (for example `git pull`), then run the command below. A release installation runs `update` with its installer instead ([section 3](#from-a-published-development-release)); the steps are the same, except that step 2 downloads and verifies the new release's images by digest instead of building them.
+To update a source installation, bring the checkout to the new release (for example `git pull`), then run the command below before any other: `start` from the newer checkout can ask for images that the installed revision does not have. A release installation runs `update` with its installer instead ([section 3](#from-a-published-development-release)); the steps are the same, except that step 2 downloads and verifies the new release's images by digest instead of building them.
 
 ```bash
 bash tools/installer/suite.sh update

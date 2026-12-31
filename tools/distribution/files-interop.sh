@@ -77,7 +77,7 @@ mkdir -p "$evidence"
 
 step "Build platform and application images ($FP_QUAL_TAG)"
 build "fp-mx-qual-fp-auth:$FP_QUAL_TAG" "${plugin_root[fp-auth]}/Dockerfile" "${plugin_root[fp-auth]}"
-for component in identity authorization audit gateway deployment-controller; do
+for component in identity authorization audit gateway deployment-controller object-storage; do
     build "fp-mx-qual-$component:$FP_QUAL_TAG" "components/$component/Dockerfile" "components/$component"
 done
 build "fp-mx-qual-registry:$FP_QUAL_TAG" components/registry/Dockerfile .

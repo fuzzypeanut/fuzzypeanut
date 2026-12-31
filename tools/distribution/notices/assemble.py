@@ -4,7 +4,8 @@ Usage: python3 -I assemble.py --artifact NAME --policy about.toml INPUT OUTPUT
 
 INPUT holds what notices.sh collected. For a Rust binary: cargo-about.json, cargo-tree.txt, the Rust standard
 library notice and the musl package copyright. For a frontend bundle: npm-modules.json (vite-modules.mjs: the packages
-in the bundle with their license texts and the notices in their sources).
+in the bundle with their license texts and the notices in their sources). For a Go binary: go-packages.tsv, the packages
+compiled into it with their module and directory, and the toolchain's version, license and patent grant.
 OUTPUT receives LICENSE, NOTICE, THIRD-PARTY-NOTICES.txt, the toolchain notices and components.cdx.json, a
 CycloneDX inventory of the same third-party components for the image SBOM. For a frontend it also receives
 FRONTEND-NOTICES.txt, the notices of the module alone, which module-notices.py puts inside a signed package's module.
@@ -12,6 +13,7 @@ The script fails, and writes nothing, when a component's license is undeclared o
 component has no license file, or when the notice graph differs from the compiled graph.
 """
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -185,6 +187,52 @@ def npm(inputs, policy, errors):
     return components, texts + comments
 
 
+def golang(inputs, policy, errors):
+    """The modules in a Go binary, whose license files go.toml recognizes by their content."""
+    reviewed = tomllib.loads(Path(__file__).with_name("go.toml").read_text())
+    version = (inputs / "go-version.txt").read_text().strip().removeprefix("go")
+    modules = {("stdlib", version): {inputs / "go-LICENSE": "LICENSE", inputs / "go-PATENTS": "PATENTS"}}
+    named = re.compile(r"(licen[cs]es?|copying|unlicense|notice|patents|authors|contributors|copyright)([.-].*)?", re.I)
+    for line in (inputs / "go-packages.tsv").read_text().splitlines():
+        name, release, root, directory, embedded = line.split("\t")
+        root, directory = Path(root), Path(directory)
+        # The files of the package, of every directory above it in the module and of what is compiled into it as data.
+        found = [path for parent in (directory, *directory.parents) if parent.is_relative_to(root)
+                 for path in parent.iterdir() if path.is_file()]
+        found += [directory / path for path in embedded.split("|") if path]
+        modules.setdefault((name, release), {}).update(
+            {path: str(path.relative_to(root)) for path in found if named.fullmatch(path.name)})
+    components, grouped, mpl = [], {}, []
+    for (name, release), files in sorted(modules.items()):
+        key, licenses = f"{name} {release}", []
+        for path, label in sorted(files.items(), key=lambda item: (item[1].count("/"), item[1])):
+            content = path.read_bytes()
+            license = reviewed["files"].get(hashlib.sha256(content).hexdigest())
+            if license is None and re.match(r"licen[cs]e|copying|unlicense", path.name, re.I):
+                errors.append(f"Go module {key}: {label} is not a reviewed license file (go.toml)")
+            if license is not None and license not in licenses:
+                licenses.append(license)
+            grouped.setdefault(content.decode(errors="replace").strip(), (license or path.name, []))[1].append(key)
+        if not licenses:
+            errors.append(f"Go module {key} has no license file")
+            continue
+        exception = reviewed["exceptions"].get(name)
+        for license in licenses:
+            if not satisfies(license, policy["accepted"] | {exception}):
+                errors.append(f"Go module {key} is licensed {license}, which is outside the approved policy")
+        # One expression over all the module's files.
+        terms = list(dict.fromkeys(term for license in licenses for term in license.split(" AND ")))
+        if "MPL-2.0" in terms:
+            escaped = re.sub("[A-Z]", lambda letter: "!" + letter[0].lower(), name)
+            mpl.append(f"  {key}: https://proxy.golang.org/{escaped}/@v/{release}.zip")
+        components.append({"type": "library", "name": name, "version": release,
+                           "purl": purl("golang", name, release),
+                           "licenses": [{"expression": " AND ".join(terms)}]})
+    texts = [section(title, sorted(set(users)), text) for text, (title, users) in grouped.items()]
+    toolchain = f"The Go standard library {version} (BSD-3-Clause) is statically linked; it is listed below as stdlib.\n"
+    return components, texts, mpl, toolchain
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--artifact", required=True)
@@ -198,6 +246,9 @@ def main():
     if (args.inputs / "cargo-about.json").exists():
         c, t, m, toolchain = rust(args.inputs, policy, errors)
         components, texts, mpl = components + c, texts + t, mpl + m
+    if (args.inputs / "go-packages.tsv").exists():
+        c, t, m, toolchain = golang(args.inputs, policy, errors)
+        components, texts, mpl = components + c, texts + t, mpl + m
     if (args.inputs / "npm-modules.json").exists():
         module, module_texts = npm(args.inputs, policy, errors)
         components, texts = components + module, texts + module_texts
@@ -208,7 +259,7 @@ def main():
     out = args.output
     shutil.copyfile("/LICENSE", out / "LICENSE")
     shutil.copyfile("/NOTICE", out / "NOTICE")
-    if toolchain:
+    if (args.inputs / "rust-COPYRIGHT-library.html").exists():
         shutil.copyfile(args.inputs / "rust-COPYRIGHT-library.html", out / "rust-std-COPYRIGHT.html")
         shutil.copyfile(args.inputs / "musl-copyright.txt", out / "musl-copyright.txt")
     def listed(items):
