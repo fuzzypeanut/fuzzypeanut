@@ -23,6 +23,8 @@
   })
 </script>
 <dialog class="fp-dialog" bind:this={dialog} aria-labelledby={heading} onclose={() => {
+    // The browser reports the closing later. If the dialog is open again by then, the report is about the time before.
+    if (dialog.open) return
     // Restore focus only if nothing else took it meanwhile, such as a view moving focus to its result.
     const active = dialog.ownerDocument.activeElement
     if (!active || active === dialog.ownerDocument.body || dialog.contains(active)) restoreFocus()
@@ -32,7 +34,7 @@
   onkeydown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault()
-      dialog.close()
+      open = false
     }
   }}>
   <h2 id={heading}>{title}</h2>
@@ -40,7 +42,7 @@
   {#if footer}
     <div class="fp-actions dialog-actions">{@render footer()}</div>
   {:else}
-    <form method="dialog"><Button type="submit">Close</Button></form>
+    <form onsubmit={event => { event.preventDefault(); open = false }}><Button type="submit">Close</Button></form>
   {/if}
 </dialog>
 
