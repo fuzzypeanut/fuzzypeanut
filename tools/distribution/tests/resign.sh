@@ -39,7 +39,8 @@ for channel in development stable; do
     official=$base/official.json
     cp tools/installer/official-release.json "$official"
     if [[ $channel == stable ]]; then
-        jq '.channel = "stable" | .notice = "stable release" | .source.name = "fuzzypeanut-stable" |
+        # Without the keys that development trusts besides its own: the stable key is one of them (PRD 0095 R-11).
+        jq '.overlapPublishers = [] | .revokedPublishers = [] | .channel = "stable" | .notice = "stable release" | .source.name = "fuzzypeanut-stable" |
             .source.indexKeyId = "org.fuzzypeanut.stable-index-1" | .publisher.keyId = "org.fuzzypeanut.stable-release-1"' \
             tools/installer/official-release.json >"$official"
     fi

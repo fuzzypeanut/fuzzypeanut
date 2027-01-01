@@ -1,6 +1,7 @@
 """Release channels in the release tools (PRD 0095 R-4, R-7, R-10): suite assembly, image labels and key descriptions.
 
 Needs no image, registry or release key. Run from anywhere with Python 3.11 and openssl."""
+import copy
 import hashlib
 import importlib.util
 import io
@@ -161,8 +162,9 @@ class Keys(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
-        self.development = json.loads(OFFICIAL.read_text())
-        self.stable = json.loads(OFFICIAL.read_text())
+        # Only the shape of the committed file: the keys that it trusts besides its own would repeat in the stable copy.
+        committed = {**json.loads(OFFICIAL.read_text()), "overlapPublishers": [], "revokedPublishers": []}
+        self.development, self.stable = copy.deepcopy(committed), copy.deepcopy(committed)
         self.stable.update(channel="stable", notice="stable release")
         self.stable["source"].update(name="fuzzypeanut-stable", indexKeyId="org.fuzzypeanut.stable-index-1")
         self.stable["publisher"]["keyId"] = "org.fuzzypeanut.stable-release-1"
