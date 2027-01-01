@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        FuzzyPeanut is a development preview. **Do not report security vulnerabilities here**; see SECURITY.md.
+        **Do not report security vulnerabilities here**; see SECURITY.md.
         Remove personal data, passwords, tokens and keys from everything you paste.
   - type: input
     id: commit

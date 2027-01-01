@@ -11,6 +11,8 @@ The suite runs version 1.12.0 (upstream commit `830eaa9e09dc69ac2c9305d27bc1682d
 | Packages under GPL-2.0 | 9, from Alpine | None |
 | Contents | Alpine, the gateway built with Go 1.27.4 | Two static programs built with Go 1.27.5, and the licence texts |
 
+The figures for our image are confirmed for the image that CI built for pull request 320: on 2026-12-31 the scan with that day's list of vulnerabilities found nothing high or critical ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52890369329/job/163744366209)). Every release scans it again.
+
 ## Two newer modules
 
 VersityGW 1.12.0 names `golang.org/x/net` 0.63.0, which has CVE-2026-97044, and upstream has no newer release. We build with 0.64.0, which has the fix, and with `golang.org/x/crypto` 0.60.0 instead of 0.59.0, because `x/net` 0.64.0 needs it. Upstream made the same change, and no other, on 2026-12-11 in commit `3adff5c588869b32c95fc0e64fb322e5c3e5b5b9`. VersityGW's own source stays unchanged, and every other module has the version that 1.12.0 names. The owner approved the two newer versions on 2026-12-31.

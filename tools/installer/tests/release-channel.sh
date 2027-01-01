@@ -21,9 +21,11 @@ for channel in development stable; do
     echo amd64 >"$work/$channel/tools/installer/ARCHITECTURES"
     printf 'bundle of %s\n' "$channel" >"$work/$channel/fuzzypeanut-installer.tar.gz"
     official=$work/$channel/tools/installer/official-release.json
+    # Without the keys that the committed file trusts besides its own; the tests below add the ones they need.
+    jq '.overlapPublishers = [] | .revokedPublishers = []' tools/installer/official-release.json >"$official"
     if [[ $channel == stable ]]; then
         version=1.0.0
-        jq '.channel = "stable" | .notice = "stable release" | .source.name = "fuzzypeanut-stable" |
+        jq '.overlapPublishers = [] | .revokedPublishers = [] | .channel = "stable" | .notice = "stable release" | .source.name = "fuzzypeanut-stable" |
             .source.indexKeyId = "org.fuzzypeanut.stable-index-1" | .publisher.keyId = "org.fuzzypeanut.stable-release-1"' \
             tools/installer/official-release.json >"$official"
     else

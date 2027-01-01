@@ -169,7 +169,8 @@ jobs:
             exit 1
           fi
           # A test copy of official-release.json with the test keys' public parts, served from a local HTTPS server.
-          cp tools/installer/official-release.json "$RUNNER_TEMP/official-test.json"
+          # Without the keys that the committed file trusts besides its own: this job adds test keys with the same IDs.
+          jq '.overlapPublishers = [] | .revokedPublishers = []' tools/installer/official-release.json >"$RUNNER_TEMP/official-test.json"
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
             "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py fill /work/official-test.json \
             /work/test-keys/publisher/publisher.key /work/test-keys/index/index.key

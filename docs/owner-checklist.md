@@ -16,7 +16,7 @@ All *release*. Use a fresh `tools/installer/suite.sh install` ([INSTALL.md](../I
 
 ## Client interoperability
 
-A client on another device needs an installation it can reach: install with `FP_BIND`, `FP_APP_HOST` and `FP_ADMIN_HOST` set for your private network ([remote access](../INSTALL.md#4-trust-the-development-certificate)) and trust `development-ca.crt` on the device. In the app, **Connected devices** issues a per-client password after reauthentication. CardDAV is at `https://<app host>/dav/carddav/` and CalDAV at `https://<app host>/dav/caldav/` (discovery at `/.well-known/carddav` and `/.well-known/caldav`). For each client, record version and platform, and check account setup from the server URL, book or calendar selection, create, edit and delete in both directions, reconnect, incremental sync, a stale-write conflict and revocation (the next sync fails).
+A client on another device needs an installation it can reach: install with `FP_BIND`, `FP_APP_HOST` and `FP_ADMIN_HOST` set for your private network ([remote access](../INSTALL.md#4-trust-the-installations-certificate)) and trust `development-ca.crt` on the device. In the app, **Connected devices** issues a per-client password after reauthentication. CardDAV is at `https://<app host>/dav/carddav/` and CalDAV at `https://<app host>/dav/caldav/` (discovery at `/.well-known/carddav` and `/.well-known/caldav`). **Decided on 2026-12-30:** before 1.0.0 the owner tries only the clients that they use themselves. The notes name the rest as not tried. For each client, record version and platform, and check account setup from the server URL, book or calendar selection, create, edit and delete in both directions, reconnect, incremental sync, a stale-write conflict and revocation (the next sync fails).
 
 - [ ] CardDAV with Thunderbird. [PRD 0005-2](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-2-contacts-carddav.md); record in [verification-prd-0005](verification-prd-0005.md).
 - [ ] CardDAV with Apple Contacts (macOS or iOS). [PRD 0005-2](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-2-contacts-carddav.md).
@@ -42,27 +42,28 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 
 ## Owner acceptances and approvals
 
-- [ ] *Release.* Agree to, or change, the proposed list of what must be shown about the security and operation of Contacts, Calendar and Files before 1.0.0, and say whether a person must do the security reviews. [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md#security-and-operation-of-contacts-calendar-and-files-g-6-proposed) (gate G-6).
+- [x] *Release.* VersityGW 1.12.0: the owner approved our own image, built from its unchanged source, on 2026-12-30. It must be in the candidate, and the release run publishes it with the other images. [Review](licenses/versitygw.md).
+- [x] *Release.* The last advisory in our own VersityGW image, CVE-2026-97044: on 2026-12-31 the owner agreed to build it with the two newer Go modules that upstream already uses. [Review](licenses/versitygw.md).
+- [x] *Release.* Security and operation of Contacts, Calendar and Files: on 2026-12-30 the owner accepted the list of what must be shown before 1.0.0. No person has to do a security review for private networks, and the notes say so. A person must do one before use on the public internet. AI agents did [those that exist](security-review-1.0.md). [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md#security-and-operation-of-contacts-calendar-and-files-g-6) (gate G-6).
 - [ ] Accept initial administrator recovery. [PRD 0006](../prds/Done/0006-initial-administrator-recovery.md).
 - [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
 - [ ] Approve the drafts [PRD 0041](../prds/Done/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Done/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).
-- [ ] Authorize publishing the SDKs and design system, and choose where (crates.io and npm, or GitHub Packages). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
+- [ ] Authorize publishing the SDKs and the design system. 1.0.0 does not wait for this (owner, 2026-12-30). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
 - [ ] Confirm or replace the provisional data-ownership answer: each editor keeps its content and grants, and Files stores references. [PRD 0043](../prds/Done/0043-office-editors-require-files.md).
 - [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0049-documents-office-fidelity.md), [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0050-spreadsheets-office-fidelity.md).
 - [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md).
-- [ ] *Release.* Decide on the open high and critical findings of the PostgreSQL, Python and ORAS images. Recommended: accept them until fixed images exist, at most until 2027-03-31, and until then approve only trusted plugins. [Findings and options](infrastructure-findings.md#decision-for-the-owner).
+- [x] *Release.* Open high and critical findings of the PostgreSQL, Python and ORAS images: those of the scan of 2026-12-28 are accepted since 2026-12-30 until fixed images exist, at most until 2027-03-31. Until then approve only trusted plugins. [Decision](infrastructure-findings.md#decision-of-the-owner).
+- [x] *Release.* CVE-2026-159452 (SQLite, high, in the PostgreSQL and Python images), which was added on 2026-12-30: accepted on 2026-12-31 until fixed images exist, at most until 2027-03-31. No path was found by which our use reaches it. [Decision](infrastructure-findings.md#decision-of-the-owner).
+- [ ] **By 2027-03-31:** replace the PostgreSQL, Python and ORAS images with fixed ones, or decide again. No check enforces this date yet.
 - [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.
 
 ## Open questions
 
-None of these is decided. Each is built with a provisional answer, or can wait, until you say otherwise. Answer them in an issue or a pull request; an agent then changes the PRD and, where needed, the code.
+None of these is decided. Each is built with a provisional answer, or can wait, until you say otherwise. Answer them in an issue or a pull request; an agent then changes the PRD and, where needed, the code. The answers of 2026-12-30 to other questions are in the [decision register](decisions.md#eight-decisions-before-100-owner-directed-2026-12-30).
 
-- [ ] **Must the SDKs be public before 1.0.0?** The SDKs are the building blocks for plugin authors. You decided on 2026-12-17 that they go to crates.io, npm and PyPI only at the official beta ([PRD 0052](../prds/Todo/0052-component-repositories.md#open-decisions) D-3). You also decided that everything PRD 0052 asks for must be finished before 1.0.0 ([PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions) S-7), while S-2 there leaves the SDKs out of the 1.0 promise. The two do not fit together, and no beta is planned. Either 1.0.0 counts as that moment and the SDKs are published with it, or they may follow later and 1.0.0 does not wait for them. Until then, plugin authors take them from an exact commit of this repository.
 - [ ] **May an administrator look at a member's settings as it works now?** An administrator with that permission can open a member's effective settings, without signatures, templates and other private values. Each look is recorded before anything is shown: who, whose settings, which application and when, but not the values. The member can read that record in their account. If the record cannot be written, nothing is shown. [PRD 0066](../prds/Done/0066-settings-levels.md) S-9.
 - [ ] **A publisher key was revoked, and then someone rolls back.** Provisional: the key stays revoked. A requested rollback to a release that was signed with it is refused, so that release cannot be reached any more. [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions) S-10.
 - [ ] **An update needs an application that is switched off.** Provisional: the application that needs it is switched off too, and the update says so. For example, if Files is off and the new Documents, Spreadsheets and Presentations need Files, all three are off after the update. The alternative is to refuse the update until Files is on. [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions) S-11.
-- [ ] **Is the installation test enough proof for `fp-auth`?** The other applications prove in their own repositories that the Registry admits them. `fp-auth` does not come through the Registry, so its repository installs the platform with it and signs in instead. That passes. Recommended: accept it. [PRD 0052](../prds/Todo/0052-component-repositories.md#r-4-by-repository-amd64) R-4.
-- [ ] **May 1.0.0 be released without a test of a power failure?** The tests stop single services, the database and the whole Kubernetes node, and nothing that was confirmed is lost. A real power failure is different, because what the machine still holds in memory is gone too. Showing it needs a machine that can be cut off. Recommended: release without it, and name it in the notes as not tested. [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md).
 - [ ] **May 1.0.0 run applications for one organization only?** Provisional: yes. The installer runs them for the organization that it creates. A second organization can have members, groups and settings, but no applications. The [notes](releases/1.0.0-notes.md#known-limits) say so. [What full support would need](releases/1.0.0-notes-evidence.md#a-second-organization).
 - [ ] **Work in the background ends when a member's access ends** ([PRD 0098](../prds/Done/0098-background-access.md#decisions)). Mail stops fetching and sending, and Calendar stops refreshing subscriptions, at most 5 seconds later. Please confirm or change each provisional answer:
   - D-1: Mail and Calendar ask Authorization a new question for this, "may these members use this application now?".
@@ -90,7 +91,7 @@ Before you start:
 - **Find the run you started** with `gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 1 --repo fuzzypeanut/fuzzypeanut --json databaseId,number,status,createdAt`, and check its creation time: straight after the start, the list can still show an older run.
 - **Which packages are still private?** `bash tools/distribution/check-public.sh N`, with N the number of the Release run, asks GHCR without a credential and links each package's settings. A public package cannot be made private again.
 
-- [ ] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
+- [x] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
 
   ```bash
   id=$(gh api users/trollboy --jq .id)
@@ -101,7 +102,7 @@ Before you start:
     -f name=main -f type=branch
   ```
 
-- [ ] Generate `FP_RELEASE_PUBLISHER_KEY` and `FP_RELEASE_INDEX_KEY` straight into the environment's secrets. The private keys exist only in the pipe; only the public halves reach the disk.
+- [x] **Done on 2026-12-31. Do not run this again: it would replace the keys that releases are signed with.** Generate `FP_RELEASE_PUBLISHER_KEY` and `FP_RELEASE_INDEX_KEY` straight into the environment's secrets. The private keys exist only in the pipe; only the public halves reach the disk.
 
   ```bash
   set -o pipefail
@@ -119,7 +120,7 @@ Before you start:
   gh secret list --env release --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Commit the public halves: in a worktree on a new branch, run the command below, then open a PR. `release-publisher.pub` and `release-index.pub` are public, so an agent may do this step. Until it merges, every publish is refused.
+- [x] Commit the public halves: in a worktree on a new branch, run the command below, then open a PR. `release-publisher.pub` and `release-index.pub` are public, so an agent may do this step. Until it merges, every publish is refused.
 
   ```bash
   docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
@@ -127,28 +128,28 @@ Before you start:
     python -B tools/distribution/release-keys.py fill tools/installer/official-release.json release-publisher.pub release-index.pub
   ```
 
-- [ ] Enable Pages from GitHub Actions, then allow public packages under organization Settings → Packages:
+- [x] Enable Pages from GitHub Actions, then allow public packages under organization Settings → Packages:
 
   ```bash
   gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow
   ```
 
-- [ ] Turn the release path on, once the public keys **and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269)** have merged. Without #269 the signed packages lack the license texts of their browser code. Until the variable is set, merges to `main` skip the release jobs:
+- [x] Turn the release path on, once the public keys **and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269)** have merged. Without #269 the signed packages lack the license texts of their browser code. Until the variable is set, merges to `main` skip the release jobs:
 
   ```bash
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Once Pages serves a release, the option is refused. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
-- [ ] Make every GHCR package public (16 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within seven days of the publish job, while the signed release that they install is still kept: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
+- [x] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Once Pages serves a release, the option is refused. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
+- [x] Make every GHCR package public (16 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within seven days of the publish job, while the signed release that they install is still kept: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
-- [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
+- [x] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
 
 ## One-time GitHub setup for stable releases (PRD 0095)
 
 Only after a development release has been published with the steps above. Run them in `bash` as `trollboy`; an agent must not. The notes above about the account, one directory and one run of the key step apply here too.
 
-- [ ] Create the two environments, both restricted to `main`. `stable` signs releases and needs your review. `stable-index` signs only the weekly index and has no reviewer.
+- [x] Create the two environments, both restricted to `main`. `stable` signs releases and needs your review. `stable-index` signs only the weekly index and has no reviewer.
 
   ```bash
   id=$(gh api users/trollboy --jq .id)
@@ -161,7 +162,7 @@ Only after a development release has been published with the steps above. Run th
   done
   ```
 
-- [ ] Generate two new keys, never the development ones, in a new worktree. The index key goes into both environments, so it is held in a shell variable for a moment; it never reaches the disk.
+- [x] **Done on 2026-12-31. Do not run this again: it would replace the stable keys.** Generate two new keys, never the development ones, in a new worktree. The index key goes into both environments, so it is held in a shell variable for a moment; it never reaches the disk.
 
   ```bash
   git fetch origin && git worktree add -b stable-keys ../stable-keys origin/main && cd ../stable-keys
@@ -179,7 +180,7 @@ Only after a development release has been published with the steps above. Run th
   done
   ```
 
-- [ ] Commit the public halves, in one pull request. The second command makes the next development release trust the stable key, so that its installations can move to stable (R-11). An agent may do this step.
+- [x] Commit the public halves, in one pull request. The second command makes the next development release trust the stable key, so that its installations can move to stable (R-11). An agent may do this step.
 
   ```bash
   keys() {

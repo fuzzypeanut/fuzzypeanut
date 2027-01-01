@@ -1,6 +1,6 @@
 # Contributing to FuzzyPeanut
 
-Thank you for your interest. FuzzyPeanut is a development preview of a complete rewrite, and production release is blocked.
+Thank you for your interest. FuzzyPeanut is a complete rewrite of the earlier project of that name.
 
 ## License and sign-off
 

@@ -10,8 +10,8 @@
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
 | `components.sh` | Fetches fp-auth (override `FP_COMPONENT_DIR_FP_AUTH`), Contacts, Files, Mail, Calendar, Documents, Spreadsheets and Presentations from their own repositories at the commits pinned in `compat/suite.json` (PRD 0052 R-6), or uses a contributor's checkout in `FP_COMPONENT_DIR_<APP>`. `suite.sh` and the release scripts build and package them from there, not from `components/` |
 | `rust-build.awk` | Limits Rust jobs to `FP_CARGO_JOBS` (replacing a Dockerfile's own setting) and shares the Cargo caches between images |
-| `official-release-stable.json` | The same for the stable channel (PRD 0095 R-4), whose releases are signed with keys of their own; placeholders until they exist. It is not part of a development installer |
-| `official-release.json` | The official source URL, namespace and the public parts of the release keys (PRD 0040); placeholders until the owner's keys exist |
+| `official-release-stable.json` | The same for the stable channel (PRD 0095 R-4), whose releases are signed with keys of their own. It is not part of a development installer |
+| `official-release.json` | The official source URL, namespace and the public parts of the release keys (PRD 0040). It also trusts the stable publisher key, so that an installation can move to stable |
 | `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle, from the release URL or a mirror |
 | `release.sh`, `release.py` | The release path (PRD 0040 increments 4 and 5): fetch, verify and load the installer's own release by digest (into Docker, and with `FP_TARGET=helm` also into the cluster node under each digest reference), the official local directory source and publisher trust, and `suite.sh mirror` |
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
@@ -36,13 +36,13 @@
 | `tests/backup-consistent.sh` | `backup` and `restore` of stand-in services that write all the time, on Compose or K3s: the copies belong together, and no failure, signal or full disk leaves a service paused (`installer.yml` `backup`) |
 | `tests/update-stops-first.sh` | Every command that stops the applications, on Compose and Kubernetes against stand-ins: the controllers stop first and run again before they are needed, also after a failure; no old controller beside a new Registry; no success while an application does not run (`installer.yml` `preflight`) |
 | `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for every K3s harness |
-| `tests/foundation-applications.sh`, `.mjs` | PRD 0061 application gates on Compose or Restricted K3s: shared-calendar CalDAV writes, also run by `installer.yml` (`clean-install`, `helm`), and, only when `installer.yml` is started by hand (`clean-install`, `helm-replicas`), sustained Office collaboration, there at reduced load with two editors per application (`FP_SUSTAIN_EDITORS`) and by default with six members, and presenter and audience windows through reloads, a service restart and the end of the session ([record](../../docs/verification-prd-0061-application.md)). After a failed Office run, read `reloads` and `answersMs` of each editor, the processors used by servers and browsers, and the highest host load in `office/qualification.txt` of the job's evidence. The recorded passes had at most 14 page reloads over all three editors and a load of about 20 on 16 cores; overloaded hosts had more than 100 reloads. Many reloads and a load far above the number of cores mean that the runner was too small: the run proves nothing, so repeat it on a quiet, larger machine. Few reloads at a moderate load point to a defect. An edit `acknowledged by the server and gone` is a defect at any load. Never loosen the conditions to get a pass |
+| `tests/foundation-applications.sh`, `.mjs` | PRD 0061 application gates on Compose or Restricted K3s: shared-calendar CalDAV writes, also run by `installer.yml` (`clean-install`, `helm`), and, only when `installer.yml` is started by hand (`clean-install`, `helm-replicas`), sustained Office collaboration, there at reduced load with two editors per application (`FP_SUSTAIN_EDITORS`) and by default with six members, and presenter and audience windows through reloads, a service restart and the end of the session ([record](../../docs/verification-prd-0061-application.md)). After a failed Office run, read `reloads` and `answersMs` of each editor, the processors used by servers and browsers, and the highest host load in `office/qualification.txt` of the job's evidence. The recorded passes on 16 cores had at most 14 page reloads over all three editors and a load of 20 to 31; overloaded hosts had more than 100 reloads. Many reloads and a load far above the number of cores mean that the runner was too small: the run proves nothing, so repeat it on a quiet, larger machine. Few reloads at a moderate load point to a defect. An edit `acknowledged by the server and gone` is a defect at any load. Never loosen the conditions to get a pass |
 
 The release path verifies `suite.json` with `plan.sh` and records it with `fp.sh prepare`, described below.
 
 ## Inspect a published complete-suite candidate
 
-The installer planning command uses Docker and opens and verifies the exact manifest bytes before interpreting them. Supply a release public key obtained through a separate trusted channel. This preview defines no official trust root and ships no public binary release.
+The installer planning command uses Docker and opens and verifies the exact manifest bytes before interpreting them. Supply a release public key obtained through a separate trusted channel.
 
 ```sh
 bash tools/installer/plan.sh suite.json suite.sig release.pem amd64
@@ -60,8 +60,8 @@ templates. Initialization and deployment remain separate gates.
 `bash tools/installer/fp.sh plan ...` is the same verify-and-plan entry point.
 `status PROJECT` lists only that Compose project's containers, and
 `diagnostics PROJECT` adds Docker resources and project volume names.
-Diagnostics report host capacity. A measured full-suite workload on an
-isolated 4 GiB deployment is still required to assess viability.
+Diagnostics report host capacity. [INSTALL.md](../../INSTALL.md#2-prerequisites)
+says what is tested with 4 GiB of memory.
 
 Use `mkdir -m 700 PATH` followed by
 `bash tools/installer/fp.sh prepare suite.json suite.sig release.pem amd64 PATH`

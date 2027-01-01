@@ -1,6 +1,6 @@
 # Developer guide
 
-This guide is the starting point for working on FuzzyPeanut, or for building an application that runs on it. FuzzyPeanut is a development preview: contracts are versioned, but several are still at `1.0.0-dev` maturity, and production release is blocked.
+This guide is the starting point for working on FuzzyPeanut, or for building an application that runs on it. Contracts are versioned, but several are still at `1.0.0-dev` maturity.
 
 ## Repository organization
 

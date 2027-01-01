@@ -101,7 +101,7 @@ All extracted application changes and application-specific regression tests land
 
 ### E. Mail hosting (optional)
 
-Not in 1.0.0, which ships with hosting switched off. It comes as soon as possible after 1.0.0 (owner, 2026-12-29).
+Stopped by the owner on 2027-01-01: FuzzyPeanut is webmail, not a mail server ([decision](../docs/decisions.md#mail-is-webmail-not-a-mail-server-owner-directed-2027-01-01)). The entries below are kept as the state before that.
 
 [0058](Todo/0058-integrated-mail-hosting.md) Self-hosted mail is the charter. Inventory and planning may proceed; native hosting implementation starts after Mail's 0052 R-7 and applicable 0062–0067 prerequisites, exclusively in the Mail repository, and [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) must be complete, including its open owner questions, before 0073. The [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) are confirmed.
 
