@@ -11,12 +11,12 @@
     ],
     "expiresDays": 30,
     "indexKeyId": "org.fuzzypeanut.stable-index-1",
-    "indexKeyFingerprint": "UNSET-stable-setup-in-owner-checklist"
+    "indexKeyFingerprint": "60bd1f164cb72f9186c4cc97966219cc9d38797a0761f1ab3e70d1930e41c3d6"
   },
   "publisher": {
     "keyId": "org.fuzzypeanut.stable-release-1",
-    "publicKey": "UNSET-stable-setup-in-owner-checklist",
-    "fingerprint": "UNSET-stable-setup-in-owner-checklist"
+    "publicKey": "g3srm9DeKtVlt-rMZez51SpYSGxYj0auJTUCJ5z3cn0",
+    "fingerprint": "e194c913e9c9c5a8e73304564a6480c1486a2b55423507baf22001ca44071d1d"
   },
   "overlapPublishers": [],
   "revokedPublishers": []
