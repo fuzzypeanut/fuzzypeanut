@@ -49,7 +49,7 @@ Each of the seven applications owns its own database and signed package. The ver
 | --- | --- | --- |
 | **Contacts** (`1.0.0-dev.35`) | Personal and organization-shared address books, groups, labels, photos, bulk actions, CSV and vCard import/export with guided mapping, duplicate merge, CardDAV for connected devices, and recipient suggestions for Mail and Calendar | Direct imports from Google and Microsoft, and phones, are not tried with the real services and programs |
 | **Calendar** (`1.0.0-dev.28`) | A schedule-first workspace with event creation up front, an invitations panel with pending responses, day, week, month and agenda views, multiple calendars, recurrence, search, individual and group sharing, rooms and equipment, event privacy, ICS import/export, subscriptions, CalDAV devices, and email invitations and replies sent through Mail | Broad client interoperability qualification |
-| **Mail** (`1.0.0-dev.18`) | A native client for your **existing** IMAP/SMTP provider: multiple accounts, conversations, full-text search, sanitized HTML with remote images blocked, rich compose, drafts, undo and scheduled send, rules, labels, snooze, and shared mailboxes. Attach files from Files and copies of Documents, Spreadsheets and Presentations items, and save received attachments to Files. | OAuth sign-in for public providers; public-provider interoperability testing. Mail hosting for your own domain is planned as an option ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). |
+| **Mail** (`1.0.0-dev.18`) | A native client for your **existing** IMAP/SMTP provider: multiple accounts, conversations, full-text search, sanitized HTML with remote images blocked, rich compose, drafts, undo and scheduled send, rules, labels, snooze, and shared mailboxes. Attach files from Files and copies of Documents, Spreadsheets and Presentations items, and save received attachments to Files. | OAuth sign-in for public providers; public-provider interoperability testing. |
 | **Documents** (`1.0.0-dev.30`) | Rich-text editor, concurrent editing, suggesting mode with review, comments, version history, sharing, DOCX and ODT import/export within a tested subset, and PDF download. Documents can be created from and linked into Files folders. | Complete Office fidelity, advanced layout and pagination |
 | **Spreadsheets** (`1.0.0-dev.25`) | Formula engine, large-sheet loading, XLSX and CSV interchange, charts, sharing, cell and range comments, live co-editing, and recovery copies. Workbooks can be created from and linked into Files folders. | Broader formula and Office compatibility; sustained high-volume workloads |
 | **Presentations** (`1.0.0-dev.21`) | Slide editor and presenter, PPTX and ODP import/export, PDF export, sharing, comments and revision history. Decks can be created from and linked into Files folders. | Complete Office fidelity |
@@ -187,7 +187,7 @@ Start with the [developer guide](docs/developer-guide.md).
 - **Security review.** AI agents [reviewed the seven applications](docs/security-review-1.0.md). The platform services, such as sign-in and permissions, were read only where an application depends on them. No person has done a security review. The images of other projects, such as PostgreSQL, have [open findings](docs/infrastructure-findings.md).
 - **Signing.** The packages of a published release are signed with the project's release key. An installation from source signs them with a key of its own.
 - **Office compatibility** is limited to tested subsets of DOCX, ODT, XLSX, CSV, PPTX and ODP, through each editor's own import and export. Copies sent through Files and Mail use FuzzyPeanut's native formats only ([details](#how-the-applications-work-together)).
-- **Mail** is currently a client for existing providers. OAuth sign-in for public providers is not implemented yet, and testing used a synthetic mail server. Integrated domain mail hosting is planned and will remain optional.
+- **Mail** is a client for existing providers. OAuth sign-in for public providers is not implemented yet, and testing used a synthetic mail server. FuzzyPeanut is not a mail server.
 - **Not tested:** ARM64 hardware, a power failure of the machine, and more members at once than in the tests (six in each of three editors).
 - **Accessibility:** automated checks pass, with known findings only about the small handles of the ruler in Documents. A manual screen-reader review is open.
 
@@ -195,12 +195,11 @@ Start with the [developer guide](docs/developer-guide.md).
 
 In order of priority:
 
-1. Mail hosting for your own domain, as an option.
-2. The reviews and tests that are still [open](#current-limitations), and ARM64.
-3. Cross-application follow-ups: standard Office formats in attachments, and resuming transfers after a reload.
-4. Build a guided household installer.
-5. Add Notes, Wiki, Tasks, Chat, Photos, Forms, Whiteboard and PDF.
-6. Optional local-first AI.
+1. The reviews and tests that are still [open](#current-limitations), and ARM64.
+2. Cross-application follow-ups: standard Office formats in attachments, and resuming transfers after a reload.
+3. Build a guided household installer.
+4. Add Notes, Wiki, Tasks, Chat, Photos, Forms, Whiteboard and PDF.
+5. Optional local-first AI.
 
 See [ROADMAP.md](ROADMAP.md).
 

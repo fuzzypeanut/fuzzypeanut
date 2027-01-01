@@ -21,7 +21,6 @@ This page summarizes where the project is going. The detailed, binding plan is i
 
 ## Next
 
-- **Integrated mail hosting** for your own domains, alongside external providers and never required ([PRD](prds/Todo/0058-integrated-mail-hosting.md)). The project will dogfood the full suite, mail included, at `fuzzypeanut.org` once the production gates allow public exposure.
 - A security review by a person, and resolution of the open findings in images of other projects.
 - A manual screen-reader review.
 - ARM64 qualification.

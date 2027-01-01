@@ -161,6 +161,12 @@ The owner agreed with the recommendation for each of these:
 
 The other [open questions](owner-checklist.md#open-questions) were not part of this answer. They stay provisional.
 
+## Mail is webmail, not a mail server (owner-directed, 2027-01-01)
+
+- The owner decided that FuzzyPeanut is not a POP or SMTP server, only webmail. Mail is a client for mailboxes at existing mail providers.
+- This ends the plan to host mail after 1.0.0. It replaces the directions of [2026-12-22](#native-mail-hosting-and-functional-parity-owner-directed-2026-12-22), [2026-12-23](#mail-hosting-engines-owner-directed-2026-12-23) and [2026-12-29](#mail-hosting-after-100-and-two-repairs-before-it-owner-directed-2026-12-29) about hosting. Work on [PRD 0058](../prds/Todo/0058-integrated-mail-hosting.md), [Mail PRD 0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md) and both engines stops.
+- 1.0.0 does not change: its hosting parts are switched off. What happens to that code and to the PRDs is decided after 1.0.0.
+
 ## PRD order and numbers (proposed, 2026-12-22)
 
 The [execution order](../prds/README.md#execution-order) in the PRD index decides the order of work. PRD numbers no longer follow it and are not reassigned. This replaces "PRD numbers follow execution order" of 2026-12-13, because the PRDs are now spread over five repositories and requirement IDs such as `MAIL-0077-01` contain the number.
