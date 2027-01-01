@@ -98,8 +98,8 @@ throwaway local registries:
   with test keys, and `.github/workflows/stable.yml` with the stable ones. `tests/next-stable.sh` then withdraws that
   release and promotes the one after it, for the updates of `release-smoke.sh`.
 
-`release-keys.py` compares the release keys' public parts with `tools/installer/official-release.json`, which holds
-placeholders until the owner's keys exist; a publish refuses them. After a key change that file names the last release
+`release-keys.py` compares the release keys' public parts with `tools/installer/official-release.json`, and a publish
+refuses a mismatch. After a key change that file names the last release
 made with the old keys (`previousSuite` and `previousIndex`, [docs/release-keys.md](../../docs/release-keys.md)); `tests/after-stable.sh` and
 `tests/promote.sh` rotate and revoke both stable keys after a stable release. The fifth column of `images.tsv` is each image's
 base version, released as `<base>-dev.N` with N the workflow's run number.

@@ -208,6 +208,10 @@ class Keys(unittest.TestCase):
         self.write("both", {**filled["stable"], "overlapPublishers": [filled["development"]["publisher"]]})
         self.assertIn("is not a stable key", self.run_keys("trust", "both").stderr)
 
+    def test_development_trusts_the_committed_stable_key(self):
+        stable = json.loads(OFFICIAL.with_name("official-release-stable.json").read_text())["publisher"]
+        self.assertIn(stable, json.loads(OFFICIAL.read_text())["overlapPublishers"])
+
     def test_a_revoked_key_is_named_and_not_committed_again(self):
         def keys(command, *arguments):
             return subprocess.run([sys.executable, "-B", TOOLS / "release-keys.py", command,

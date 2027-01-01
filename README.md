@@ -117,7 +117,7 @@ Read [INSTALL.md](INSTALL.md) first: it has the requirements, the way to check t
 
 These are the tested environments:
 
-- Linux on **AMD64**. [ARM64 builds and qualification are paused until stable 1.0](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).
+- Linux on **AMD64**. [ARM64 is not supported yet](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).
 - Docker Engine 28 or later with the Compose v2 plugin, run by a user who can use Docker.
 - Or Kubernetes with one node and Helm. The tests use disposable K3s clusters with the **Restricted** Pod Security Standard.
 - A current Chromium- or Firefox-based browser.
@@ -189,7 +189,7 @@ Start with the [developer guide](docs/developer-guide.md).
 - **Office compatibility** is limited to tested subsets of DOCX, ODT, XLSX, CSV, PPTX and ODP, through each editor's own import and export. Copies sent through Files and Mail use FuzzyPeanut's native formats only ([details](#how-the-applications-work-together)).
 - **Mail** is currently a client for existing providers. OAuth sign-in for public providers is not implemented yet, and testing used a synthetic mail server. Integrated domain mail hosting is planned and will remain optional.
 - **Not tested:** ARM64 hardware, a power failure of the machine, and more members at once than in the tests (six in each of three editors).
-- **Accessibility:** automated checks pass, with 6 known findings about the small handles of the ruler in Documents. A manual screen-reader review is open.
+- **Accessibility:** automated checks pass, with known findings only about the small handles of the ruler in Documents. A manual screen-reader review is open.
 
 ## Roadmap
 

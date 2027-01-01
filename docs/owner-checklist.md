@@ -91,7 +91,7 @@ Before you start:
 - **Find the run you started** with `gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 1 --repo fuzzypeanut/fuzzypeanut --json databaseId,number,status,createdAt`, and check its creation time: straight after the start, the list can still show an older run.
 - **Which packages are still private?** `bash tools/distribution/check-public.sh N`, with N the number of the Release run, asks GHCR without a credential and links each package's settings. A public package cannot be made private again.
 
-- [ ] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
+- [x] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
 
   ```bash
   id=$(gh api users/trollboy --jq .id)
@@ -102,7 +102,7 @@ Before you start:
     -f name=main -f type=branch
   ```
 
-- [ ] Generate `FP_RELEASE_PUBLISHER_KEY` and `FP_RELEASE_INDEX_KEY` straight into the environment's secrets. The private keys exist only in the pipe; only the public halves reach the disk.
+- [x] **Done on 2026-12-31. Do not run this again: it would replace the keys that releases are signed with.** Generate `FP_RELEASE_PUBLISHER_KEY` and `FP_RELEASE_INDEX_KEY` straight into the environment's secrets. The private keys exist only in the pipe; only the public halves reach the disk.
 
   ```bash
   set -o pipefail
@@ -120,7 +120,7 @@ Before you start:
   gh secret list --env release --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Commit the public halves: in a worktree on a new branch, run the command below, then open a PR. `release-publisher.pub` and `release-index.pub` are public, so an agent may do this step. Until it merges, every publish is refused.
+- [x] Commit the public halves: in a worktree on a new branch, run the command below, then open a PR. `release-publisher.pub` and `release-index.pub` are public, so an agent may do this step. Until it merges, every publish is refused.
 
   ```bash
   docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
@@ -128,28 +128,28 @@ Before you start:
     python -B tools/distribution/release-keys.py fill tools/installer/official-release.json release-publisher.pub release-index.pub
   ```
 
-- [ ] Enable Pages from GitHub Actions, then allow public packages under organization Settings → Packages:
+- [x] Enable Pages from GitHub Actions, then allow public packages under organization Settings → Packages:
 
   ```bash
   gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow
   ```
 
-- [ ] Turn the release path on, once the public keys **and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269)** have merged. Without #269 the signed packages lack the license texts of their browser code. Until the variable is set, merges to `main` skip the release jobs:
+- [x] Turn the release path on, once the public keys **and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269)** have merged. Without #269 the signed packages lack the license texts of their browser code. Until the variable is set, merges to `main` skip the release jobs:
 
   ```bash
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Once Pages serves a release, the option is refused. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
-- [ ] Make every GHCR package public (16 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within seven days of the publish job, while the signed release that they install is still kept: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
+- [x] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Once Pages serves a release, the option is refused. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
+- [x] Make every GHCR package public (16 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within seven days of the publish job, while the signed release that they install is still kept: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
-- [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
+- [x] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
 
 ## One-time GitHub setup for stable releases (PRD 0095)
 
 Only after a development release has been published with the steps above. Run them in `bash` as `trollboy`; an agent must not. The notes above about the account, one directory and one run of the key step apply here too.
 
-- [ ] Create the two environments, both restricted to `main`. `stable` signs releases and needs your review. `stable-index` signs only the weekly index and has no reviewer.
+- [x] Create the two environments, both restricted to `main`. `stable` signs releases and needs your review. `stable-index` signs only the weekly index and has no reviewer.
 
   ```bash
   id=$(gh api users/trollboy --jq .id)
@@ -162,7 +162,7 @@ Only after a development release has been published with the steps above. Run th
   done
   ```
 
-- [ ] Generate two new keys, never the development ones, in a new worktree. The index key goes into both environments, so it is held in a shell variable for a moment; it never reaches the disk.
+- [x] **Done on 2026-12-31. Do not run this again: it would replace the stable keys.** Generate two new keys, never the development ones, in a new worktree. The index key goes into both environments, so it is held in a shell variable for a moment; it never reaches the disk.
 
   ```bash
   git fetch origin && git worktree add -b stable-keys ../stable-keys origin/main && cd ../stable-keys
@@ -180,7 +180,7 @@ Only after a development release has been published with the steps above. Run th
   done
   ```
 
-- [ ] Commit the public halves, in one pull request. The second command makes the next development release trust the stable key, so that its installations can move to stable (R-11). An agent may do this step.
+- [x] Commit the public halves, in one pull request. The second command makes the next development release trust the stable key, so that its installations can move to stable (R-11). An agent may do this step.
 
   ```bash
   keys() {
